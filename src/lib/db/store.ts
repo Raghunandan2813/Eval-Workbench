@@ -1,7 +1,7 @@
 import type { Access } from "../access";
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
-import { eq, sql, and, inArray, desc, count, asc } from "drizzle-orm";
+import { type SQL, eq, sql, and, inArray, desc, count } from "drizzle-orm";
 import {
   mkdirSync,
   readFileSync,
@@ -25,7 +25,7 @@ export const db = connection
       postgres(connection, {
         prepare: false,
         max: 3,
-        idle_timeout: 20,
+        idle_timeout: 60,
         connect_timeout: 10,
       }),
     )
@@ -92,17 +92,6 @@ type View = {
   b?: string;
 };
 export async function workspace(owner: string, v: View, conn = db) {
-  const { section, id, page } = v;
-  const offset = (page - 1) * pageSize;
-  const runList = section === "runs" && !id,
-    datasetList = section === "datasets" && !id;
-  const compare = section === "compare";
-  const runIds = [
-    section === "runs" ? id : null,
-    compare ? v.a : null,
-    compare ? v.b : null,
-  ].filter((x): x is string => typeof x === "string" && x.startsWith("r-"));
-  const datasetId = section === "datasets" ? id : v.dataset;
   if (!conn) {
     localOnly(owner);
     const all = read<Run>("r-").sort((a, b) =>
@@ -118,154 +107,168 @@ export async function workspace(owner: string, v: View, conn = db) {
     }));
     return { ds, runs: full, more: false };
   }
-  const ownerFilter = eq(runs.owner, owner);
-  const runQuery = conn.select().from(runs);
-  const recent =
-    section === "datasets" || id === "new"
-      ? []
-      : await runQuery
-          .where(
-            and(
-              ownerFilter,
-              compare ? eq(runs.status, "completed") : undefined,
-            ),
-          )
-          .orderBy(desc(runs.createdAt), desc(runs.id))
-          .offset(runList ? offset : 0)
-          .limit(runList ? pageSize + 1 : compare ? 30 : id ? 0 : 5);
-  const extra = runIds.length
-    ? await conn
-        .select()
-        .from(runs)
-        .where(and(ownerFilter, inArray(runs.id, runIds)))
-    : [];
-  if (section === "runs" && id && extra[0]) {
-    const previous = await conn
-      .select()
-      .from(runs)
-      .where(
-        and(
-          ownerFilter,
-          eq(runs.datasetId, extra[0].datasetId),
-          eq(runs.status, "completed"),
-        ),
-      )
-      .orderBy(desc(runs.createdAt))
-      .limit(2);
-    extra.push(...previous);
-  }
-  const selected = Array.from(
-    new Map(
-      [...(runList ? recent.slice(0, pageSize) : recent), ...extra].map((r) => [
-        r.id,
-        r,
-      ]),
-    ).values(),
-  );
-  const keys = selected.map((r) => r.id);
-  const fullIds = compare
-    ? [v.a ?? selected[1]?.id, v.b ?? selected[0]?.id]
-    : [id];
-  const detailed = selected.filter((r) => fullIds.includes(r.id));
-  const detailKeys = detailed.map((r) => r.id);
-  const items = keys.length
-    ? await conn
-        .select({
-          id: results.id,
-          caseId: results.caseId,
-          runId: results.runId,
-          output: detailKeys.length
-            ? sql<string>`case when ${inArray(results.runId, detailKeys)} then ${results.output} else '' end`
-            : sql<string>`''`,
-          passed: results.passed,
-          error: results.error,
-          latency: results.latency,
-          tokensIn: results.tokensIn,
-          tokensOut: results.tokensOut,
-        })
-        .from(results)
-        .where(inArray(results.runId, keys))
-    : [];
-  const history: Run[] = selected.map((r) => ({
-    ...r,
-    results: items.filter((x) => x.runId === r.id),
-  }));
-  const owned = eq(datasets.owner, owner);
-  const sets =
-    datasetList || !section || id === "new"
-      ? await conn
-          .select()
-          .from(datasets)
-          .where(owned)
-          .orderBy(desc(datasets.createdAt), desc(datasets.id))
-          .offset(datasetList ? offset : 0)
-          .limit(datasetList ? pageSize + 1 : !section ? 3 : 30)
-      : [];
-  const needed = [
-    ...new Set([
-      ...selected.map((r) => r.datasetId),
-      ...(typeof datasetId === "string" ? [datasetId] : []),
-    ]),
-  ];
-  const others = needed.length
-    ? await conn
-        .select()
-        .from(datasets)
-        .where(and(owned, inArray(datasets.id, needed)))
-    : [];
-  const chosen = Array.from(
-    new Map(
-      [...(datasetList ? sets.slice(0, pageSize) : sets), ...others].map(
-        (d) => [d.id, d],
+
+  const { section, id, page } = v;
+  const offset = (page - 1) * pageSize;
+  const runList = section === "runs" && !id;
+  const datasetList = section === "datasets" && !id;
+  const compare = section === "compare";
+  const runDetail = section === "runs" && id && id !== "new";
+  const newRun = section === "runs" && id === "new";
+  if (section === "datasets" && id === "new")
+    return { ds: [], runs: [], more: false };
+
+  // Bound both history windows before joining cases or results. Only list
+  // views fetch one extra ID to tell whether there is another page.
+  const runLimit = runList ? pageSize : compare ? 30 : !section ? 5 : 0;
+  const setLimit = datasetList ? pageSize : newRun ? 30 : !section ? 3 : 0;
+  const recentRuns = conn
+    .select({ id: runs.id, createdAt: runs.createdAt })
+    .from(runs)
+    .where(
+      and(
+        eq(runs.owner, owner),
+        compare ? eq(runs.status, "completed") : undefined,
       ),
-    ).values(),
+    )
+    .orderBy(desc(runs.createdAt), desc(runs.id))
+    .limit(runLimit + Number(runList))
+    .offset(runList ? offset : 0);
+  const recentSets = conn
+    .select({ id: datasets.id, createdAt: datasets.createdAt })
+    .from(datasets)
+    .where(eq(datasets.owner, owner))
+    .orderBy(desc(datasets.createdAt), desc(datasets.id))
+    .limit(setLimit + Number(datasetList))
+    .offset(datasetList ? offset : 0);
+
+  const ids = (compare ? [v.a, v.b] : runDetail ? [id] : []).filter(
+    (x): x is string => typeof x === "string" && x.startsWith("r-"),
   );
-  const ids = chosen.map((d) => d.id);
-  const detailSets = ids.filter((k) =>
-    section === "datasets" ? k === id : detailed.some((r) => r.datasetId === k),
-  );
-  const [data, totals, counts] = ids.length
-    ? await Promise.all([
-        detailSets.length
-          ? conn
-              .select()
-              .from(cases)
-              .where(inArray(cases.datasetId, detailSets))
-              .orderBy(asc(cases.position))
-          : [],
-        conn
-          .select({ id: cases.datasetId, n: count() })
-          .from(cases)
-          .where(inArray(cases.datasetId, ids))
-          .groupBy(cases.datasetId),
-        conn
-          .select({ id: runs.datasetId, n: count() })
-          .from(runs)
-          .where(and(ownerFilter, inArray(runs.datasetId, ids)))
-          .groupBy(runs.datasetId),
-      ])
-    : [[], [], []];
-  const ds: Dataset[] = chosen.map((d) => ({
-    ...d,
-    cases: data.filter((c) => c.datasetId === d.id),
-    caseCount: totals.find((x) => x.id === d.id)?.n || 0,
-    runCount: counts.find((x) => x.id === d.id)?.n || 0,
-  }));
-  const [demoCount] =
-    section === "datasets" || !section
-      ? await conn
-          .select({ n: count() })
-          .from(runs)
-          .where(and(ownerFilter, eq(runs.datasetId, demo.id)))
-      : [];
-  ds.push({ ...demo, runCount: samples.length + (demoCount?.n || 0) });
-  return {
-    ds,
-    runs: [...history, ...samples],
-    more:
-      (runList && recent.length > pageSize) ||
-      (datasetList && sets.length > pageSize),
-  };
+  const pinned = conn
+    .select({ id: runs.id, datasetId: runs.datasetId })
+    .from(runs)
+    .where(and(eq(runs.owner, owner), inArray(runs.id, ids)));
+  const related = runDetail
+    ? sql`
+    union (select id from runs
+      where owner_id = ${owner} and status = 'completed'
+        and dataset_id = (select dataset_id from pinned)
+      order by created_at desc, id desc limit 2)`
+    : sql``;
+  const setId = section === "datasets" ? id : newRun ? v.dataset : undefined;
+  const selectedSet =
+    typeof setId === "string" ? sql`union select ${setId}::text` : sql``;
+  const detail = (choice: string | undefined, index: number) =>
+    typeof choice === "string" && choice
+      ? sql`${choice}::text`
+      : sql`(select id from recent_runs order by created_at desc, id desc limit 1 offset ${index})`;
+  const showOutput = compare
+    ? sql`r.id in (${detail(v.a, 1)}, ${detail(v.b, 0)})`
+    : runDetail
+      ? sql`r.id = ${id}`
+      : sql`false`;
+  const showCases =
+    section === "datasets" && id
+      ? sql`d.id = ${id}`
+      : compare || runDetail
+        ? sql`d.id in (select dataset_id from selected_runs where detailed)`
+        : sql`false`;
+
+  // A single statement keeps the page consistent and pays network latency
+  // once. Resolve all client-supplied IDs against the owner before reading
+  // their child rows. The shared samples are appended separately below.
+  const demoCountQuery =
+    !section || datasetList
+      ? sql`(select count(*)::int from runs where owner_id = ${owner} and dataset_id = ${demo.id})`
+      : sql`0`;
+  const hasMore = runList
+    ? sql`(select count(*) from recent_runs) > ${pageSize}`
+    : datasetList
+      ? sql`(select count(*) from recent_sets) > ${pageSize}`
+      : sql`false`;
+  const query = sql`
+    with recent_runs as (${recentRuns}), recent_sets as (${recentSets}),
+    pinned as (${pinned}),
+    selected_runs as (
+      select r.id, r.dataset_id, r.created_at, r.model, r.grader, r.status,
+        r.prompt, ${showOutput} as detailed
+      from runs r where r.owner_id = ${owner} and r.id in (
+        (select id from recent_runs order by created_at desc, id desc limit ${runLimit})
+        union select id from pinned
+        ${related}
+      )
+    ),
+    selected_sets as (
+      select d.id, d.name, d.created_at from datasets d
+      where d.owner_id = ${owner} and d.id in (
+        (select id from recent_sets order by created_at desc, id desc limit ${setLimit})
+        union select dataset_id from selected_runs
+        ${selectedSet}
+      )
+    )
+    select
+      array_to_json(array(
+        select json_build_object(
+          'id', r.id, 'datasetId', r.dataset_id, 'createdAt', r.created_at,
+          'model', r.model, 'grader', r.grader, 'status', r.status, 'prompt', r.prompt,
+          'results', array(
+            select json_build_object(
+              'id', id, 'runId', run_id, 'caseId', case_id, 'passed', passed, 'error', error,
+              'latency', latency_ms, 'tokensIn', tokens_in, 'tokensOut', tokens_out,
+              'output', case when r.detailed then output else '' end
+            ) from results where run_id = r.id
+          )
+        ) from selected_runs r order by r.created_at desc, r.id desc
+      )) as history,
+      array_to_json(array(
+        select json_build_object(
+          'id', d.id, 'name', d.name, 'createdAt', d.created_at,
+          'caseCount', (select count(*) from cases where dataset_id = d.id),
+          'runCount', (select count(*) from runs where owner_id = ${owner} and dataset_id = d.id),
+          'cases', array(
+            select json_build_object(
+              'id', id, 'datasetId', dataset_id, 'position', position, 'input', input, 'expected', expected
+            ) from cases where dataset_id = d.id and ${showCases} order by position
+          )
+        ) from selected_sets d order by d.created_at desc, d.id desc
+      )) as ds,
+      ${demoCountQuery} as "demoCount", ${hasMore} as more
+  `;
+  const { ds, history, demoCount, more } = await readPage(conn, query);
+  ds.push({ ...demo, runCount: samples.length + demoCount });
+  return { ds, runs: [...history, ...samples], more };
+}
+
+type ViewRow = {
+  history: Run[];
+  ds: Dataset[];
+  demoCount: number;
+  more: boolean;
+};
+
+function firstRow(result: ViewRow[] | { rows: ViewRow[] }) {
+  return Array.isArray(result) ? result[0] : result.rows[0];
+}
+
+async function readPage(conn: Database, query: SQL) {
+  const statement = conn.execute<ViewRow>(query);
+  const client = conn.$client;
+  if (!client.typed) {
+    // The embedded PGlite test driver wraps rows in a result object.
+    return firstRow(await statement);
+  }
+  // Explicit PostgreSQL text (25) and int4 (23) types let postgres-js bind
+  // and execute without a separate network trip for parameter discovery.
+  // Keep Drizzle's generated placeholders and bound values separate.
+  const { sql: text, params } = statement.getQuery();
+  const bound = params.map((value) => {
+    if (typeof value === "string") return client.typed(value, 25);
+    if (Number.isSafeInteger(value)) return client.typed(value, 23);
+    throw Error("Unexpected workspace parameter type");
+  });
+  const [page] = await client.unsafe<ViewRow[]>(text, bound);
+  return page;
 }
 type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 async function reserve(tx: Tx, key: string, n: number, max: number) {

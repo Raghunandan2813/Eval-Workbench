@@ -1,0 +1,10 @@
+**
+!package.json
+!package-lock.json
+!certs/
+!certs/prod-ca-2021.crt
+!src/
+!src/worker.ts
+!src/lib/
+!src/lib/**
+!Dockerfile.worker

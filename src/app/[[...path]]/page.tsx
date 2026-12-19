@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import Link from "next/link";
+import { WorkspaceLink as Link, CompareForm } from "../navigation";
 import {
   ArrowRight,
   ChevronRight,
@@ -119,19 +119,15 @@ function Comparison({
   const available = runs.filter((r) => r.status === "completed");
   const first = available.find((r) => r.id === a) ?? available[1],
     second = available.find((r) => r.id === b) ?? available[0];
-  const pick = (id: string, r: Run) => (
-    <label>
-      {id === "a" ? "A · Before" : "B · After"}
-      <select name={id} defaultValue={r.id}>
-        {available.map((x) => (
-          <option key={x.id} value={x.id}>
-            {name(x)} · {ds.find((d) => d.id === x.datasetId)?.name} ·{" "}
-            {model(x)} · {stats(x).rate}%
-          </option>
-        ))}
-      </select>
-    </label>
-  );
+  const options = available.map((x) => ({
+    id: x.id,
+    label: [
+      name(x),
+      ds.find((d) => d.id === x.datasetId)?.name,
+      model(x),
+      stats(x).rate + "%",
+    ].join(" · "),
+  }));
   const dataset = ds.find((d) => d.id === first.datasetId)!;
   const changes =
     first.datasetId === second.datasetId && first !== second
@@ -163,11 +159,12 @@ function Comparison({
   return (
     <>
       <Heading title="Compare runs" />
-      <form className="panel picks">
-        {pick("a", first)}
-        {pick("b", second)}
-        <button>Compare</button>
-      </form>
+      <CompareForm
+        key={first.id + ":" + second.id}
+        first={first.id}
+        second={second.id}
+        options={options}
+      />
       {!changes ? (
         <p>Choose two different runs from the same dataset.</p>
       ) : (
@@ -520,6 +517,7 @@ export default async function Page({
             {links.map(([path, title, Icon]) => (
               <Link
                 className={path === section ? "active" : ""}
+                aria-current={path === section ? "page" : undefined}
                 key={title}
                 href={"/" + path}
               >

@@ -449,3 +449,47 @@ h2,
     font-size: 19px;
   }
 }
+
+.navigation-progress {
+  position: fixed;
+  z-index: 50;
+  inset: 0 0 auto;
+  height: 3px;
+  pointer-events: none;
+  background: #dfdcff;
+  overflow: hidden;
+}
+.navigation-progress::before {
+  display: block;
+  content: "";
+  width: 45%;
+  height: 100%;
+  background: var(--primary);
+  animation: loading 1s ease-in-out infinite alternate;
+}
+@keyframes loading {
+  to {
+    transform: translateX(123%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .navigation-progress::before {
+    animation: none;
+    width: 100%;
+  }
+}
+a:has(> .navigation-progress) {
+  cursor: progress;
+}
+.tabs a:has(> .navigation-progress) {
+  color: var(--primary);
+  background: #f4f3ff;
+  border-color: var(--primary);
+}
+.tabs:has(.navigation-progress) .active:not(:has(.navigation-progress)) {
+  color: #62667c;
+  border-color: transparent;
+}
+.picks button {
+  min-width: 128px;
+}

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "regions": [
+    "dub1"
+  ],
+  "daemons": {
+    "evaluations": {
+      "root": ".",
+      "entrypoint": "Dockerfile.worker",
+      "instances": {
+        "dub1": 1
+      },
+      "resources": {
+        "requests": {
+          "memory": "1Gi"
+        }
+      }
+    }
+  }
+}
