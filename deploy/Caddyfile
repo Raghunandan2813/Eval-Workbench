@@ -1,0 +1,45 @@
+{
+	admin off
+	persist_config off
+	servers {
+		protocols {$EW_PROTOCOLS:h1 h2}
+		timeouts {
+			read_header 10s
+			read_body 30s
+			idle 1m
+		}
+	}
+}
+
+{$EW_SITE:http://127.0.0.1:3120} {
+	bind {$EW_BIND:127.0.0.1}
+
+	request_body {
+		max_size 1MB
+	}
+
+	reverse_proxy {$EW_WEB_A:127.0.0.1:3121} {$EW_WEB_B:127.0.0.1:3122} {
+		lb_policy least_conn
+		health_uri /healthz
+		health_interval 3s
+		health_timeout 2s
+		fail_duration 5s
+		max_fails 3
+		unhealthy_request_count 600
+		transport http {
+			versions 1.1
+			max_conns_per_host 24
+			dial_timeout 3s
+			response_header_timeout 30s
+		}
+	}
+
+	handle_errors {
+		@unavailable expression {err.status_code} in [502, 503, 504]
+		handle @unavailable {
+			header Retry-After "5"
+			header Cache-Control "no-store"
+			respond "Temporarily busy. Please try again in a few seconds." 503
+		}
+	}
+}

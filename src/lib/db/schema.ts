@@ -1,0 +1,97 @@
+import {
+  pgTable,
+  text,
+  integer,
+  boolean,
+  timestamp,
+  unique,
+  index,
+} from "drizzle-orm/pg-core";
+const id = () => text().primaryKey();
+const createdAt = () =>
+  timestamp("created_at", { withTimezone: true, mode: "string" })
+    .defaultNow()
+    .notNull();
+export const datasets = pgTable(
+  "datasets",
+  {
+    id: id(),
+    owner: text("owner_id").notNull().default("unassigned"),
+    name: text().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("dataset_history").on(t.owner, t.createdAt, t.id)],
+).enableRLS();
+export const cases = pgTable(
+  "cases",
+  {
+    id: id(),
+    datasetId: text("dataset_id")
+      .notNull()
+      .references(() => datasets.id),
+    input: text().notNull(),
+    expected: text(),
+    position: integer().notNull(),
+  },
+  (t) => [index("dataset_cases").on(t.datasetId, t.position)],
+).enableRLS();
+export const runs = pgTable(
+  "runs",
+  {
+    id: id(),
+    datasetId: text("dataset_id")
+      .notNull()
+      .references(() => datasets.id),
+    owner: text("owner_id").notNull().default("unassigned"),
+    lease: text(),
+    due: timestamp("due", { withTimezone: true, mode: "string" })
+      .defaultNow()
+      .notNull(),
+    attempts: integer().notNull().default(0),
+    model: text().notNull(),
+    grader: text().notNull(),
+    prompt: text().notNull(),
+    status: text().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("run_history").on(t.owner, t.createdAt, t.id),
+    index("run_dataset").on(t.owner, t.datasetId, t.createdAt),
+    index("run_queue").on(t.status, t.due),
+  ],
+).enableRLS();
+export const results = pgTable(
+  "results",
+  {
+    id: id(),
+    runId: text("run_id")
+      .notNull()
+      .references(() => runs.id),
+    caseId: text("case_id")
+      .notNull()
+      .references(() => cases.id),
+    output: text().notNull(),
+    passed: boolean().notNull(),
+    error: text(),
+    latency: integer("latency_ms").notNull(),
+    tokensIn: integer("tokens_in").notNull(),
+    tokensOut: integer("tokens_out").notNull(),
+  },
+  (t) => [unique().on(t.runId, t.caseId)],
+).enableRLS();
+export const usage = pgTable("usage_limits", {
+  key: text().primaryKey(),
+  used: integer().notNull(),
+}).enableRLS();
+export type Dataset = Omit<typeof datasets.$inferSelect, "owner"> & {
+  runCount?: number;
+  caseCount?: number;
+} & {
+  cases: (typeof cases.$inferSelect)[];
+};
+export type Run = Omit<
+  typeof runs.$inferSelect,
+  "owner" | "lease" | "due" | "attempts"
+> & {
+  results: (typeof results.$inferSelect)[];
+};

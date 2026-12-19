@@ -1,0 +1,21 @@
+input,expected
+I was charged twice,Billing
+My parcel has not arrived,Shipping
+Reset my password,Account
+Cancel my subscription,Billing
+Can I have a receipt?,Billing
+Change my delivery address,Shipping
+I cannot sign in,Account
+Refund my order,Billing
+Update my card,Billing
+Where is my tracking code?,Shipping
+Delete my profile,Account
+My payment failed,Billing
+Is express shipping available?,Shipping
+How do I change my email?,Account
+My invoice is incorrect,Billing
+The box arrived damaged,Shipping
+I forgot my username,Account
+Can I pay annually?,Billing
+When will this ship?,Shipping
+Enable two-factor authentication,Account

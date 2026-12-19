@@ -1,0 +1,578 @@
+import { notFound } from "next/navigation";
+import Link from "next/link";
+import {
+  ArrowRight,
+  ChevronRight,
+  Plus,
+  Play,
+  Database,
+  GitCompareArrows,
+  Layers,
+  LayoutDashboard,
+  History,
+  Clock3,
+  Boxes,
+} from "lucide-react";
+import { account } from "@/lib/auth";
+import { Login } from "../login";
+import { signOut } from "../session";
+import { workspace } from "@/lib/db/store";
+import type { Run, Dataset } from "@/lib/db/schema";
+import { compare, stats, graders } from "@/lib/eval";
+import { Upload, NewRun, Refresh } from "../forms";
+export const dynamic = "force-dynamic";
+export const maxDuration = 300;
+const links = [
+  ["", "Overview", LayoutDashboard],
+  ["datasets", "Datasets", Database],
+  ["runs", "Runs", History],
+  ["compare", "Compare", GitCompareArrows],
+] as const;
+const model = (r: Run) =>
+  r.model.replace("openai/gpt-oss-", "GPT-OSS ").toUpperCase();
+const name = (r: Run) =>
+  r.id.startsWith("sample")
+    ? "Sample " + r.id.slice(-1)
+    : "Run " + r.id.slice(2, 9);
+const grader = (r: Run) => graders[r.grader as keyof typeof graders];
+function Heading({
+  title,
+  children,
+}: {
+  title: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className="flex justify-between items-center flex-wrap gap-4 mb-6">
+      <h1>{title}</h1>
+      <div className="flex gap-3">{children}</div>
+    </div>
+  );
+}
+function Table({
+  labels,
+  children,
+}: {
+  labels: string[];
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="panel overflow-auto">
+      <table>
+        <thead>
+          <tr>
+            {labels.map((l) => (
+              <th key={l}>{l}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>{children}</tbody>
+      </table>
+    </div>
+  );
+}
+function Metrics({ run }: { run: Run }) {
+  const s = stats(run);
+  return (
+    <div className="metrics">
+      {[
+        ["Pass rate", s.rate + "%"],
+        ["Passed", s.passed + " / " + run.results.length],
+        ["Avg. latency", s.latency + " ms"],
+        ["Total tokens", s.tokens.toLocaleString("en-US")],
+      ].map(([label, v]) => (
+        <div key={label}>
+          <small>{label}</small>
+          <b>{v}</b>
+        </div>
+      ))}
+    </div>
+  );
+}
+function Wave() {
+  return (
+    <svg viewBox="0 0 480 220" aria-hidden className="wave">
+      {Array.from({ length: 27 }, (_, i) => (
+        <path
+          key={i}
+          d={`M 0 ${118 + i * 4} C 160 ${230 - i * 5} 198 ${-100 + i * 7} 345 ${94 + i * 3} S 490 ${188 - i * 8} 540 10`}
+          stroke={i % 3 === 0 ? "#aeacff" : "#827aff"}
+          opacity={0.95 - i * 0.022}
+          strokeWidth="1.2"
+          fill="none"
+        />
+      ))}
+    </svg>
+  );
+}
+function Comparison({
+  runs,
+  ds,
+  a,
+  b,
+}: {
+  runs: Run[];
+  ds: Dataset[];
+  a?: string;
+  b?: string;
+}) {
+  const available = runs.filter((r) => r.status === "completed");
+  const first = available.find((r) => r.id === a) ?? available[1],
+    second = available.find((r) => r.id === b) ?? available[0];
+  const pick = (id: string, r: Run) => (
+    <label>
+      {id === "a" ? "A · Before" : "B · After"}
+      <select name={id} defaultValue={r.id}>
+        {available.map((x) => (
+          <option key={x.id} value={x.id}>
+            {name(x)} · {ds.find((d) => d.id === x.datasetId)?.name} ·{" "}
+            {model(x)} · {stats(x).rate}%
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  const dataset = ds.find((d) => d.id === first.datasetId)!;
+  const changes =
+    first.datasetId === second.datasetId && first !== second
+      ? compare(first, second)
+      : null;
+  function rows(items: ReturnType<typeof compare>) {
+    return (
+      <Table
+        labels={["Change", "Input", "Expected", name(first), name(second)]}
+      >
+        {items.map(({ x, y, change }) => {
+          const c = dataset.cases.find((c) => c.id === x.caseId)!;
+          return (
+            <tr key={x.id}>
+              <td>
+                <span className={change}>{change}</span>
+              </td>
+              <td>{c.input}</td>
+              <td>{c.expected}</td>
+              <td>{x.error || x.output}</td>
+              <td>{y?.error || y?.output}</td>
+            </tr>
+          );
+        })}
+      </Table>
+    );
+  }
+  const same = changes?.filter((x) => x.change === "Unchanged") || [];
+  return (
+    <>
+      <Heading title="Compare runs" />
+      <form className="panel picks">
+        {pick("a", first)}
+        {pick("b", second)}
+        <button>Compare</button>
+      </form>
+      {!changes ? (
+        <p>Choose two different runs from the same dataset.</p>
+      ) : (
+        <>
+          <h2>
+            {dataset.name} · {stats(first).rate}% → {stats(second).rate}%
+          </h2>
+          <div className="flex gap-3 flex-wrap mb-5">
+            {["Fixed", "Broken", "Unchanged", "Error"].map((k) => (
+              <span key={k} className={k}>
+                {changes.filter((x) => x.change === k).length} {k}
+              </span>
+            ))}
+          </div>
+          {first.grader !== second.grader && (
+            <p>These runs use different graders.</p>
+          )}
+          {same.length !== changes.length &&
+            rows(changes.filter((x) => x.change !== "Unchanged"))}
+          <details>
+            <summary>Unchanged ({same.length})</summary>
+            {rows(same)}
+          </details>
+        </>
+      )}
+    </>
+  );
+}
+export default async function Page({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ path?: string[] }>;
+  searchParams: Promise<{
+    page?: string;
+    dataset?: string;
+    a?: string;
+    b?: string;
+  }>;
+}) {
+  const [section = "", id, extra] = (await params).path || [];
+  if (extra) notFound();
+  const q = await searchParams;
+  const user = await account();
+  if (!user) return <Login />;
+  const { access } = user;
+  if (access.role === "disabled")
+    return (
+      <main>
+        <h1>Access paused</h1>
+        <p className="mb-5">
+          Contact your workspace administrator to restore access.
+        </p>
+        <form action={signOut}>
+          <button>Sign out</button>
+        </form>
+      </main>
+    );
+  const canUpload = access.role === "member" && access.uploads !== 0;
+  const canRun = access.role === "member" && access.runs !== 0;
+  if (
+    id === "new" &&
+    ((section === "datasets" && !canUpload) || (section === "runs" && !canRun))
+  )
+    notFound();
+  const page = Math.max(1, Math.min(100000, Math.floor(Number(q.page) || 1)));
+  const { ds, runs, more } = await workspace(user.id, {
+    section,
+    id,
+    page,
+    dataset: q.dataset,
+    a: q.a,
+    b: q.b,
+  });
+  if (
+    section === "compare" &&
+    [q.a, q.b].some(
+      (x) => x && !runs.some((r) => r.id === x && r.status === "completed"),
+    )
+  )
+    notFound();
+  const dataset = (r: Run) => ds.find((d) => d.id === r.datasetId)!;
+  const last = runs[0];
+  const create = canUpload && (
+    <Link className="btn secondary" href="/datasets/new">
+      <Plus />
+      New dataset
+    </Link>
+  );
+  const runLink = (id = "") =>
+    canRun && (
+      <Link className="btn" href={"/runs/new?dataset=" + id}>
+        <Play />
+        New run
+      </Link>
+    );
+  function content() {
+    if (section === "compare" && !id)
+      return <Comparison runs={runs} ds={ds} a={q.a} b={q.b} />;
+    if (section === "datasets" && id) {
+      if (id === "new")
+        return (
+          <>
+            <Heading title="New dataset" />
+            <Upload />
+          </>
+        );
+      const d = ds.find((d) => d.id === id);
+      if (!d) notFound();
+      return (
+        <>
+          <Heading title={d.name}>{runLink(id)}</Heading>
+          <h2>{d.cases.length} test cases</h2>
+          <Table labels={["#", "Input", "Expected"]}>
+            {d.cases.map((c, i) => (
+              <tr key={c.id}>
+                <td>{i + 1}</td>
+                <td>{c.input}</td>
+                <td>{c.expected || "—"}</td>
+              </tr>
+            ))}
+          </Table>
+        </>
+      );
+    }
+    if (section === "runs" && id) {
+      if (id === "new")
+        return (
+          <>
+            <Heading title="New run" />
+            <NewRun
+              options={ds.map((d) => ({
+                id: d.id,
+                name: d.name,
+                count: d.caseCount ?? d.cases.length,
+              }))}
+              initial={ds.find((d) => d.id === q.dataset)?.id || ds[0].id}
+              live={!!process.env.GROQ_API_KEY}
+            />
+          </>
+        );
+      const r = runs.find((x) => x.id === id);
+      if (!r) notFound();
+      const d = dataset(r);
+      const other = runs.find(
+        (x) =>
+          x.datasetId === r.datasetId && x !== r && x.status === "completed",
+      );
+      return (
+        <>
+          <Heading title={name(r)}>
+            {other && r.status === "completed" && (
+              <Link
+                className="btn secondary"
+                href={"/compare?a=" + other.id + "&b=" + id}
+              >
+                Compare
+              </Link>
+            )}
+            {runLink(d.id)}
+          </Heading>
+          <div className="panel info">
+            <b>
+              {d.name} · {model(r)} · {grader(r)}
+            </b>
+            <p className="whitespace-pre-wrap my-4">{r.prompt}</p>
+            <Metrics run={r} />
+          </div>
+          {["running", "queued"].includes(r.status) && (
+            <Refresh runId={r.id} status={r.status} count={r.results.length} />
+          )}
+          {r.status === "queued" && (
+            <p className="mt-4">
+              Queued for evaluation. You can leave this page and return later.
+            </p>
+          )}
+          <h2 className="capitalize">
+            {r.status} · {r.results.length}/{d.caseCount ?? d.cases.length}{" "}
+            cases · {stats(r).errors} errors
+          </h2>
+          <Table
+            labels={[
+              "Input",
+              "Expected",
+              "Output",
+              "Grade",
+              "Latency",
+              "Tokens in / out",
+            ]}
+          >
+            {d.cases.map((c) => {
+              const x = r.results.find((x) => x.caseId === c.id);
+              const state = x?.error
+                ? "Error"
+                : x?.passed
+                  ? "Passed"
+                  : x
+                    ? "Failed"
+                    : "Pending";
+              return (
+                <tr key={c.id}>
+                  <td>{c.input}</td>
+                  <td>{c.expected}</td>
+                  <td>{x?.error || x?.output}</td>
+                  <td>
+                    <span className={state}>{state}</span>
+                  </td>
+                  <td>{x && x.latency + " ms"}</td>
+                  <td>{x && x.tokensIn + " / " + x.tokensOut}</td>
+                </tr>
+              );
+            })}
+          </Table>
+        </>
+      );
+    }
+    if (id || !["", "datasets", "runs"].includes(section)) notFound();
+    const home = !section;
+    return (
+      <>
+        <Heading
+          title={home ? "Overview" : section === "runs" ? "Runs" : "Datasets"}
+        >
+          {section !== "runs" && create}
+          {section !== "datasets" && runLink()}
+        </Heading>
+        {home && (
+          <Link className="hero" href={"/runs/" + last.id}>
+            <Wave />
+            <div className="relative">
+              <div className="flex items-center gap-2 text-sm">
+                <Clock3 /> Latest run <i /> {name(last)} · {last.status}
+              </div>
+              <h2>
+                {dataset(last).name} <ArrowRight />
+              </h2>
+              <p>
+                {model(last)} &nbsp; / &nbsp; {grader(last)}
+              </p>
+              <Metrics run={last} />
+            </div>
+          </Link>
+        )}
+        {section !== "datasets" && (
+          <>
+            {home && (
+              <h2>
+                Recent runs
+                <Link href="/runs">
+                  View all <ArrowRight />
+                </Link>
+              </h2>
+            )}
+            <Table
+              labels={[
+                "Run",
+                "Dataset",
+                "Model",
+                "Pass rate",
+                "Avg. latency",
+                "Tokens",
+                "Status",
+                "",
+              ]}
+            >
+              {runs.slice(0, home ? 5 : undefined).map((r) => {
+                const s = stats(r);
+                return (
+                  <tr key={r.id}>
+                    <td>
+                      <Link className="accent" href={"/runs/" + r.id}>
+                        {name(r)}
+                      </Link>
+                    </td>
+                    <td>
+                      <Link href={"/datasets/" + r.datasetId}>
+                        {dataset(r).name}
+                      </Link>
+                    </td>
+                    <td>{model(r)}</td>
+                    <td>
+                      <div className="flex gap-2 items-center">
+                        <div className="bar">
+                          <div style={{ width: s.rate + "%" }} />
+                        </div>
+                        {s.rate}%
+                      </div>
+                    </td>
+                    <td>{s.latency} ms</td>
+                    <td>{s.tokens}</td>
+                    <td>
+                      <span className={r.status}>{r.status}</span>
+                    </td>
+                    <td>
+                      <Link
+                        aria-label={"Open " + name(r)}
+                        href={"/runs/" + r.id}
+                      >
+                        <ChevronRight />
+                      </Link>
+                    </td>
+                  </tr>
+                );
+              })}
+            </Table>
+          </>
+        )}
+        {section !== "runs" && (
+          <>
+            {home && (
+              <h2>
+                Datasets
+                <Link href="/datasets">
+                  View all <ArrowRight />
+                </Link>
+              </h2>
+            )}
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {ds.slice(0, home ? 3 : undefined).map((d) => (
+                <Link
+                  className="panel tile"
+                  key={d.id}
+                  href={"/datasets/" + d.id}
+                >
+                  <Boxes />
+                  <div>
+                    <b>{d.name}</b>
+                    <p>
+                      {d.caseCount ?? d.cases.length} cases · {d.runCount} runs
+                    </p>
+                  </div>
+                  <ChevronRight />
+                </Link>
+              ))}
+            </div>
+          </>
+        )}
+      </>
+    );
+  }
+  return (
+    <>
+      <header>
+        <nav>
+          <Link className="brand" href="/">
+            <Layers />
+            Eval Workbench
+          </Link>
+          <div className="tabs">
+            {links.map(([path, title, Icon]) => (
+              <Link
+                className={path === section ? "active" : ""}
+                key={title}
+                href={"/" + path}
+              >
+                <Icon />
+                {title}
+              </Link>
+            ))}
+          </div>
+          {user.id === "local" ? (
+            <small>Local storage</small>
+          ) : (
+            <form action={signOut} className="ml-auto">
+              <button title={user.email} className="secondary">
+                Sign out
+              </button>
+            </form>
+          )}
+        </nav>
+      </header>
+      <main>
+        {access.role === "viewer" && (
+          <p className="mb-5">
+            Read-only access · You can view and compare your existing results.
+          </p>
+        )}
+        {content()}
+        {!id && ["runs", "datasets"].includes(section) && (
+          <div className="flex gap-4 mt-5">
+            {page > 1 && (
+              <Link
+                className="btn secondary"
+                href={"/" + section + "?page=" + (page - 1)}
+              >
+                Previous
+              </Link>
+            )}
+            {more && (
+              <Link
+                className="btn secondary"
+                href={"/" + section + "?page=" + (page + 1)}
+              >
+                Next
+              </Link>
+            )}
+          </div>
+        )}
+        <footer>
+          Sample runs use simulated outputs and metrics.{" "}
+          {user.id === "local"
+            ? "Local demo · Single user"
+            : "Private workspace · " + user.email}
+        </footer>
+      </main>
+    </>
+  );
+}

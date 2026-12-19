@@ -1,0 +1,11 @@
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { readFileSync } from "node:fs";
+import type { Database } from "../src/lib/db/store";
+export async function fixture() {
+  const pg = new PGlite();
+  await pg.exec(readFileSync("drizzle/0000_even_mauler.sql", "utf8"));
+  // Drizzle exposes driver-specific clients, but these tests only use shared PG methods.
+  const conn = drizzle(pg) as unknown as Database;
+  return { pg, conn };
+}

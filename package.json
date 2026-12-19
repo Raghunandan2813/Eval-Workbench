@@ -1,0 +1,43 @@
+{
+  "dependencies": {
+    "@ai-sdk/groq": "^4.0.99",
+    "@fontsource-variable/inter": "^5.3.2",
+    "@next/env": "^16.5.3",
+    "@supabase/supabase-js": "^2.120.1",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^24.19.5",
+    "@types/papaparse": "^5.5.3",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "ai": "^7.1.15",
+    "drizzle-kit": "^0.31.11",
+    "drizzle-orm": "^0.45.4",
+    "lucide-react": "^1.94.0",
+    "next": "^16.5.3",
+    "papaparse": "^5.7.2",
+    "postgres": "^4.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "zod": "^4.6.7"
+  },
+  "name": "eval-workbench",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --webpack",
+    "build": "next build --webpack",
+    "start": "next start",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "db:push": "drizzle-kit push",
+    "worker": "node --env-file-if-exists=.env.local --import tsx src/worker.ts",
+    "test:scale": "node --import tsx tests/scale.ts",
+    "test:burst": "node tests/burst.mjs",
+    "test:headroom": "node tests/burst.mjs --headroom"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "prettier": "^3.8.1"
+  }
+}
