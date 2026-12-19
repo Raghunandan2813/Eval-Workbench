@@ -1,7 +1,12 @@
 import { and, eq, sql, asc, inArray, isNull } from "drizzle-orm";
-import { runs, results, cases, usage, type Run } from "./schema";
+import { runs, results, cases, usage } from "./schema";
 import { limit, type Database } from "./store";
-import { evaluate } from "../runner";
+import { evaluate, type Evaluation } from "../runner";
+
+const callsPerMinute = () => limit("MODEL_CALLS_PER_MINUTE", 8);
+// Store one resume time per model in the existing integer usage table.
+const clockSeconds = sql`floor(extract(epoch from now() - timestamptz '2025-01-01 00:00:00+00'))::int`;
+
 // Each lease covers one case. No database connection is held during inference.
 export async function claim(conn: Database) {
   return conn.transaction(async (tx) => {
@@ -10,8 +15,13 @@ export async function claim(conn: Database) {
       .from(runs)
       .where(
         and(
-          inArray(runs.status, ["queued", "running"]),
+          inArray(runs.status, ["queued", "running", "retrying"]),
           sql`${runs.due}<=now()`,
+          sql`not exists (
+            select 1 from ${usage}
+            where ${usage.key} = 'groq:resume:' || ${runs.model}
+              and ${usage.used} > ${clockSeconds}
+          )`,
         ),
       )
       .orderBy(asc(runs.due), asc(runs.createdAt))
@@ -43,7 +53,7 @@ export async function claim(conn: Database) {
       .onConflictDoUpdate({
         target: usage.key,
         set: { used: sql`${usage.used}+1` },
-        setWhere: sql`${usage.used}<${limit("MODEL_CALLS_PER_MINUTE", 30)}`,
+        setWhere: sql`${usage.used}<${callsPerMinute()}`,
       })
       .returning();
     if (!allowed.length) return null;
@@ -61,11 +71,7 @@ export async function claim(conn: Database) {
   });
 }
 export type Job = NonNullable<Awaited<ReturnType<typeof claim>>>;
-export async function finish(
-  conn: Database,
-  job: Job,
-  row: Run["results"][number],
-) {
+export async function finish(conn: Database, job: Job, row: Evaluation) {
   const { run, lease, item } = job;
   if (row.caseId !== item.id || row.runId !== run.id)
     throw Error("Mismatched result");
@@ -76,7 +82,39 @@ export async function finish(
       .where(and(eq(runs.id, run.id), eq(runs.lease, lease)))
       .for("update");
     if (!owned) return false;
-    await tx.insert(results).values(row);
+    const { retryAfterSeconds, stopRun, ...result } = row;
+    if (retryAfterSeconds) {
+      const delay = Math.max(retryAfterSeconds, 5 * 2 ** run.attempts);
+      const resume = sql`${clockSeconds} + ${delay}::int + 1`;
+      await tx
+        .insert(usage)
+        .values({ key: "groq:resume:" + run.model, used: resume })
+        .onConflictDoUpdate({
+          target: usage.key,
+          set: { used: sql`greatest(${usage.used}, ${resume})` },
+        });
+      // Release the lease without inserting a result. The same unfinished
+      // case will be picked up again, even if this worker restarts.
+      if (!stopRun && run.attempts + 1 < 3) {
+        await tx
+          .update(runs)
+          .set({
+            status: "retrying",
+            lease: null,
+            due: sql`now() + ${delay}::int * interval '1 second'`,
+          })
+          .where(eq(runs.id, run.id));
+        return true;
+      }
+    }
+    await tx.insert(results).values(result);
+    if (retryAfterSeconds || stopRun) {
+      await tx
+        .update(runs)
+        .set({ status: "failed", lease: null })
+        .where(eq(runs.id, run.id));
+      return true;
+    }
     const [pending] = await tx
       .select({ id: cases.id })
       .from(cases)
@@ -92,7 +130,9 @@ export async function finish(
         status: pending ? "running" : "completed",
         lease: null,
         attempts: 0,
-        due: sql`now()`,
+        due: pending
+          ? sql`now() + ${Math.ceil(60000 / callsPerMinute())}::int * interval '1 millisecond'`
+          : sql`now()`,
       })
       .where(eq(runs.id, run.id));
     return true;

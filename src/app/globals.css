@@ -271,6 +271,8 @@ tr:hover {
 .Error,
 .Unchanged,
 .running,
+.retrying,
+.Skipped,
 .failed,
 .Pending {
   padding: 4px 10px;
@@ -296,6 +298,7 @@ strong {
   background: #fff0f2;
 }
 .Error,
+.retrying,
 .running {
   color: #905810;
   background: #fff5dc;

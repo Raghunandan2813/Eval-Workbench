@@ -76,9 +76,11 @@ function Metrics({ run }: { run: Run }) {
   return (
     <div className="metrics">
       {[
-        ["Pass rate", s.rate + "%"],
-        ["Passed", s.passed + " / " + run.results.length],
-        ["Avg. latency", s.latency + " ms"],
+        ["Overall pass rate", run.results.length ? s.rate + "%" : "—"],
+        ["Correct answers", s.passed + " / " + s.answered],
+        ["Answer accuracy", s.accuracy === null ? "—" : s.accuracy + "%"],
+        ["Request errors", String(s.errors)],
+        ["Avg. latency", s.answered ? s.latency + " ms" : "—"],
         ["Total tokens", s.tokens.toLocaleString("en-US")],
       ].map(([label, v]) => (
         <div key={label}>
@@ -172,6 +174,12 @@ function Comparison({
           <h2>
             {dataset.name} · {stats(first).rate}% → {stats(second).rate}%
           </h2>
+          {(stats(first).errors > 0 || stats(second).errors > 0) && (
+            <p className="mb-4">
+              Overall pass rates include request errors. Review the Error rows
+              before comparing answer quality.
+            </p>
+          )}
           <div className="flex gap-3 flex-wrap mb-5">
             {["Fixed", "Broken", "Unchanged", "Error"].map((k) => (
               <span key={k} className={k}>
@@ -333,12 +341,30 @@ export default async function Page({
             <p className="whitespace-pre-wrap my-4">{r.prompt}</p>
             <Metrics run={r} />
           </div>
-          {["running", "queued"].includes(r.status) && (
+          {["running", "queued", "retrying"].includes(r.status) && (
             <Refresh runId={r.id} status={r.status} count={r.results.length} />
           )}
           {r.status === "queued" && (
             <p className="mt-4">
               Queued for evaluation. You can leave this page and return later.
+            </p>
+          )}
+          {r.status === "retrying" && (
+            <p className="mt-4" role="status">
+              Groq is temporarily unavailable or rate limited. The worker will
+              retry this case automatically.
+            </p>
+          )}
+          {stats(r).errors > 0 && (
+            <p className="mt-4">
+              Request errors lower the overall pass rate. Answer accuracy counts
+              only responses that could be graded.
+            </p>
+          )}
+          {r.status === "failed" && (
+            <p className="mt-4">
+              This run stopped. Review the error details before starting another
+              run.
             </p>
           )}
           <h2 className="capitalize">
@@ -363,7 +389,9 @@ export default async function Page({
                   ? "Passed"
                   : x
                     ? "Failed"
-                    : "Pending";
+                    : r.status === "failed"
+                      ? "Skipped"
+                      : "Pending";
               return (
                 <tr key={c.id}>
                   <td>{c.input}</td>

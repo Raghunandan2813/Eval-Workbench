@@ -94,7 +94,17 @@ export async function launch(_: string, form: FormData) {
       try {
         for (const c of dataset.cases) {
           const start = Date.now();
-          r.results.push(await evaluate(r, c, deadline - start));
+          const { retryAfterSeconds, stopRun, ...row } = await evaluate(
+            r,
+            c,
+            deadline - start,
+          );
+          r.results.push(row);
+          if (stopRun || retryAfterSeconds) {
+            r.status = "failed";
+            saveLocal(r);
+            return;
+          }
           saveLocal(r);
         }
         r.status = "completed";

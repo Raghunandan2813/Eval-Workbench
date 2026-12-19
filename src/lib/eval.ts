@@ -26,6 +26,8 @@ export function stats(run: Run) {
   return {
     passed,
     errors: rows.length - valid.length,
+    answered: valid.length,
+    accuracy: valid.length ? Math.round((passed * 100) / valid.length) : null,
     rate: rows.length ? Math.round((passed * 100) / rows.length) : 0,
     latency: Math.round(
       valid.reduce((s, r) => s + r.latency, 0) / (valid.length || 1),

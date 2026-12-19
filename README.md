@@ -45,12 +45,20 @@ The first target is 1,000 registered accounts. Actual capacity depends on simult
 | DAILY_RUN_LIMIT | 10 | Each owner per UTC day |
 | DAILY_UPLOAD_LIMIT | 20 | Each owner per UTC day |
 | GLOBAL_DAILY_CASE_LIMIT | 10,000 | Cases accepted across all owners per UTC day |
-| MODEL_CALLS_PER_MINUTE | 30 | Shared fixed-minute dispatch allowance |
+| MODEL_CALLS_PER_MINUTE | 8 | Shared fixed-minute dispatch allowance, including retries |
 | WORKER_CONCURRENCY | 2 | Parallel worker loops per process |
 
 At 20 cases per run the default global cap admits 500 runs per day. For 1,000 people running 20 cases twice daily, plan for 40,000 cases per day. Evenly spread over eight hours, this requires at least 84 requests per minute plus headroom. Check [Groq limits](https://console.groq.com/settings/limits) including tokens, daily budgets and model-specific limits before raising caps. The case cap counts submissions. A restarted worker may repeat an interrupted provider call. These settings do not cap billed currency.
 
-Each claim locks one run with SKIP LOCKED, leases one case for 90 seconds and releases the database connection before inference. Expired leases can be reclaimed. Three consecutive abandoned attempts fail the run. Stale workers cannot commit a result after reassignment. Provider errors are recorded and execution continues. Results are unique per case and run. Monitor oldest queued age, error ratios, database pool saturation, daily usage and provider throttling. Increase worker replicas when queue age rises and database and provider capacity allow it. Archive old usage counters and historical results according to your retention requirements.
+Each claim locks one run with SKIP LOCKED, leases one case for 90 seconds and releases the database connection before inference. Expired leases can be reclaimed. Stale workers cannot commit a result after reassignment. Results are unique per case and run. Monitor oldest queued age, error ratios, database pool saturation, daily usage and provider throttling. Increase worker replicas when queue age rises and database and provider capacity allow it. Archive old usage counters and historical results according to your retention requirements.
+
+### Handling model limits
+
+Existing deployments retain their configured limit. Check [Groq account limits](https://console.groq.com/settings/limits) and set `MODEL_CALLS_PER_MINUTE` on every worker. Use 8 as a starting point for a 10 RPM allowance. Requests also consume token and daily quotas. Redeploy after changing settings and stop any older workers using the same queue.
+
+The database worker spaces out consecutive cases within a run. HTTP 429, 498 and 503 responses pause dispatch for the affected model across workers. The worker uses the provider's retry delay when available and retries the unfinished case for up to three total attempts, including abandoned leases. Longer waits (over five minutes), exhausted attempts and HTTP 401, 403 or 404 stop the run. Local file demos stop on these provider errors without scheduling a retry. Completed runs keep their recorded results.
+
+Overall pass rate counts every processed case. Answer accuracy counts only graded responses. A high accuracy with many request errors says little about the ungraded cases.
 
 ## Checks
 

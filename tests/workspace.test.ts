@@ -52,6 +52,8 @@ test("ownership, quotas, job recovery, pagination and durable results", async (t
   const row = { ...samples[0].results[0], runId: run.id, caseId: old.item.id };
   assert.equal(await finish(conn, old, row), false);
   assert.ok(await finish(conn, recovered, row));
+  assert.equal(await claim(conn), null, "wait between consecutive model calls");
+  await conn.update(runs).set({ due: sql`now()-interval '1 second'` });
   assert.ok(
     await step(conn, async (_, c) => ({ ...row, id: "new", caseId: c.id })),
   );
