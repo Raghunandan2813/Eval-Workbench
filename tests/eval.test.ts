@@ -16,9 +16,33 @@ test("upload formats and limits", () => {
     "",
     "wrong\nfoo",
     "input,expected\n ,a",
-    "input\n" + "a\n".repeat(60),
+    "input\n" + "a\n".repeat(10001),
+    "input\nbad\0data",
   ])
     assert.throws(() => parseUpload("a.csv", text));
+});
+test("CSV and JSON preserve 10,000 questions and reject overflow without truncating", () => {
+  const rows = Array.from({ length: 10000 }, (_, i) => ({
+    input: "Question " + i,
+    expected: String(i),
+  }));
+  const lines = rows.map((r) => r.input + "," + r.expected);
+  const csv = "input,expected\r\n" + lines.join("\r\n") + "\r\n";
+  assert.deepEqual(parseUpload("a.csv", csv), rows);
+  const spaced = csv.replace(
+    "Question 5000,",
+    "\r\n".repeat(200) + "Question 5000,",
+  );
+  assert.deepEqual(parseUpload("a.csv", spaced), rows);
+  assert.throws(() => parseUpload("a.csv", spaced + "Extra,0"), /10,000/);
+  assert.throws(() => parseUpload("a.csv", 'input,expected\n"unclosed,1'));
+  assert.deepEqual(parseUpload("a.json", JSON.stringify(rows)), rows);
+  assert.throws(() => parseUpload("a.csv", csv + "Extra,0"), /10,000/);
+  assert.throws(
+    () => parseUpload("a.json", JSON.stringify([...rows, rows[0]])),
+    /10,000/,
+  );
+  assert.equal(parseUpload("a.csv", "input\n" + "a\n".repeat(51)).length, 51);
 });
 test("graders", () => {
   assert.ok(grade("exact", " Paris ", "PARIS"));

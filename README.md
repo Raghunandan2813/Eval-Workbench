@@ -64,9 +64,19 @@ Overall pass rate counts every processed case. Answer accuracy counts only grade
 
 - `npm test` runs parser, grading, comparison and embedded Postgres integration tests.
 - `npm run test:scale` creates a temporary in-memory PostgreSQL database with 1,000 owners, 2,000 runs and 40,000 results. It verifies 1,000 sequential dashboard queries. It does not simulate concurrent browsers, real auth or model requests.
+- `npm run test:activity` exercises sign-in, CSV upload and private dataset reads for 1,000 simultaneous synthetic users. `npm run test:activity:10k` runs a separate overload check. See the [local prerequisites, results and interpretation](docs/load-test.md) before running either command.
+- `npm run test:dataset:10k` uses the same local prerequisites and production build to submit a 10,000-question CSV through the web form and process one full run with simulated answers. It checks owner isolation, live progress, pagination, full-run totals and comparison counts without calling Groq.
 - `npm run build` then `node tests/smoke.mjs` checks local demo pages and the unauthenticated sign-in gate using placeholder settings on loopback ports 3112 and 3113.
 - Before launch, ramp controlled staging traffic with synthetic data and a stub provider. Measure concurrent users, p95 page latency, failed requests, queue delay and worker throughput. Repeat a small bounded run with real Groq calls. The local checks do not establish a production concurrency rating.
 
 ## Evaluation rules
 
-Upload CSV or JSON arrays with input and optionally expected. Each file may contain 1–50 cases up to 500 KB. Include exactly one {{input}} placeholder. Exact and contains ignore case and surrounding whitespace and require expected values. Valid JSON checks syntax only. Pass rate includes errors in the denominator. Latency excludes errors. Comparisons separate request failures from regressions.
+Upload one CSV with an `input` header or a JSON array of objects with an `input` property. A dataset can have 1–10,000 questions, up to 4 MiB per file and 4,000 characters per field. A CSV header does not count as a question. Oversized datasets are rejected in full. Each database upload reserves one upload slot and all rows commit in one transaction.
+
+Include exactly one `{{input}}` placeholder in the prompt. Exact and contains ignore case and surrounding whitespace and require `expected` on every row. Valid JSON checks syntax only. Pass rate includes errors in the denominator. Latency excludes errors. Comparisons separate request failures from regressions.
+
+The hosted worker processes one question at a time within each run. It saves every result and records a checkpoint every 50 questions in the existing usage table. A 10,000-question dataset runs as one job with 200 batches. Dataset, run and comparison pages show 50 cases at a time. Progress, score and comparison totals cover the whole run. Reopen the same run after signing back in to check its progress.
+
+A 10,000-question submission needs the entire default shared daily allowance available at launch. At 8 model calls per minute, budget at least 20 hours and 50 minutes plus time for responses, other jobs and retries. Check provider token and daily quotas as well. The web app and worker should use the same rate setting. Keep the worker running. File-only demos require the local server to stay up and only save progress at batch boundaries on large runs.
+
+Deploy the updated web app and worker together. No schema migration is required. For self-hosting, reload the updated Caddy configuration so the proxy accepts multipart requests containing a 4 MiB file.

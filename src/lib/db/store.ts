@@ -19,6 +19,13 @@ import {
   type Run,
 } from "./schema";
 import { demo, samples } from "../demo";
+import {
+  compare as compareRuns,
+  countChanges,
+  totalsFor,
+  type ChangeCounts,
+} from "../eval";
+import { BATCH_SIZE, DEFAULT_DAILY_CASES, MAX_CASES } from "../limits";
 const connection = process.env.DATABASE_URL;
 export const db = connection
   ? drizzle(
@@ -80,8 +87,30 @@ export async function getDataset(
       .from(cases)
       .where(eq(cases.datasetId, d.id))
       .orderBy(cases.position)
-      .limit(51),
+      .limit(MAX_CASES + 1),
   };
+}
+// Validate the entire dataset at launch without transferring all the questions
+// from Postgres to the web server. The worker reads the inputs as it needs them.
+export async function runInputs(owner: string, id: string, conn = db) {
+  if (!conn || id === demo.id) {
+    const dataset = await getDataset(owner, id, conn);
+    const items = dataset?.cases ?? [];
+    return {
+      total: items.length,
+      missing: items.some((c) => !c.expected?.trim()),
+      items,
+    };
+  }
+  const [summary] = await conn
+    .select({
+      total: count(),
+      missing: sql<boolean>`bool_or(coalesce(${cases.expected}, '') ~ '^[[:space:]]*$')`,
+    })
+    .from(datasets)
+    .innerJoin(cases, eq(cases.datasetId, datasets.id))
+    .where(and(eq(datasets.owner, owner), eq(datasets.id, id)));
+  return { ...summary, items: [] };
 }
 type View = {
   section: string;
@@ -92,6 +121,7 @@ type View = {
   b?: string;
 };
 export async function workspace(owner: string, v: View, conn = db) {
+  const caseOffset = (v.page - 1) * BATCH_SIZE;
   if (!conn) {
     localOnly(owner);
     const all = read<Run>("r-").sort((a, b) =>
@@ -101,11 +131,26 @@ export async function workspace(owner: string, v: View, conn = db) {
       b.createdAt.localeCompare(a.createdAt),
     );
     const full = [...all, ...samples];
-    const ds = [...sets, demo].map((d) => ({
+    const ds: Dataset[] = [...sets, demo].map((d) => ({
       ...d,
+      caseCount: d.cases.length,
+      cases: d.cases.slice(caseOffset, caseOffset + BATCH_SIZE),
       runCount: full.filter((r) => r.datasetId === d.id).length,
     }));
-    return { ds, runs: full, more: false };
+    const visible = new Set(ds.flatMap((d) => d.cases.map((c) => c.id)));
+    const history: Run[] = full.map((r) => ({
+      ...r,
+      totals: totalsFor(r.results),
+      results: r.results.filter((row) => visible.has(row.caseId)),
+    }));
+    const done = full.filter((r) => r.status === "completed");
+    const a = done.find((r) => r.id === v.a) ?? done[1];
+    const b = done.find((r) => r.id === v.b) ?? done[0];
+    const changes =
+      v.section === "compare" && a.datasetId === b.datasetId && a !== b
+        ? countChanges(compareRuns(a, b))
+        : null;
+    return { ds, runs: history, more: false, changes };
   }
 
   const { section, id, page } = v;
@@ -116,7 +161,7 @@ export async function workspace(owner: string, v: View, conn = db) {
   const runDetail = section === "runs" && id && id !== "new";
   const newRun = section === "runs" && id === "new";
   if (section === "datasets" && id === "new")
-    return { ds: [], runs: [], more: false };
+    return { ds: [], runs: [], more: false, changes: null };
 
   // Bound both history windows before joining cases or results. Only list
   // views fetch one extra ID to tell whether there is another page.
@@ -187,6 +232,27 @@ export async function workspace(owner: string, v: View, conn = db) {
     : datasetList
       ? sql`(select count(*) from recent_sets) > ${pageSize}`
       : sql`false`;
+  // The totals cover the entire comparison. Only page-sized answer text is
+  // sent to the application, even when both runs contain 10,000 results.
+  const diff = compare
+    ? sql`(
+    select json_build_object(
+      'Fixed', count(*) filter (where change = 'Fixed'),
+      'Broken', count(*) filter (where change = 'Broken'),
+      'Unchanged', count(*) filter (where change = 'Unchanged'),
+      'Error', count(*) filter (where change = 'Error')
+    ) from (
+      select case
+        when y.id is null or x.error is not null or y.error is not null then 'Error'
+        when x.passed = y.passed then 'Unchanged'
+        when x.passed then 'Broken' else 'Fixed' end as change
+      from selected_runs a join selected_runs b on a.dataset_id = b.dataset_id
+      join results x on x.run_id = a.id
+      left join results y on y.run_id = b.id and y.case_id = x.case_id
+      where a.id = ${detail(v.a, 1)} and b.id = ${detail(v.b, 0)}
+    ) pairs having count(*) > 0
+  )`
+    : sql`null`;
   const query = sql`
     with recent_runs as (${recentRuns}), recent_sets as (${recentSets}),
     pinned as (${pinned}),
@@ -206,18 +272,37 @@ export async function workspace(owner: string, v: View, conn = db) {
         union select dataset_id from selected_runs
         ${selectedSet}
       )
+    ),
+    case_page as (
+      select c.* from selected_sets d
+      cross join lateral (
+        select * from cases where dataset_id = d.id
+        order by position limit ${BATCH_SIZE} offset ${caseOffset}
+      ) c where ${showCases}
     )
     select
       array_to_json(array(
         select json_build_object(
           'id', r.id, 'datasetId', r.dataset_id, 'createdAt', r.created_at,
           'model', r.model, 'grader', r.grader, 'status', r.status, 'prompt', r.prompt,
+          'totals', (
+            select json_build_object(
+              'completed', count(*),
+              'answered', count(*) filter (where error is null),
+              'passed', count(*) filter (where passed and error is null),
+              'totalLatency', coalesce(sum(latency_ms) filter (where error is null),0),
+              'tokens', coalesce(sum(tokens_in::bigint + tokens_out),0)
+            ) from results where run_id = r.id
+          ),
           'results', array(
             select json_build_object(
               'id', id, 'runId', run_id, 'caseId', case_id, 'passed', passed, 'error', error,
               'latency', latency_ms, 'tokensIn', tokens_in, 'tokensOut', tokens_out,
               'output', case when r.detailed then output else '' end
-            ) from results where run_id = r.id
+            ) from results where run_id = r.id and (
+              not r.detailed or r.dataset_id = ${demo.id}
+              or case_id in (select id from case_page)
+            ) limit ${BATCH_SIZE}
           )
         ) from selected_runs r order by r.created_at desc, r.id desc
       )) as history,
@@ -229,18 +314,19 @@ export async function workspace(owner: string, v: View, conn = db) {
           'cases', array(
             select json_build_object(
               'id', id, 'datasetId', dataset_id, 'position', position, 'input', input, 'expected', expected
-            ) from cases where dataset_id = d.id and ${showCases} order by position
+            ) from case_page where dataset_id = d.id order by position
           )
         ) from selected_sets d order by d.created_at desc, d.id desc
       )) as ds,
-      ${demoCountQuery} as "demoCount", ${hasMore} as more
+      ${demoCountQuery} as "demoCount", ${hasMore} as more, ${diff} as changes
   `;
-  const { ds, history, demoCount, more } = await readPage(conn, query);
+  const { ds, history, demoCount, more, changes } = await readPage(conn, query);
   ds.push({ ...demo, runCount: samples.length + demoCount });
-  return { ds, runs: [...history, ...samples], more };
+  return { ds, runs: [...history, ...samples], more, changes };
 }
 
 type ViewRow = {
+  changes: ChangeCounts | null;
   history: Run[];
   ds: Dataset[];
   demoCount: number;
@@ -292,6 +378,7 @@ export async function insertDataset(
 ) {
   if (access && (access.role !== "member" || access.uploads === 0))
     return false;
+  if (!d.cases.length || d.cases.length > MAX_CASES) return false;
   if (!conn) {
     localOnly(owner);
     save(d);
@@ -308,7 +395,11 @@ export async function insertDataset(
     )
       return false;
     await tx.insert(datasets).values({ ...d, owner });
-    await tx.insert(cases).values(d.cases);
+    // Coalesce ten batches per write. A failed chunk rolls back the dataset,
+    // earlier chunks and the single upload reservation together.
+    const chunkSize = BATCH_SIZE * 10;
+    for (let i = 0; i < d.cases.length; i += chunkSize)
+      await tx.insert(cases).values(d.cases.slice(i, i + chunkSize));
     return true;
   });
 }
@@ -350,14 +441,14 @@ export async function startRun(
         .select({ n: count() })
         .from(cases)
         .where(eq(cases.datasetId, r.datasetId));
-      if (!size.n || size.n > 50) return false;
+      if (!size.n || size.n > MAX_CASES) return false;
       if (
         !(await reserve(tx, "run:" + owner + ":" + day, 1, max)) ||
         !(await reserve(
           tx,
           "cases:" + day,
           size.n,
-          limit("GLOBAL_DAILY_CASE_LIMIT", 10000),
+          limit("GLOBAL_DAILY_CASE_LIMIT", DEFAULT_DAILY_CASES),
         ))
       )
         throw new Capacity();

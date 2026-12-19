@@ -19,29 +19,47 @@ export function grade(kind: string, output: string, expected: string | null) {
     b = expected.trim().toLowerCase();
   return kind === "exact" ? a === b : kind === "contains" && a.includes(b);
 }
-export function stats(run: Run) {
-  const rows = run.results,
-    valid = rows.filter((r) => !r.error);
-  const passed = valid.filter((r) => r.passed).length;
+export function totalsFor(rows: Run["results"]) {
+  const valid = rows.filter((r) => !r.error);
   return {
-    passed,
-    errors: rows.length - valid.length,
+    completed: rows.length,
+    passed: valid.filter((r) => r.passed).length,
     answered: valid.length,
-    accuracy: valid.length ? Math.round((passed * 100) / valid.length) : null,
-    rate: rows.length ? Math.round((passed * 100) / rows.length) : 0,
-    latency: Math.round(
-      valid.reduce((s, r) => s + r.latency, 0) / (valid.length || 1),
-    ),
+    totalLatency: valid.reduce((s, r) => s + r.latency, 0),
     tokens: rows.reduce((s, r) => s + r.tokensIn + r.tokensOut, 0),
   };
+}
+export function stats(run: Run) {
+  const { completed, passed, answered, totalLatency, tokens } =
+    run.totals ?? totalsFor(run.results);
+  return {
+    completed,
+    passed,
+    answered,
+    tokens,
+    errors: completed - answered,
+    accuracy: answered ? Math.round((passed * 100) / answered) : null,
+    rate: completed ? Math.round((passed * 100) / completed) : 0,
+    latency: Math.round(totalLatency / (answered || 1)),
+  };
+}
+export type ChangeCounts = Record<
+  "Fixed" | "Broken" | "Unchanged" | "Error",
+  number
+>;
+export function countChanges(rows: ReturnType<typeof compare>): ChangeCounts {
+  const totals = { Fixed: 0, Broken: 0, Unchanged: 0, Error: 0 };
+  for (const { change } of rows) totals[change]++;
+  return totals;
 }
 export function compare(a: Run, b: Run) {
   if (a.datasetId !== b.datasetId)
     throw Error("Choose runs from the same dataset.");
+  const after = new Map(b.results.map((row) => [row.caseId, row]));
   return a.results
     .map((x) => {
-      const y = b.results.find((r) => r.caseId === x.caseId);
-      const change =
+      const y = after.get(x.caseId);
+      const change: keyof ChangeCounts =
         !y || x.error || y.error
           ? "Error"
           : x.passed === y.passed

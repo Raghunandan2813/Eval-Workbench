@@ -16,9 +16,16 @@ import {
 import { account } from "@/lib/auth";
 import { Login } from "../login";
 import { signOut } from "../session";
-import { workspace } from "@/lib/db/store";
+import { workspace, limit } from "@/lib/db/store";
+import { BATCH_SIZE, DEFAULT_DAILY_CASES, DEFAULT_RPM } from "@/lib/limits";
 import type { Run, Dataset } from "@/lib/db/schema";
-import { compare, stats, graders } from "@/lib/eval";
+import {
+  compare,
+  stats,
+  graders,
+  countChanges,
+  type ChangeCounts,
+} from "@/lib/eval";
 import { Upload, NewRun, Refresh } from "../forms";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -71,12 +78,67 @@ function Table({
     </div>
   );
 }
+function CasePages({
+  page,
+  total,
+  path,
+  params = {},
+}: {
+  page: number;
+  total: number;
+  path: string;
+  params?: Record<string, string>;
+}) {
+  const last = Math.ceil(total / BATCH_SIZE);
+  if (page > Math.max(last, 1)) notFound();
+  if (last <= 1) return null;
+  const href = (n: number) =>
+    path + "?" + new URLSearchParams({ ...params, page: String(n) });
+  const fmt = (n: number) => n.toLocaleString("en-US");
+  return (
+    <div className="case-pages">
+      <small>
+        Cases {fmt((page - 1) * BATCH_SIZE + 1)}–
+        {fmt(Math.min(page * BATCH_SIZE, total))} of {fmt(total)}
+      </small>
+      {page > 1 && (
+        <Link className="accent" href={href(page - 1)}>
+          Previous
+        </Link>
+      )}
+      <form action={path} method="get">
+        {Object.entries(params).map(([name, value]) => (
+          <input type="hidden" key={name} name={name} value={value} />
+        ))}
+        <label>
+          Page{" "}
+          <input
+            key={page}
+            type="number"
+            name="page"
+            min={1}
+            max={last}
+            defaultValue={page}
+            required
+          />{" "}
+          of {last}
+        </label>
+        <button className="secondary">Go</button>
+      </form>
+      {page < last && (
+        <Link className="accent" href={href(page + 1)}>
+          Next
+        </Link>
+      )}
+    </div>
+  );
+}
 function Metrics({ run }: { run: Run }) {
   const s = stats(run);
   return (
     <div className="metrics">
       {[
-        ["Overall pass rate", run.results.length ? s.rate + "%" : "—"],
+        ["Overall pass rate", s.completed ? s.rate + "%" : "—"],
         ["Correct answers", s.passed + " / " + s.answered],
         ["Answer accuracy", s.accuracy === null ? "—" : s.accuracy + "%"],
         ["Request errors", String(s.errors)],
@@ -112,11 +174,15 @@ function Comparison({
   ds,
   a,
   b,
+  page,
+  totals,
 }: {
   runs: Run[];
   ds: Dataset[];
   a?: string;
   b?: string;
+  page: number;
+  totals: ChangeCounts | null;
 }) {
   const available = runs.filter((r) => r.status === "completed");
   const first = available.find((r) => r.id === a) ?? available[1],
@@ -158,6 +224,7 @@ function Comparison({
     );
   }
   const same = changes?.filter((x) => x.change === "Unchanged") || [];
+  const counts = totals ?? countChanges(changes ?? []);
   return (
     <>
       <Heading title="Compare runs" />
@@ -181,19 +248,25 @@ function Comparison({
             </p>
           )}
           <div className="flex gap-3 flex-wrap mb-5">
-            {["Fixed", "Broken", "Unchanged", "Error"].map((k) => (
+            {(Object.keys(counts) as (keyof ChangeCounts)[]).map((k) => (
               <span key={k} className={k}>
-                {changes.filter((x) => x.change === k).length} {k}
+                {counts[k].toLocaleString("en-US")} {k}
               </span>
             ))}
           </div>
           {first.grader !== second.grader && (
             <p>These runs use different graders.</p>
           )}
+          <CasePages
+            page={page}
+            total={dataset.caseCount ?? dataset.cases.length}
+            path="/compare"
+            params={{ a: first.id, b: second.id }}
+          />
           {same.length !== changes.length &&
             rows(changes.filter((x) => x.change !== "Unchanged"))}
           <details>
-            <summary>Unchanged ({same.length})</summary>
+            <summary>Unchanged on this page ({same.length})</summary>
             {rows(same)}
           </details>
         </>
@@ -218,7 +291,7 @@ export default async function Page({
   const q = await searchParams;
   const user = await account();
   if (!user) return <Login />;
-  const { access } = user;
+  const { access, id: owner } = user;
   if (access.role === "disabled")
     return (
       <main>
@@ -239,7 +312,7 @@ export default async function Page({
   )
     notFound();
   const page = Math.max(1, Math.min(100000, Math.floor(Number(q.page) || 1)));
-  const { ds, runs, more } = await workspace(user.id, {
+  const { ds, runs, more, changes } = await workspace(user.id, {
     section,
     id,
     page,
@@ -271,7 +344,16 @@ export default async function Page({
     );
   function content() {
     if (section === "compare" && !id)
-      return <Comparison runs={runs} ds={ds} a={q.a} b={q.b} />;
+      return (
+        <Comparison
+          runs={runs}
+          ds={ds}
+          a={q.a}
+          b={q.b}
+          page={page}
+          totals={changes}
+        />
+      );
     if (section === "datasets" && id) {
       if (id === "new")
         return (
@@ -285,11 +367,18 @@ export default async function Page({
       return (
         <>
           <Heading title={d.name}>{runLink(id)}</Heading>
-          <h2>{d.cases.length} test cases</h2>
+          <h2>
+            {(d.caseCount ?? d.cases.length).toLocaleString("en-US")} test cases
+          </h2>
+          <CasePages
+            page={page}
+            total={d.caseCount ?? d.cases.length}
+            path={"/datasets/" + id}
+          />
           <Table labels={["#", "Input", "Expected"]}>
             {d.cases.map((c, i) => (
               <tr key={c.id}>
-                <td>{i + 1}</td>
+                <td>{(page - 1) * BATCH_SIZE + i + 1}</td>
                 <td>{c.input}</td>
                 <td>{c.expected || "—"}</td>
               </tr>
@@ -311,12 +400,25 @@ export default async function Page({
               }))}
               initial={ds.find((d) => d.id === q.dataset)?.id || ds[0].id}
               live={!!process.env.GROQ_API_KEY}
+              daily={
+                owner === "local"
+                  ? null
+                  : limit("GLOBAL_DAILY_CASE_LIMIT", DEFAULT_DAILY_CASES)
+              }
+              rpm={limit("MODEL_CALLS_PER_MINUTE", DEFAULT_RPM)}
             />
           </>
         );
       const r = runs.find((x) => x.id === id);
       if (!r) notFound();
       const d = dataset(r);
+      const total = d.caseCount ?? d.cases.length;
+      const s = stats(r);
+      const active = ["running", "queued", "retrying"].includes(r.status);
+      const currentPage = Math.min(
+        Math.ceil(total / BATCH_SIZE),
+        Math.floor(s.completed / BATCH_SIZE) + 1,
+      );
       const other = runs.find(
         (x) =>
           x.datasetId === r.datasetId && x !== r && x.status === "completed",
@@ -341,8 +443,8 @@ export default async function Page({
             <p className="whitespace-pre-wrap my-4">{r.prompt}</p>
             <Metrics run={r} />
           </div>
-          {["running", "queued", "retrying"].includes(r.status) && (
-            <Refresh runId={r.id} status={r.status} count={r.results.length} />
+          {active && (
+            <Refresh runId={r.id} status={r.status} count={s.completed} />
           )}
           {r.status === "queued" && (
             <p className="mt-4">
@@ -367,10 +469,26 @@ export default async function Page({
               run.
             </p>
           )}
-          <h2 className="capitalize">
-            {r.status} · {r.results.length}/{d.caseCount ?? d.cases.length}{" "}
-            cases · {stats(r).errors} errors
+          <h2 className="capitalize" role="status">
+            {r.status} · {s.completed.toLocaleString("en-US")}/
+            {total.toLocaleString("en-US")} cases · {s.errors} errors
           </h2>
+          {total > BATCH_SIZE && active && (
+            <div className="batch-progress">
+              <progress
+                max={total}
+                value={s.completed}
+                aria-label="Cases processed"
+              />
+              <Link
+                className="accent"
+                href={"/runs/" + r.id + "?page=" + currentPage}
+              >
+                Batch {currentPage} of {Math.ceil(total / BATCH_SIZE)}
+              </Link>
+            </div>
+          )}
+          <CasePages page={page} total={total} path={"/runs/" + id} />
           <Table
             labels={[
               "Input",

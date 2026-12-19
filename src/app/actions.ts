@@ -6,7 +6,8 @@ import { requiredAccount } from "@/lib/auth";
 import { z } from "zod";
 import {
   insertDataset,
-  getDataset,
+  runInputs,
+  limit,
   startRun,
   saveLocal,
   db,
@@ -14,6 +15,16 @@ import {
 import type { Run } from "@/lib/db/schema";
 import { models } from "@/lib/eval";
 import { parseUpload } from "@/lib/upload";
+import {
+  MAX_CASES,
+  BATCH_SIZE,
+  CASE_RANGE,
+  MAX_UPLOAD_BYTES,
+  FILE_LIMIT,
+  DEFAULT_RPM,
+  DEFAULT_DAILY_CASES,
+} from "@/lib/limits";
+import { setTimeout as wait } from "node:timers/promises";
 export async function upload(_: string, form: FormData) {
   const { id: owner, access } = await requiredAccount();
   if (access.role !== "member" || access.uploads === 0)
@@ -24,9 +35,9 @@ export async function upload(_: string, form: FormData) {
     !name ||
     name.length > 80 ||
     !(file instanceof File) ||
-    file.size > 512000
+    file.size > MAX_UPLOAD_BYTES
   )
-    return "Enter a name and select a file up to 500 KB.";
+    return `Enter a name and select a file up to ${FILE_LIMIT}.`;
   const id = "d-" + crypto.randomUUID();
   let rows;
   try {
@@ -69,16 +80,19 @@ export async function launch(_: string, form: FormData) {
     .safeParse(Object.fromEntries(form));
   if (!config.success || config.data.prompt.split("{{input}}").length > 2)
     return "Choose a model and grader and include exactly one {{input}} in your prompt.";
-  const dataset = await getDataset(owner, config.data.datasetId);
-  if (!dataset || !dataset.cases.length || dataset.cases.length > 50)
-    return "Select a dataset with 1–50 cases.";
-  if (
-    config.data.grader !== "json_valid" &&
-    dataset.cases.some((c) => !c.expected)
-  )
+  const { total, missing, items } = await runInputs(
+    owner,
+    config.data.datasetId,
+  );
+  if (!total || total > MAX_CASES)
+    return `Select a dataset with ${CASE_RANGE} cases.`;
+  if (config.data.grader !== "json_valid" && missing)
     return "Missing expected answers. Choose Valid JSON or upload expected answers.";
   if (!process.env.GROQ_API_KEY)
     return "Set GROQ_API_KEY in .env.local and restart to run live evaluations.";
+  const daily = limit("GLOBAL_DAILY_CASE_LIMIT", DEFAULT_DAILY_CASES);
+  if (db && total > daily)
+    return `This dataset exceeds the shared daily budget of ${daily.toLocaleString("en-US")} cases. Choose a smaller dataset or contact the administrator.`;
   const r: Run = {
     ...config.data,
     id: "r-" + crypto.randomUUID(),
@@ -87,25 +101,26 @@ export async function launch(_: string, form: FormData) {
     results: [],
   };
   if (!(await startRun(owner, r, db, access)))
-    return "Daily run or workspace case limit reached. Try again tomorrow.";
+    return "Daily run limit reached or too few cases left in the shared daily budget. Try a smaller dataset or wait until midnight UTC.";
   if (!db)
     after(async () => {
-      const deadline = Date.now() + 260000;
+      // Local demos have no durable worker. Keep long evaluations paced and
+      // checkpoint them without rewriting a growing file after every call.
+      const interval = Math.ceil(
+        60000 / limit("MODEL_CALLS_PER_MINUTE", DEFAULT_RPM),
+      );
       try {
-        for (const c of dataset.cases) {
-          const start = Date.now();
-          const { retryAfterSeconds, stopRun, ...row } = await evaluate(
-            r,
-            c,
-            deadline - start,
-          );
+        for (const c of items) {
+          if (r.results.length) await wait(interval);
+          const { retryAfterSeconds, stopRun, ...row } = await evaluate(r, c);
           r.results.push(row);
           if (stopRun || retryAfterSeconds) {
             r.status = "failed";
             saveLocal(r);
             return;
           }
-          saveLocal(r);
+          if (total <= BATCH_SIZE || r.results.length % BATCH_SIZE === 0)
+            saveLocal(r);
         }
         r.status = "completed";
       } catch {

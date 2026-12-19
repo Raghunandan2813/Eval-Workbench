@@ -93,5 +93,12 @@ export type Run = Omit<
   typeof runs.$inferSelect,
   "owner" | "lease" | "due" | "attempts"
 > & {
+  totals?: {
+    completed: number;
+    passed: number;
+    answered: number;
+    totalLatency: number;
+    tokens: number;
+  };
   results: (typeof results.$inferSelect)[];
 };

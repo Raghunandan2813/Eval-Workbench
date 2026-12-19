@@ -3,6 +3,12 @@ import { useActionState, useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { launch, upload } from "./actions";
 import { models, graders } from "@/lib/eval";
+import {
+  BATCH_SIZE,
+  CASE_RANGE,
+  MAX_UPLOAD_BYTES,
+  FILE_LIMIT,
+} from "@/lib/limits";
 import { UploadCloud, Play } from "lucide-react";
 export function Refresh({
   runId,
@@ -53,6 +59,7 @@ export function Refresh({
 }
 export function Upload() {
   const [error, action, busy] = useActionState(upload, "");
+  const [tooLarge, setTooLarge] = useState(false);
   return (
     <form action={action} className="panel form">
       <label>
@@ -66,18 +73,28 @@ export function Upload() {
       </label>
       <label>
         Test cases
-        <input type="file" accept=".csv,.json" required name="file" />
+        <input
+          type="file"
+          accept=".csv,.json"
+          required
+          name="file"
+          onChange={(event) =>
+            setTooLarge((event.target.files?.[0]?.size ?? 0) > MAX_UPLOAD_BYTES)
+          }
+        />
       </label>
       <p>
-        CSV or JSON · 1–50 cases · 500 KB maximum
+        CSV or JSON · {CASE_RANGE} cases · {FILE_LIMIT} maximum
         <br />
         Include input and optionally expected for each case.
       </p>
       <a className="accent" download href="/sample-upload.csv">
         Download sample CSV
       </a>
-      <strong>{error}</strong>
-      <button disabled={busy}>
+      <strong role="alert">
+        {tooLarge ? `Choose a file up to ${FILE_LIMIT}.` : error}
+      </strong>
+      <button disabled={busy || tooLarge}>
         <UploadCloud />
         {busy ? "Saving…" : "Create dataset"}
       </button>
@@ -88,13 +105,20 @@ export function NewRun({
   options,
   initial,
   live,
+  daily,
+  rpm,
 }: {
   options: { name: string; id: string; count: number }[];
   initial: string;
   live: boolean;
+  daily: number | null;
+  rpm: number;
 }) {
   const [selected, set] = useState(initial);
   const [error, action, busy] = useActionState(launch, "");
+  const count = options.find((d) => d.id === selected)?.count ?? 0;
+  const minutes = Math.ceil(count / rpm);
+  const overBudget = daily !== null && count > daily;
   return (
     <form action={action} className="panel form">
       <label>
@@ -145,10 +169,32 @@ export function NewRun({
           ))}
         </select>
       </label>
-      <p>
-        This will make {options.find((d) => d.id === selected)?.count} model
-        calls.
-      </p>
+      <div aria-live="polite">
+        <p>
+          {count.toLocaleString("en-US")} model calls before retries
+          {count > BATCH_SIZE &&
+            ` · ${Math.ceil(count / BATCH_SIZE)} batches of up to ${BATCH_SIZE}`}
+        </p>
+        {count > BATCH_SIZE && (
+          <p>
+            At {rpm} calls per minute, allow about{" "}
+            {Math.floor(minutes / 60) > 0 && `${Math.floor(minutes / 60)} h `}
+            {minutes % 60} min or longer.{" "}
+            {daily === null
+              ? "Keep the local server running."
+              : "The worker continues after you leave this page."}
+          </p>
+        )}
+        {daily !== null && count >= daily && (
+          <strong>
+            {overBudget ? "This exceeds" : "This run needs"} the entire shared
+            daily allowance of {daily.toLocaleString("en-US")} cases.{" "}
+            {overBudget
+              ? "Choose a smaller dataset."
+              : "Any cases used today will prevent it from starting."}
+          </strong>
+        )}
+      </div>
       {!live && (
         <p>
           Live runs need GROQ_API_KEY in .env.local. Restart the server after
@@ -156,7 +202,7 @@ export function NewRun({
         </p>
       )}
       <strong>{error}</strong>
-      <button disabled={busy || !live}>
+      <button disabled={busy || !live || overBudget}>
         <Play />
         {busy ? "Starting…" : "Start run"}
       </button>

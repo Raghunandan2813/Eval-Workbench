@@ -34,7 +34,10 @@
     "worker": "node --env-file-if-exists=.env.local --import tsx src/worker.ts",
     "test:scale": "node --import tsx tests/scale.ts",
     "test:burst": "node tests/burst.mjs",
-    "test:headroom": "node tests/burst.mjs --headroom"
+    "test:headroom": "node tests/burst.mjs --headroom",
+    "test:activity": "node tests/signin-datasets.mjs",
+    "test:dataset:10k": "node --import tsx tests/large-dataset.mjs",
+    "test:activity:10k": "node tests/signin-datasets.mjs --headroom"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.3",
