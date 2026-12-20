@@ -11,7 +11,7 @@ import {
   startRun,
 } from "../src/lib/db/store";
 import { claim, finish, step, type Job } from "../src/lib/db/queue";
-import { caseProblem, timeEstimate } from "../src/lib/quota";
+import { balance, caseProblem, timeEstimate } from "../src/lib/quota";
 import { providerFailure, retryPlan } from "../src/lib/runner";
 
 const user = { role: "member" as const, runs: 1, uploads: 2 };
@@ -31,6 +31,20 @@ const answer = (job: Job, i: number) => ({
   id: "out-" + job.work[i].item.id,
   runId: job.run.id,
   caseId: job.work[i].item.id,
+});
+
+test("an exhausted shared budget never suggests a smaller upload", () => {
+  for (const used of [20_000, 21_000]) {
+    const message = caseProblem(balance(20_000, used), 349);
+    assert.match(message, /349 cases.*20,000.*midnight UTC/);
+    assert.doesNotMatch(message, /smaller/);
+  }
+  assert.match(caseProblem(balance(20_000, 19_652), 349), /348 left.*smaller/);
+  assert.equal(caseProblem(balance(20_000, 19_651), 349), "");
+  assert.equal(caseProblem(balance(20_000, 13_740), 349), "");
+  const oversized = caseProblem(balance(300, 300), 349);
+  assert.match(oversized, /daily limit is 300.*midnight UTC/);
+  assert.doesNotMatch(oversized, /smaller/);
 });
 
 test("daily balances distinguish member and shared limits, including rollback and UTC reset", async (t) => {

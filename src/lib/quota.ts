@@ -20,8 +20,14 @@ export function runProblem(remaining: number) {
 
 export function caseProblem(cases: Balance | null, size: number) {
   if (!cases || size <= cases.remaining) return "";
-  if (size > cases.limit)
-    return `This run needs ${number(size)} cases. The workspace daily limit is ${number(cases.limit)}. Choose a smaller dataset or contact your administrator.`;
+  if (size > cases.limit) {
+    const advice = cases.remaining === 0
+      ? "No cases remain today. After midnight UTC, split the dataset or ask your administrator to raise the limit."
+      : "Choose a smaller dataset or contact your administrator.";
+    return `This run needs ${number(size)} cases. The workspace daily limit is ${number(cases.limit)}. ${advice}`;
+  }
+  if (cases.remaining === 0)
+    return `This run needs ${number(size)} cases. The workspace has 0 left today. The shared daily limit is ${number(cases.limit)} cases. Try again after midnight UTC.`;
   return `This run needs ${number(size)} cases. The workspace has ${number(cases.remaining)} left today. Choose a smaller dataset or wait until midnight UTC.`;
 }
 
