@@ -1,22 +1,156 @@
+import { cache } from "react";
+import { isIP } from "node:net";
 import { workspaceAccess } from "./access";
 import { cookies, headers } from "next/headers";
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupportedStorage } from "@supabase/supabase-js";
 import { redirect } from "next/navigation";
+import { z } from "zod";
 export const sessionName = "ew-session";
-export function authClient() {
+export const recoveryName = "ew-recovery";
+export const flowName = (flow: "google" | "recovery") => "ew-pkce-" + flow;
+export const cookieBase = {
+  httpOnly: true,
+  sameSite: "lax",
+  secure: process.env.NODE_ENV === "production",
+  path: "/",
+} as const;
+
+// The visitor's address as reported by Vercel or the Caddy proxy, which
+// replace any value the browser sends. Do not expose `next start` directly.
+export async function clientAddress() {
+  const h = await headers();
+  const first = (h.get("x-forwarded-for") ?? h.get("x-real-ip") ?? "")
+    .split(",")[0]
+    .trim();
+  return isIP(first) ? first : null;
+}
+
+// The public origin used in Google and password reset links. Supabase only
+// redirects to its configured site URL host and allowed redirect URLs.
+export async function siteOrigin() {
+  if (process.env.SITE_URL) return new URL(process.env.SITE_URL).origin;
+  const h = await headers();
+  const host = h.get("x-forwarded-host") ?? h.get("host");
+  const proto =
+    h.get("x-forwarded-proto") ??
+    (process.env.NODE_ENV === "production" ? "https" : "http");
+  return proto + "://" + host;
+}
+
+export function authClient(ip?: string | null, storage?: SupportedStorage) {
   const url = process.env.SUPABASE_URL,
-    key = process.env.SUPABASE_PUBLISHABLE_KEY;
+    secret = process.env.SUPABASE_SECRET_KEY,
+    key = secret || process.env.SUPABASE_PUBLISHABLE_KEY;
   if (!url || !key || !process.env.DATABASE_URL)
     throw Error("Configure Supabase Auth and DATABASE_URL together.");
   return createClient(url, key, {
-    auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-      detectSessionInUrl: false,
-    },
+    // Supabase limits sign-in, sign-up and reset requests per IP address.
+    // Forwarding the visitor's address gives each person their own allowance
+    // instead of sharing the server's. Supabase accepts it with a secret key.
+    global: secret && ip ? { headers: { "sb-forwarded-for": ip } } : undefined,
+    auth: storage
+      ? {
+          flowType: "pkce",
+          storage,
+          persistSession: true,
+          autoRefreshToken: false,
+          detectSessionInUrl: false,
+        }
+      : {
+          persistSession: false,
+          autoRefreshToken: false,
+          detectSessionInUrl: false,
+        },
   });
 }
-export async function account() {
+
+// One PKCE step for Google sign-in or a password reset. The verifier stays in
+// an HTTP-only cookie between the redirect and the callback, so only the
+// browser that started the flow can complete it.
+const flowState = z.record(z.string(), z.string());
+export function pkceClient(ip: string | null, saved?: string) {
+  const items = new Map<string, string>();
+  try {
+    if (saved)
+      for (const [k, v] of Object.entries(
+        flowState.parse(JSON.parse(Buffer.from(saved, "base64url").toString())),
+      ))
+        items.set(k, v);
+  } catch {
+    // An altered or stale cookie simply fails the code exchange.
+  }
+  const client = authClient(ip, {
+    getItem: (k) => items.get(k) ?? null,
+    setItem: (k, v) => void items.set(k, v),
+    removeItem: (k) => void items.delete(k),
+  });
+  const save = () =>
+    Buffer.from(JSON.stringify(Object.fromEntries(items))).toString(
+      "base64url",
+    );
+  return { client, save };
+}
+
+type Tokens = { access_token: string; refresh_token: string };
+export async function startSession(session: {
+  access_token: string;
+  expires_in: number;
+}) {
+  (await cookies()).set(sessionName, session.access_token, {
+    ...cookieBase,
+    // setSession reports a fractional lifetime; Max-Age must be whole seconds.
+    maxAge: Math.max(0, Math.floor(session.expires_in)),
+  });
+}
+// A reset link signs the person in only far enough to choose a new password.
+export async function saveRecovery({ access_token, refresh_token }: Tokens) {
+  (await cookies()).set(
+    recoveryName,
+    Buffer.from(JSON.stringify([access_token, refresh_token])).toString(
+      "base64url",
+    ),
+    { ...cookieBase, maxAge: 15 * 60 },
+  );
+}
+export function readRecovery(value?: string): Tokens | null {
+  try {
+    const [access_token, refresh_token] = z
+      .tuple([z.string().min(1), z.string().min(1)])
+      .parse(JSON.parse(Buffer.from(value ?? "", "base64url").toString()));
+    return { access_token, refresh_token };
+  } catch {
+    return null;
+  }
+}
+
+// Show the Google button only when the provider is switched on in Supabase,
+// so nobody lands on a raw provider error. Cached for five minutes.
+let google: { until: number; enabled: Promise<boolean> } | undefined;
+export function googleEnabled() {
+  const url = process.env.SUPABASE_URL,
+    key =
+      process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_SECRET_KEY;
+  if (!url || !key) return Promise.resolve(false);
+  if (google && google.until > Date.now()) return google.enabled;
+  const entry = {
+    until: Date.now() + 30_000,
+    enabled: fetch(url + "/auth/v1/settings", {
+      headers: { apikey: key },
+      cache: "no-store",
+      signal: AbortSignal.timeout(2500),
+    })
+      .then(async (res) => {
+        if (!res.ok) return false;
+        entry.until = Date.now() + 5 * 60_000;
+        return (await res.json())?.external?.google === true;
+      })
+      .catch(() => false),
+  };
+  google = entry;
+  return entry.enabled;
+}
+
+export const account = cache(async () => {
   if (!process.env.DATABASE_URL) {
     const host = (await headers()).get("host") || "";
     if (
@@ -29,12 +163,11 @@ export async function account() {
       throw Error("Hosted workspaces require a database and authentication.");
     return { id: "local", email: "Local storage", access: workspaceAccess({}) };
   }
-  const client = authClient();
   const token = (await cookies()).get(sessionName)?.value;
   if (!token) return null;
   const {
     data: { user },
-  } = await client.auth.getUser(token);
+  } = await authClient(await clientAddress()).auth.getUser(token);
   return user?.email_confirmed_at
     ? {
         id: user.id,
@@ -42,7 +175,7 @@ export async function account() {
         access: workspaceAccess(user.app_metadata),
       }
     : null;
-}
+});
 export async function requiredAccount() {
   const user = await account();
   if (!user) redirect("/");

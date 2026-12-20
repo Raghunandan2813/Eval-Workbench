@@ -4,7 +4,7 @@ import Link, { useLinkStatus } from "next/link";
 import { useRouter } from "next/navigation";
 import { type ComponentProps, useState, useTransition } from "react";
 
-function Progress() {
+export function Progress() {
   return (
     <span className="navigation-progress" role="status">
       <span className="sr-only">Loading…</span>
@@ -26,6 +26,61 @@ export function WorkspaceLink({
       {children}
       <LinkProgress />
     </Link>
+  );
+}
+
+// Jump to a page of cases without reloading the whole document. Without
+// JavaScript the form still submits as an ordinary GET request.
+export function PageJump({
+  path,
+  params,
+  page,
+  last,
+}: {
+  path: string;
+  params: Record<string, string>;
+  page: number;
+  last: number;
+}) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  return (
+    <form
+      action={path}
+      method="get"
+      aria-busy={pending}
+      onSubmit={(e) => {
+        e.preventDefault();
+        const next = String(new FormData(e.currentTarget).get("page"));
+        if (pending || next === String(page)) return;
+        startTransition(() =>
+          router.push(
+            path + "?" + new URLSearchParams({ ...params, page: next }),
+          ),
+        );
+      }}
+    >
+      {Object.entries(params).map(([name, value]) => (
+        <input type="hidden" key={name} name={name} value={value} />
+      ))}
+      <label>
+        Page{" "}
+        <input
+          key={page}
+          type="number"
+          name="page"
+          min={1}
+          max={last}
+          defaultValue={page}
+          required
+        />{" "}
+        of {last}
+      </label>
+      <button className="secondary" disabled={pending}>
+        {pending ? "Opening…" : "Go"}
+      </button>
+      {pending && <Progress />}
+    </form>
   );
 }
 

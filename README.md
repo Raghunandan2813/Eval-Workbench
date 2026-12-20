@@ -10,12 +10,79 @@ For a local production build only, set LOCAL_DEMO=1 and bind next start to 127.0
 
 ## Multi-user staging
 
-1. Copy .env.example to .env.local. Use a dedicated Supabase staging project. Set SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY and DATABASE_URL. Never commit secrets. Configure email and password sign-in, email confirmation, the site URL and an outbound mail provider for real users. See [Supabase email configuration](https://supabase.com/docs/guides/auth/auth-smtp).
-2. Use a direct or session connection for schema setup. On a new empty database run `npm run db:push` and review the plan, or apply the baseline SQL in drizzle once. Do not run both. For existing installations, back up first and review the schema diff. Old records default to owner unassigned. Assign only verified records manually and review old running jobs before starting workers.
-3. For serverless web requests use a [Supabase transaction pooler](https://supabase.com/docs/guides/database/connecting-to-postgres). The web server and worker use trusted database connections. Enable RLS on all five tables with no direct client policies. Owner checks run on the server using the verified Supabase user. Recheck the installed RLS settings before deployment. Access cookies expire with the Supabase access token and users then sign in again.
-4. Set GROQ_API_KEY and the limits in the web and worker environments. Start the web app with `npm run build` then `npm start`. A Vercel deployment needs the same web environment variables. Never set LOCAL_DEMO in hosting.
-5. Start `npm run worker` as a separate, continuously running Node service with the repository files and production dependencies. The worker needs DATABASE_URL, GROQ_API_KEY, MODEL_CALLS_PER_MINUTE and WORKER_CONCURRENCY. Without it, jobs remain queued. Use a process supervisor with automatic restart. Keep queue settings identical across replicas.
-6. Test two confirmed accounts in separate browser profiles. Upload a dataset with one account, verify its private URL is unavailable to the other, then run both models on the same 20 cases. Compare two prompt versions. Restart a worker mid-run and verify recovery. Check real quota and latency before enabling signups.
+1. Copy .env.example to .env.local. Use a dedicated Supabase staging project. Set SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_SECRET_KEY, SITE_URL and DATABASE_URL, and follow [Sign-in, Google and password reset](#sign-in-google-and-password-reset). Never commit secrets. Configure email and password sign-in, email confirmation, the site URL and an outbound mail provider for real users. See [Supabase email configuration](https://supabase.com/docs/guides/auth/auth-smtp).
+2. Use a direct or session connection for schema setup. On a new empty database run `npm run db:push` and review the plan, or apply [the baseline](drizzle/0000_even_mauler.sql) followed by [the key migration](drizzle/0001_provider_keys.sql) once. Do not run both. For existing installations, back up first and review the schema diff. Old records default to owner unassigned. Assign only verified records manually and review old running jobs before starting workers.
+3. For serverless web requests use a [Supabase transaction pooler](https://supabase.com/docs/guides/database/connecting-to-postgres). The web server and worker use trusted database connections. Enable RLS on all six tables with no direct client policies. Owner checks run on the server using the verified Supabase user. Recheck the installed RLS settings before deployment. Access cookies expire with the Supabase access token and users then sign in again.
+4. Follow [Provider keys](#provider-keys) to configure key storage and optional workspace keys. Set the same limits on the web app and every worker. Start the web app with `npm run build` then `npm start`. A Vercel deployment needs the same web environment variables. Never set LOCAL_DEMO in hosting.
+5. Start `npm run worker` as a separate, continuously running Node service with the repository files and production dependencies. The worker needs DATABASE_URL, the same provider settings as the web app and WORKER_CONCURRENCY. Without it, jobs remain queued. Use a process supervisor with automatic restart. Keep queue settings identical across replicas.
+6. Test two confirmed accounts in separate browser profiles. Upload a dataset with one account, verify its private URL is unavailable to the other, then compare the available models on a small dataset. Compare two prompt versions. Restart a worker mid-run and verify recovery. Check real quota and latency before enabling signups.
+
+## Provider keys
+
+WorkBench supports GPT-OSS 20B and 120B on Groq, [Gemini 3.5 Flash-Lite](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite) and [Gemini Decision 2](https://aistudio.google.com/docs/decisions-api) on Google. Google sign-in authenticates your WorkBench account. Both Gemini models use the existing personal or workspace Gemini key.
+
+### Deploying this upgrade
+
+1. Stop the old worker processes before allowing personal-key runs. Older code cannot honor the selected key. Back up the database. If the baseline five tables already exist, apply only [0001_provider_keys.sql](drizzle/0001_provider_keys.sql) once in Supabase SQL Editor. This adds the RLS-protected `provider_keys` table and a nullable `runs.provider_key_id`. Existing runs keep their workspace source.
+2. Generate one private encryption secret per environment. Run the following command in a private terminal and save the result securely.
+
+   ```sh
+   node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
+   ```
+
+3. Set `PROVIDER_KEY_ENCRYPTION_KEY` to that same value on Vercel and each worker sharing the database. For local development with a private database use `.env.local`. The server uses AES-256-GCM and binds each encrypted value to its owner, provider and key version. Losing or changing this secret makes existing keys unreadable. Keep it separate from database backups. Leave it unset to disable saving personal keys.
+4. Optionally set `GROQ_API_KEY` and/or `GEMINI_API_KEY` on the web app and workers to offer workspace-funded calls. Leave each unset to require a personal key for that provider. Keep all secrets server-side and out of source control, request logs and `NEXT_PUBLIC_` variables. The file-only demo supports workspace keys only.
+5. Deploy the updated web app and worker together. The Vercel configuration defines the `evaluations` daemon in `vercel.json` using `Dockerfile.worker`. On a local development database, start `npm run worker` in a second terminal. Every worker connected to the same database can pick up eligible jobs, even if the web app runs on localhost.
+6. Test a small run on each configured provider first. Confirm the selected billing source in the run details. Verify that a second account cannot see the saved key.
+
+New Gemini and personal-key jobs use a `v2:` prefix on active database statuses. The app and progress API display the usual queued, running and retrying states. The original Groq-only worker cannot claim these jobs, even after a retry or an expired lease. Until a compatible worker starts, these jobs remain queued. Previously submitted jobs retain their stored statuses. Stop older workers before the upgrade and check the queue before restarting. Failed runs are never automatically resubmitted.
+
+### Using your own key
+
+Sign in as a member and open **API keys**. Save a [Groq key](https://console.groq.com/keys) or a [Gemini key](https://aistudio.google.com/apikey). WorkBench checks the format on save. The provider validates credentials during a run. Only the saved date and key status are displayed.
+
+In **New run**, choose a model and review **API key**. A personal key is preselected when available. The selected provider receives the prompt with each case input and may charge its account. WorkBench still enforces daily member and shared case limits. Each run keeps its original key selection. Replacing or removing a personal key causes pending work using that version to stop at its next dispatch. In-flight calls may finish. Removal deletes the WorkBench copy. Revoke the original through the provider to disable it elsewhere.
+
+## Sign-in, Google and password reset
+
+The sign-in page offers email and password, Continue with Google, and Forgot password. Every Supabase call runs on the server. The browser only holds HTTP-only cookies.
+
+### Google
+
+1. In Google Cloud, open Google Auth Platform. Under Data Access, add the `openid` scope (email and profile are included). Under Clients, create an OAuth client of type Web application. Add your site's address as an authorized JavaScript origin and `https://<project-ref>.supabase.co/auth/v1/callback` as an authorized redirect URI. While the app is in Testing under Audience, only the test users listed there can sign in. Publish it to open sign-in to everyone.
+2. In Supabase, open Authentication → Sign In / Providers → Google, turn it on and enter the client ID and secret.
+3. In Authentication → URL Configuration, set the Site URL to your public address. Add `https://<your-domain>/**` to the Redirect URLs, plus `http://localhost:3000/**` if you test locally. Use the `/**` form: the app's return links carry a query string, which an exact entry does not match.
+4. Set SITE_URL to the same public address.
+
+The Google button appears once Supabase reports the provider as enabled. The app checks this every five minutes. A first Google sign-in creates the account.
+
+### Password reset
+
+Forgot password emails a link. It opens a form to choose a new password. Saving it signs the person in and signs out their other sessions.
+
+- The link only works in the browser that requested it, for one hour, because a PKCE verifier is kept in an HTTP-only cookie there. To allow opening it on another device, change the link in the Reset Password email template to `{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&type=recovery`.
+- Supabase's built-in email service is for testing and sends only a few messages per hour. Before launch, configure [custom SMTP](https://supabase.com/docs/guides/auth/auth-smtp) and raise the email limit under Authentication → Rate Limits.
+
+### Repeated attempts
+
+| Action | Per email address | Per network address |
+|---|---|---|
+| Wrong password | 5 per 15 minutes, then that account's sign-in pauses | 30 wrong passwords per 15 minutes, across all accounts |
+| Create account | 3 per hour | 20 per hour |
+| Reset email | 3 per hour | 10 per hour |
+
+- Counters live in the shared usage table, so every server instance enforces the same totals. Windows are fixed: a pause ends at the next quarter hour, and the message shows the minutes left.
+- A correct password or a completed reset clears that account's failures. A refused attempt never reaches Supabase. Sign-in and reset replies are the same whether or not an account exists.
+- People behind one shared address, such as an office or campus network, share the per-address allowance. Adjust `authRules` in [src/lib/attempts.ts](src/lib/attempts.ts).
+
+### Supabase's own limits
+
+Supabase Auth also limits requests per IP address. Without the following setup, it counts every request as coming from your server. A busy launch then exhausts one shared allowance and everyone is told to wait.
+
+1. Create a secret API key under Project Settings → API Keys. Set it as SUPABASE_SECRET_KEY in the web environment only, never with a NEXT_PUBLIC_ prefix.
+2. Turn on Enable IP address forwarding under Authentication → Rate Limits.
+
+The server then sends each visitor's address in the `sb-forwarded-for` header. It reads that address from X-Forwarded-For, which Vercel and the supplied Caddy configuration overwrite. Never expose `next start` directly to the internet. `npm run test:auth -- --no-forwarding` reproduces the shared limit locally.
 
 ## Data access
 
@@ -45,18 +112,24 @@ The first target is 1,000 registered accounts. Actual capacity depends on simult
 | DAILY_RUN_LIMIT | 10 | Each owner per UTC day |
 | DAILY_UPLOAD_LIMIT | 20 | Each owner per UTC day |
 | GLOBAL_DAILY_CASE_LIMIT | 10,000 | Cases accepted across all owners per UTC day |
-| MODEL_CALLS_PER_MINUTE | 8 | Shared fixed-minute dispatch allowance, including retries |
-| WORKER_CONCURRENCY | 2 | Parallel worker loops per process |
+| MODEL_CALLS_PER_MINUTE | 8 | Groq calls per minute including retries, also the default for Gemini |
+| GEMINI_CALLS_PER_MINUTE | inherits MODEL_CALLS_PER_MINUTE | Gemini Flash-Lite calls including retries |
+| GEMINI_DECISION_CALLS_PER_MINUTE | inherits GEMINI_CALLS_PER_MINUTE | Optional separate Decisions API request limit including retries |
+| WORKER_CONCURRENCY | 2 | Maximum concurrent model calls per process, up to 32 |
 
-At 20 cases per run the default global cap admits 500 runs per day. For 1,000 people running 20 cases twice daily, plan for 40,000 cases per day. Evenly spread over eight hours, this requires at least 84 requests per minute plus headroom. Check [Groq limits](https://console.groq.com/settings/limits) including tokens, daily budgets and model-specific limits before raising caps. The case cap counts submissions. A restarted worker may repeat an interrupted provider call. These settings do not cap billed currency.
+At 20 cases per run the default global cap admits 500 runs per day. For 1,000 people running 20 cases twice daily, plan for 40,000 cases per day. Evenly spread over eight hours, independent mode requires at least 84 requests per minute plus headroom. Check [Groq limits](https://console.groq.com/settings/limits) and [Gemini limits](https://ai.google.dev/gemini-api/docs/rate-limits) including tokens, daily budgets and model-specific limits before raising caps. The case cap counts submissions. A restarted worker may repeat an interrupted provider call. These settings do not cap billed currency.
 
-Each claim locks one run with SKIP LOCKED, leases one case for 90 seconds and releases the database connection before inference. Expired leases can be reclaimed. Stale workers cannot commit a result after reassignment. Results are unique per case and run. Monitor oldest queued age, error ratios, database pool saturation, daily usage and provider throttling. Increase worker replicas when queue age rises and database and provider capacity allow it. Archive old usage counters and historical results according to your retention requirements.
+Each worker locks one eligible run with SKIP LOCKED, reserves available minute slots, then leases the corresponding questions for 90 seconds, or 240 seconds for calls with more than 20 questions. The number of concurrent calls is bounded by the remaining minute budget and WORKER_CONCURRENCY. The worker returns the database connection before calling the provider. It saves the group's results and retry state together. If a worker crashes before that commit, the provider may receive the in-flight requests again. A stale lease cannot overwrite newer results. Multiple workers can process different runs. All workers share a minute counter for each provider's workspace key and separate counters for each member's personal keys by provider. Replacing a key keeps its minute budget. Provider quotas can still be shared across keys belonging to the same project or organization.
+
+New run shows the authenticated member's remaining runs and the shared case balance. New dataset shows the upload balance. These are WorkBench counters for the current UTC day. They do not show the provider's account usage. The server rechecks both run and case allowances in one transaction. A rejection uses neither allowance. The displayed estimates use the selected provider's configured rate and, during a run, observed elapsed time per result. Queue delays, other active jobs, tokens and retries can increase actual times.
 
 ### Handling model limits
 
 Existing deployments retain their configured limit. Check [Groq account limits](https://console.groq.com/settings/limits) and set `MODEL_CALLS_PER_MINUTE` on every worker. Use 8 as a starting point for a 10 RPM allowance. Requests also consume token and daily quotas. Redeploy after changing settings and stop any older workers using the same queue.
 
-The database worker spaces out consecutive cases within a run. HTTP 429, 498 and 503 responses pause dispatch for the affected model across workers. The worker uses the provider's retry delay when available and retries the unfinished case for up to three total attempts, including abandoned leases. Longer waits (over five minutes), exhausted attempts and HTTP 401, 403 or 404 stop the run. Local file demos stop on these provider errors without scheduling a retry. Completed runs keep their recorded results.
+The worker counts response time toward the interval between groups. At 8 calls per minute, 349 independent cases require approximately 44 minutes. A five-minute target in independent mode would require at least 70 successful calls per minute, enough parallel capacity for response latency, and headroom for other runs and retries. Check the provider's per-minute, per-day and token allowances before changing any rates. Keep web and worker settings consistent and replace older workers before resuming jobs.
+
+HTTP 429, 498 and 503 responses pause the affected model across workers for the selected workspace or personal account only. The worker respects the provider's retry delay and retries unfinished requests up to three attempts. Longer waits (over five minutes), exhausted throttling retries and HTTP 401, 403, 404 or Gemini 400 stop the run. Temporary network errors, timeouts and other server errors use backoff and become individual errors after retries. An incorrect answer is graded once. Successful siblings in the group are saved and skipped on retry. Monitor queue age, error ratios, database connections and throttling.
 
 Overall pass rate counts every processed case. Answer accuracy counts only graded responses. A high accuracy with many request errors says little about the ungraded cases.
 
@@ -65,9 +138,11 @@ Overall pass rate counts every processed case. Answer accuracy counts only grade
 - `npm test` runs parser, grading, comparison and embedded Postgres integration tests.
 - `npm run test:scale` creates a temporary in-memory PostgreSQL database with 1,000 owners, 2,000 runs and 40,000 results. It verifies 1,000 sequential dashboard queries. It does not simulate concurrent browsers, real auth or model requests.
 - `npm run test:activity` exercises sign-in, CSV upload and private dataset reads for 1,000 simultaneous synthetic users. `npm run test:activity:10k` runs a separate overload check. See the [local prerequisites, results and interpretation](docs/load-test.md) before running either command.
-- `npm run test:dataset:10k` uses the same local prerequisites and production build to submit a 10,000-question CSV through the web form and process one full run with simulated answers. It checks owner isolation, live progress, pagination, full-run totals and comparison counts without calling Groq.
+- `npm run test:auth` has 2,000 synthetic people press Create account, Sign in, Continue with Google and Forgot password at the same moment, each from a separate loopback address, then open every tab. It also checks the lockout, the per-address limits and the expired-link paths. `npm run test:auth:smoke` runs 20 people. Both use the production build, the Caddy proxy and a local Supabase Auth stand-in. See [the results](docs/load-test.md#sign-in-bursts-for-2000-people).
+- `npm run test:dataset:10k` uses the same local prerequisites and production build to check the personal key forms with a synthetic key, submit a 10,000-question CSV through the web form and process one full run with simulated answers. It checks owner isolation, live progress, pagination, full-run totals and comparison counts without calling either provider. Use `npm run test:dataset:10k -- --grouped` for 500 calls of 20 questions or `npm run test:dataset:10k -- --large` for 20 calls of 500 questions.
+- `npm run test:dataset:10k -- --decisions` uses the local stack with simulated Decisions API responses. It verifies that incompatible labels cost no quota, then checks the IDs, scores, visibility and counters for 10,000 Yes/No questions.
 - `npm run build` then `node tests/smoke.mjs` checks local demo pages and the unauthenticated sign-in gate using placeholder settings on loopback ports 3112 and 3113.
-- Before launch, ramp controlled staging traffic with synthetic data and a stub provider. Measure concurrent users, p95 page latency, failed requests, queue delay and worker throughput. Repeat a small bounded run with real Groq calls. The local checks do not establish a production concurrency rating.
+- Before launch, ramp controlled staging traffic with synthetic data and a stub provider. Measure concurrent users, p95 page latency, failed requests, queue delay and worker throughput. Repeat a small bounded run with real calls to each configured provider. The local checks do not establish a production concurrency rating.
 
 ## Evaluation rules
 
@@ -75,8 +150,38 @@ Upload one CSV with an `input` header or a JSON array of objects with an `input`
 
 Include exactly one `{{input}}` placeholder in the prompt. Exact and contains ignore case and surrounding whitespace and require `expected` on every row. Valid JSON checks syntax only. Pass rate includes errors in the denominator. Latency excludes errors. Comparisons separate request failures from regressions.
 
-The hosted worker processes one question at a time within each run. It saves every result and records a checkpoint every 50 questions in the existing usage table. A 10,000-question dataset runs as one job with 200 batches. Dataset, run and comparison pages show 50 cases at a time. Progress, score and comparison totals cover the whole run. Reopen the same run after signing back in to check its progress.
+### Gemini Decision 2
 
-A 10,000-question submission needs the entire default shared daily allowance available at launch. At 8 model calls per minute, budget at least 20 hours and 50 minutes plus time for responses, other jobs and retries. Check provider token and daily quotas as well. The web app and worker should use the same rate setting. Keep the worker running. File-only demos require the local server to stay up and only save progress at batch boundaries on large runs.
+Update the web app and restart the evaluation worker together. This integration uses the existing database schema and Gemini key settings. A worker that predates Decision 2 will leave jobs with the `decision:` prefix queued.
 
-Deploy the updated web app and worker together. No schema migration is required. For self-hosting, reload the updated Caddy configuration so the proxy accepts multipart requests containing a 4 MiB file.
+For a first run, choose **New run → Support ticket routing → Google · Gemini Decision 2**. The form fills in Billing, Shipping and Account. Select an available Gemini key, keep **Large group** and start the run. A real run consumes provider quota.
+
+| Decision type | Dataset and grading |
+| --- | --- |
+| Yes / No | Put the question in `input` and Yes or No in `expected`. A Yes probability of 0.5 or higher maps to Yes. |
+| Multiple choice or classification | Enter 2–255 distinct choices, one per line. Each `expected` value must match a choice. For different alternatives on each row, include the options in `input` with letters and use A, B, C, D as choices. |
+| Rubric score | Put the question and the chatbot reply in `input`. Enter 2–10 ordered levels from worst to best. The weighted score runs from 0 to the last level index. A score at or above your minimum passes. This mode ignores `expected`. |
+
+Write one question template with exactly one `{{input}}` placeholder. The optional shared context is sent once per request. Each row becomes a separate question with its own ID. WorkBench keeps expected values and the passing threshold local to the grader. It accepts only text inputs. Use Flash-Lite or Groq for open-ended answers or mixed free-text datasets.
+
+The [Decisions API](https://aistudio.google.com/docs/decisions-api#limits) supports up to 1,000 questions per request. WorkBench defaults to **Large group** for this model and splits requests by encoded size, including repeated instructions and choices. Retries use smaller groups. Each request uses the model's separate minute counter, and each row still counts against the shared daily case budget. Check your project's token limits and key restrictions before running large datasets.
+
+### Choosing an evaluation mode for text generation
+
+Under **New run → Evaluation mode**, **Independent** is the default. Each question gets a separate prompt. Choose this for long answers, untrusted inputs, sensitive records or tests where one question must never influence another.
+
+Choose **Grouped** for short, trusted lookups, calculations and labels. WorkBench sends up to 20 inputs from the same run in one request. A worker can send up to two of these requests concurrently.
+
+Choose **Large group** for up to 500 short, trusted questions in a single request. One worker sends one large request at a time. It splits encoded prompts above 128,000 bytes for Gemini or 90,000 bytes for Groq. These are WorkBench limits. Check the token allowance on the provider account before trying a large group. At 8,000 tokens per minute, start with the 20-question option. Requests of more than 20 questions have a 180-second timeout and allow up to 24,000 output tokens. All other requests keep the 20-second timeout. Fewer requests can still take longer or cost more, especially if the provider truncates a response.
+
+In both grouped modes the model sees the questions together, which can change its answers. Compare prompts using the same mode. Expected answers stay in WorkBench. It matches replies by ID and grades each row separately. Missing or ambiguous answers from a large group get retried in groups of up to 20, then 5. A malformed response can require retrying the entire group. Each call consumes request quota. All rows count against the daily case budget. Each row shows the latency of its request and a share of its reported token counts.
+
+Restart the worker with the same code as the web app. Grouped runs retain a `grouped:` or `large:` prefix in database statuses so earlier workers leave unsupported modes queued. Grouping needs no new database columns or environment settings.
+
+### Large datasets
+
+Every 50 completed positions the hosted worker advances a checkpoint in the existing usage table. A 10,000-question dataset runs as one job with 200 pages. Dataset, run and comparison pages show 50 cases at a time. Progress, score and comparison totals cover the whole run. Reopen the same run after signing back in to check its progress.
+
+A 10,000-question submission needs the entire default shared daily allowance available at launch. At 8 model calls per minute, budget about 20 hours and 50 minutes or longer in independent mode. Keep the worker running. File-only demos require the local server to stay up and save progress periodically during large runs.
+
+Deploy the updated web app and worker together. Apply the [provider key migration](drizzle/0001_provider_keys.sql) on baseline databases first. For self-hosting, reload the updated Caddy configuration so the proxy accepts multipart requests containing a 4 MiB file.

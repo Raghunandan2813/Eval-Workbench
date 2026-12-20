@@ -22,8 +22,9 @@ async function main() {
       assert.equal(view.runs.length, 5);
       for (const r of view.runs.slice(0, 2)) {
         assert.equal(r.datasetId, "d-" + i);
-        assert.equal(r.results.length, 20);
-        assert.ok(r.results.every((x) => x.runId === r.id));
+        assert.equal(r.totals?.completed, 20);
+        assert.equal(r.totals?.passed, 20);
+        assert.equal(r.results.length, 0);
       }
     }
     times.sort((a, b) => a - b);

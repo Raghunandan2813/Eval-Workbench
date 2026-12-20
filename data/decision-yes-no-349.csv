@@ -1,0 +1,350 @@
+input,expected
+Order WB-1170 was delivered 10 days ago. Returns are allowed up to and including day 13. Is the order still eligible?,Yes
+Order WB-1294 contains a notebook and a desk lamp. Is there a mouse in the order?,No
+Order WB-1054 contains a water bottle and a mouse. Is there a water bottle in the order?,Yes
+Order WB-1253 costs INR 642. Free shipping starts at INR 600. Does this order qualify?,Yes
+Order WB-1021 has used 0 of 0 allowed exchanges. Is one more exchange permitted?,No
+Order WB-1105 has used 4 of 5 allowed exchanges. Is one more exchange permitted?,Yes
+Order WB-1190 was placed at 17:15. Orders placed before 15:00 ship today. Does it qualify for dispatch today?,No
+Order WB-1153 has used 4 of 5 allowed exchanges. Is one more exchange permitted?,Yes
+Order WB-1259 has 3 units at INR 125 each. Is the subtotal before tax INR 350?,No
+Order WB-1125 requests 20 units. There are 16 units in stock. Can the entire order ship from stock?,No
+Order WB-1123 ships from Chennai to Chennai. Is Chennai the destination?,Yes
+Order WB-1179 is prepaid. A promotion is limited to prepaid orders. Is the payment method eligible?,Yes
+Order WB-1344 costs INR 900 before a discount of INR 75. Is the discounted total INR 815?,No
+Order WB-1345 has used 1 of 1 allowed exchanges. Is one more exchange permitted?,No
+Order WB-1115 has 2 units at INR 125 each. Is the subtotal before tax INR 250?,Yes
+Order WB-1053 requests 16 units. There are 13 units in stock. Can the entire order ship from stock?,No
+Order WB-1300 earned 65 rewards points. The customer spent 71 points. Did the customer spend more points than they earned on this order?,Yes
+Order WB-1056 costs INR 1160 before a discount of INR 125. Is the discounted total INR 1025?,No
+Order WB-1237 has used 1 of 2 allowed exchanges. Is one more exchange permitted?,Yes
+Order WB-1343 has 5 units at INR 750 each. Is the subtotal before tax INR 3750?,Yes
+Order WB-1206 was delivered 27 days ago. Returns are allowed up to and including day 30. Is the order still eligible?,Yes
+Order WB-1291 ships from Surat to Chennai. Is Surat the destination?,No
+Order WB-1122 was delivered 15 days ago. Returns are allowed up to and including day 19. Is the order still eligible?,Yes
+Order WB-1050 was delivered 21 days ago. Returns are allowed up to and including day 25. Is the order still eligible?,Yes
+Order WB-1023 is cash on delivery. A promotion is limited to prepaid orders. Is the payment method eligible?,No
+Order WB-1172 has status Returned. Is the current status Returned?,Yes
+Order WB-1204 earned 33 rewards points. The customer spent 27 points. Did the customer spend more points than they earned on this order?,No
+Order WB-1276 earned 20 rewards points. The customer spent 18 points. Did the customer spend more points than they earned on this order?,No
+Order WB-1147 ships from Lucknow to Lucknow. Is Lucknow the destination?,Yes
+Order WB-1048 earned 89 rewards points. The customer spent 92 points. Did the customer spend more points than they earned on this order?,Yes
+Order WB-1146 was delivered 12 days ago. Returns are allowed up to and including day 15. Is the order still eligible?,Yes
+Order WB-1305 requests 22 units. There are 20 units in stock. Can the entire order ship from stock?,No
+Order WB-1007 has 3 units at INR 225 each. Is the subtotal before tax INR 675?,Yes
+Order WB-1107 is prepaid. A promotion is limited to prepaid orders. Is the payment method eligible?,Yes
+Order WB-1128 costs INR 1180 before a discount of INR 75. Is the discounted total INR 1105?,Yes
+Order WB-1217 costs INR 1348. Free shipping starts at INR 1300. Does this order qualify?,Yes
+Order WB-1090 contains a speaker and a pencil case. Is there a speaker in the order?,Yes
+Order WB-1203 is prepaid. A promotion is limited to cash on delivery orders. Is the payment method eligible?,No
+Order WB-1139 has 3 units at INR 175 each. Is the subtotal before tax INR 525?,Yes
+Order WB-1210 contains a desk lamp and a backpack. Is there a water bottle in the order?,No
+Order WB-1175 has 4 units at INR 650 each. Is the subtotal before tax INR 2625?,No
+Order WB-1134 was delivered 20 days ago. Returns are allowed up to and including day 17. Is the order still eligible?,No
+Order WB-1302 was delivered 6 days ago. Returns are allowed up to and including day 7. Is the order still eligible?,Yes
+Order WB-1250 was placed at 16:15. Orders placed before 17:00 ship today. Does it qualify for dispatch today?,Yes
+Order WB-1080 costs INR 1210 before a discount of INR 125. Is the discounted total INR 1095?,No
+Order WB-1186 contains a key ring and a mug. Is there a desk lamp in the order?,No
+Order WB-1292 has status Delivered. Is the current status Processing?,No
+Order WB-1282 contains a key ring and a mug. Is there a desk lamp in the order?,No
+Order WB-1267 ships from Hyderabad to Hyderabad. Is Hyderabad the destination?,Yes
+Order WB-1120 earned 14 rewards points. The customer spent 18 points. Did the customer spend more points than they earned on this order?,Yes
+Order WB-1176 costs INR 890 before a discount of INR 25. Is the discounted total INR 865?,Yes
+Order WB-1036 earned 43 rewards points. The customer spent 41 points. Did the customer spend more points than they earned on this order?,No
+Order WB-1037 costs INR 1247. Free shipping starts at INR 1200. Does this order qualify?,Yes
+Order WB-1192 earned 18 rewards points. The customer spent 13 points. Did the customer spend more points than they earned on this order?,No
+Order WB-1284 costs INR 1100 before a discount of INR 50. Is the discounted total INR 1040?,No
+Order WB-1296 costs INR 1260 before a discount of INR 100. Is the discounted total INR 1160?,Yes
+Order WB-1166 was placed at 12:15. Orders placed before 13:00 ship today. Does it qualify for dispatch today?,Yes
+Order WB-1233 requests 7 units. There are 6 units in stock. Can the entire order ship from stock?,No
+Order WB-1152 costs INR 1080 before a discount of INR 125. Is the discounted total INR 955?,Yes
+Order WB-1332 costs INR 930 before a discount of INR 100. Is the discounted total INR 830?,Yes
+Order WB-1208 has status Processing. Is the current status Processing?,Yes
+Order WB-1161 requests 11 units. There are 8 units in stock. Can the entire order ship from stock?,No
+Order WB-1044 costs INR 900 before a discount of INR 125. Is the discounted total INR 775?,Yes
+Order WB-1207 ships from Jaipur to Jaipur. Is Jaipur the destination?,Yes
+Order WB-1336 earned 24 rewards points. The customer spent 19 points. Did the customer spend more points than they earned on this order?,No
+Order WB-1202 was placed at 14:15. Orders placed before 15:00 ship today. Does it qualify for dispatch today?,Yes
+Order WB-1116 costs INR 840 before a discount of INR 75. Is the discounted total INR 765?,Yes
+Order WB-1142 was placed at 17:15. Orders placed before 16:00 ship today. Does it qualify for dispatch today?,No
+Order WB-1321 has used 3 of 4 allowed exchanges. Is one more exchange permitted?,Yes
+Order WB-1016 has status Shipped. Is the current status Returned?,No
+Order WB-1109 costs INR 1255. Free shipping starts at INR 1200. Does this order qualify?,Yes
+Order WB-1279 ships from Hyderabad to Hyderabad. Is Hyderabad the destination?,Yes
+Order WB-1092 costs INR 1250 before a discount of INR 75. Is the discounted total INR 1175?,Yes
+Order WB-1168 earned 67 rewards points. The customer spent 72 points. Did the customer spend more points than they earned on this order?,Yes
+Order WB-1221 requests 13 units. There are 11 units in stock. Can the entire order ship from stock?,No
+Order WB-1177 has used 2 of 3 allowed exchanges. Is one more exchange permitted?,Yes
+Order WB-1059 is cash on delivery. A promotion is limited to cash on delivery orders. Is the payment method eligible?,Yes
+Order WB-1070 was placed at 15:15. Orders placed before 14:00 ship today. Does it qualify for dispatch today?,No
+Order WB-1062 was delivered 13 days ago. Returns are allowed up to and including day 8. Is the order still eligible?,No
+Order WB-1098 was delivered 30 days ago. Returns are allowed up to and including day 25. Is the order still eligible?,No
+Order WB-1329 requests 22 units. There are 23 units in stock. Can the entire order ship from stock?,Yes
+Order WB-1061 costs INR 1360. Free shipping starts at INR 1400. Does this order qualify?,No
+Order WB-1304 has status Delivered. Is the current status Delivered?,Yes
+Order WB-1130 was placed at 14:15. Orders placed before 12:00 ship today. Does it qualify for dispatch today?,No
+Order WB-1082 was placed at 16:15. Orders placed before 15:00 ship today. Does it qualify for dispatch today?,No
+Order WB-1103 has 3 units at INR 525 each. Is the subtotal before tax INR 1575?,Yes
+Order WB-1171 ships from Surat to Pune. Is Surat the destination?,No
+Order WB-1337 costs INR 1251. Free shipping starts at INR 1300. Does this order qualify?,No
+Order WB-1063 ships from Indore to Hyderabad. Is Indore the destination?,No
+Order WB-1088 has status Processing. Is the current status Returned?,No
+Order WB-1194 was delivered 6 days ago. Returns are allowed up to and including day 8. Is the order still eligible?,Yes
+Order WB-1078 contains a pencil case and a water bottle. Is there a desk lamp in the order?,No
+Order WB-1318 contains a mouse and a travel bag. Is there a pencil case in the order?,No
+Order WB-1144 earned 56 rewards points. The customer spent 56 points. Did the customer spend more points than they earned on this order?,No
+Order WB-1042 contains a pencil case and a water bottle. Is there a desk lamp in the order?,No
+Order WB-1076 has status Returned. Is the current status Processing?,No
+Order WB-1220 has status Processing. Is the current status Returned?,No
+Order WB-1091 has 4 units at INR 575 each. Is the subtotal before tax INR 2275?,No
+Order WB-1280 has status Shipped. Is the current status Cancelled?,No
+Order WB-1187 has 5 units at INR 350 each. Is the subtotal before tax INR 1775?,No
+Order WB-1293 requests 18 units. There are 16 units in stock. Can the entire order ship from stock?,No
+Order WB-1141 has used 1 of 2 allowed exchanges. Is one more exchange permitted?,Yes
+Order WB-1058 was placed at 13:15. Orders placed before 12:00 ship today. Does it qualify for dispatch today?,No
+Order WB-1260 costs INR 1150 before a discount of INR 100. Is the discounted total INR 1050?,Yes
+Order WB-1020 costs INR 1020 before a discount of INR 100. Is the discounted total INR 910?,No
+Order WB-1100 has status Delivered. Is the current status Delivered?,Yes
+Order WB-1326 was delivered 14 days ago. Returns are allowed up to and including day 9. Is the order still eligible?,No
+Order WB-1162 contains a mouse and a travel bag. Is there a mouse in the order?,Yes
+Order WB-1257 requests 8 units. There are 5 units in stock. Can the entire order ship from stock?,No
+Order WB-1089 requests 15 units. There are 11 units in stock. Can the entire order ship from stock?,No
+Order WB-1033 has used 0 of 1 allowed exchanges. Is one more exchange permitted?,Yes
+Order WB-1057 has used 0 of 1 allowed exchanges. Is one more exchange permitted?,Yes
+Order WB-1287 is prepaid. A promotion is limited to cash on delivery orders. Is the payment method eligible?,No
+Order WB-1231 ships from Jaipur to Surat. Is Jaipur the destination?,No
+Order WB-1181 costs INR 1052. Free shipping starts at INR 1000. Does this order qualify?,Yes
+Order WB-1248 costs INR 830 before a discount of INR 50. Is the discounted total INR 770?,No
+Order WB-1349 costs INR 1278. Free shipping starts at INR 1300. Does this order qualify?,No
+Order WB-1322 was placed at 16:15. Orders placed before 14:00 ship today. Does it qualify for dispatch today?,No
+Order WB-1022 was placed at 10:15. Orders placed before 12:00 ship today. Does it qualify for dispatch today?,Yes
+Order WB-1198 contains a key ring and a mug. Is there a key ring in the order?,Yes
+Order WB-1225 has used 3 of 3 allowed exchanges. Is one more exchange permitted?,No
+Order WB-1013 costs INR 1449. Free shipping starts at INR 1500. Does this order qualify?,No
+Order WB-1227 is cash on delivery. A promotion is limited to cash on delivery orders. Is the payment method eligible?,Yes
+Order WB-1188 costs INR 1260 before a discount of INR 25. Is the discounted total INR 1235?,Yes
+Order WB-1074 was delivered 34 days ago. Returns are allowed up to and including day 31. Is the order still eligible?,No
+Order WB-1308 costs INR 960 before a discount of INR 100. Is the discounted total INR 860?,Yes
+Order WB-1163 has 4 units at INR 375 each. Is the subtotal before tax INR 1500?,Yes
+Order WB-1183 ships from Indore to Mumbai. Is Indore the destination?,No
+Order WB-1232 has status Processing. Is the current status Cancelled?,No
+Order WB-1236 costs INR 910 before a discount of INR 25. Is the discounted total INR 885?,Yes
+Order WB-1015 ships from Kochi to Jaipur. Is Kochi the destination?,No
+Order WB-1049 costs INR 481. Free shipping starts at INR 500. Does this order qualify?,No
+Order WB-1071 is cash on delivery. A promotion is limited to cash on delivery orders. Is the payment method eligible?,Yes
+Order WB-1189 has used 4 of 5 allowed exchanges. Is one more exchange permitted?,Yes
+Order WB-1205 costs INR 866. Free shipping starts at INR 900. Does this order qualify?,No
+Order WB-1315 ships from Chennai to Chennai. Is Chennai the destination?,Yes
+Order WB-1271 has 5 units at INR 225 each. Is the subtotal before tax INR 1150?,No
+Order WB-1314 was delivered 12 days ago. Returns are allowed up to and including day 17. Is the order still eligible?,Yes
+Order WB-1228 earned 54 rewards points. The customer spent 50 points. Did the customer spend more points than they earned on this order?,No
+Order WB-1093 has used 4 of 4 allowed exchanges. Is one more exchange permitted?,No
+Order WB-1299 is cash on delivery. A promotion is limited to cash on delivery orders. Is the payment method eligible?,Yes
+Order WB-1121 costs INR 1532. Free shipping starts at INR 1500. Does this order qualify?,Yes
+Order WB-1226 was placed at 12:15. Orders placed before 12:00 ship today. Does it qualify for dispatch today?,No
+Order WB-1249 has used 0 of 1 allowed exchanges. Is one more exchange permitted?,Yes
+Order WB-1040 has status Shipped. Is the current status Cancelled?,No
+Order WB-1277 costs INR 800. Free shipping starts at INR 800. Does this order qualify?,Yes
+Order WB-1112 has status Shipped. Is the current status Processing?,No
+Order WB-1124 has status Delivered. Is the current status Delivered?,Yes
+Order WB-1005 requests 15 units. There are 15 units in stock. Can the entire order ship from stock?,Yes
+Order WB-1348 earned 51 rewards points. The customer spent 47 points. Did the customer spend more points than they earned on this order?,No
+Order WB-1010 was placed at 14:15. Orders placed before 12:00 ship today. Does it qualify for dispatch today?,No
+Order WB-1334 was placed at 12:15. Orders placed before 13:00 ship today. Does it qualify for dispatch today?,Yes
+Order WB-1043 has 5 units at INR 100 each. Is the subtotal before tax INR 525?,No
+Order WB-1317 requests 6 units. There are 7 units in stock. Can the entire order ship from stock?,Yes
+Order WB-1263 is prepaid. A promotion is limited to prepaid orders. Is the payment method eligible?,Yes
+Order WB-1108 earned 70 rewards points. The customer spent 75 points. Did the customer spend more points than they earned on this order?,Yes
+Order WB-1111 ships from Indore to Indore. Is Indore the destination?,Yes
+Order WB-1309 has used 1 of 2 allowed exchanges. Is one more exchange permitted?,Yes
+Order WB-1164 costs INR 890 before a discount of INR 125. Is the discounted total INR 765?,Yes
+Order WB-1086 was delivered 18 days ago. Returns are allowed up to and including day 15. Is the order still eligible?,No
+Order WB-1255 ships from Surat to Surat. Is Surat the destination?,Yes
+Order WB-1274 was placed at 16:15. Orders placed before 14:00 ship today. Does it qualify for dispatch today?,No
+Order WB-1262 was placed at 14:15. Orders placed before 13:00 ship today. Does it qualify for dispatch today?,No
+Order WB-1265 costs INR 1557. Free shipping starts at INR 1600. Does this order qualify?,No
+Order WB-1150 contains a notebook and a desk lamp. Is there a notebook in the order?,Yes
+Order WB-1002 was delivered 13 days ago. Returns are allowed up to and including day 17. Is the order still eligible?,Yes
+Order WB-1014 was delivered 26 days ago. Returns are allowed up to and including day 27. Is the order still eligible?,Yes
+Order WB-1167 is cash on delivery. A promotion is limited to cash on delivery orders. Is the payment method eligible?,Yes
+Order WB-1148 has status Returned. Is the current status Returned?,Yes
+Order WB-1101 requests 7 units. There are 8 units in stock. Can the entire order ship from stock?,Yes
+Order WB-1247 has 4 units at INR 350 each. Is the subtotal before tax INR 1400?,Yes
+Order WB-1173 requests 10 units. There are 9 units in stock. Can the entire order ship from stock?,No
+Order WB-1104 costs INR 1210 before a discount of INR 25. Is the discounted total INR 1195?,No
+Order WB-1136 has status Shipped. Is the current status Shipped?,Yes
+Order WB-1320 costs INR 1280 before a discount of INR 100. Is the discounted total INR 1190?,No
+Order WB-1159 ships from Pune to Pune. Is Pune the destination?,Yes
+Order WB-1110 was delivered 18 days ago. Returns are allowed up to and including day 17. Is the order still eligible?,No
+Order WB-1072 earned 37 rewards points. The customer spent 36 points. Did the customer spend more points than they earned on this order?,No
+Order WB-1032 costs INR 1190 before a discount of INR 75. Is the discounted total INR 1105?,No
+Order WB-1223 has 5 units at INR 275 each. Is the subtotal before tax INR 1375?,Yes
+Order WB-1328 has status Delivered. Is the current status Delivered?,Yes
+Order WB-1174 contains a speaker and a pencil case. Is there a notebook in the order?,No
+Order WB-1323 is cash on delivery. A promotion is limited to cash on delivery orders. Is the payment method eligible?,Yes
+Order WB-1254 was delivered 26 days ago. Returns are allowed up to and including day 21. Is the order still eligible?,No
+Order WB-1256 has status Cancelled. Is the current status Delivered?,No
+Order WB-1085 costs INR 666. Free shipping starts at INR 700. Does this order qualify?,No
+Order WB-1264 earned 80 rewards points. The customer spent 86 points. Did the customer spend more points than they earned on this order?,Yes
+Order WB-1216 earned 84 rewards points. The customer spent 89 points. Did the customer spend more points than they earned on this order?,Yes
+Order WB-1041 requests 8 units. There are 6 units in stock. Can the entire order ship from stock?,No
+Order WB-1132 earned 24 rewards points. The customer spent 29 points. Did the customer spend more points than they earned on this order?,Yes
+Order WB-1182 was delivered 9 days ago. Returns are allowed up to and including day 9. Is the order still eligible?,Yes
+Order WB-1242 was delivered 18 days ago. Returns are allowed up to and including day 22. Is the order still eligible?,Yes
+Order WB-1200 costs INR 850 before a discount of INR 50. Is the discounted total INR 790?,No
+Order WB-1199 has 4 units at INR 775 each. Is the subtotal before tax INR 3100?,Yes
+Order WB-1319 has 5 units at INR 500 each. Is the subtotal before tax INR 2500?,Yes
+Order WB-1218 was delivered 15 days ago. Returns are allowed up to and including day 17. Is the order still eligible?,Yes
+Order WB-1157 costs INR 1560. Free shipping starts at INR 1600. Does this order qualify?,No
+Order WB-1307 has 5 units at INR 650 each. Is the subtotal before tax INR 3275?,No
+Order WB-1126 contains a mouse and a travel bag. Is there a travel bag in the order?,Yes
+Order WB-1278 was delivered 10 days ago. Returns are allowed up to and including day 12. Is the order still eligible?,Yes
+Order WB-1138 contains a desk lamp and a backpack. Is there a desk lamp in the order?,Yes
+Order WB-1196 has status Delivered. Is the current status Delivered?,Yes
+Order WB-1281 requests 16 units. There are 19 units in stock. Can the entire order ship from stock?,Yes
+Order WB-1303 ships from Bengaluru to Bengaluru. Is Bengaluru the destination?,Yes
+Order WB-1029 requests 9 units. There are 6 units in stock. Can the entire order ship from stock?,No
+Order WB-1039 ships from Mumbai to Mumbai. Is Mumbai the destination?,Yes
+Order WB-1165 has used 1 of 1 allowed exchanges. Is one more exchange permitted?,No
+Order WB-1244 has status Cancelled. Is the current status Delivered?,No
+Order WB-1286 was placed at 16:15. Orders placed before 17:00 ship today. Does it qualify for dispatch today?,Yes
+Order WB-1034 was placed at 15:15. Orders placed before 16:00 ship today. Does it qualify for dispatch today?,Yes
+Order WB-1212 costs INR 1280 before a discount of INR 125. Is the discounted total INR 1145?,No
+Order WB-1038 was delivered 18 days ago. Returns are allowed up to and including day 23. Is the order still eligible?,Yes
+Order WB-1201 has used 0 of 1 allowed exchanges. Is one more exchange permitted?,Yes
+Order WB-1127 has 4 units at INR 575 each. Is the subtotal before tax INR 2275?,No
+Order WB-1310 was placed at 13:15. Orders placed before 13:00 ship today. Does it qualify for dispatch today?,No
+Order WB-1261 has used 4 of 4 allowed exchanges. Is one more exchange permitted?,No
+Order WB-1213 has used 3 of 4 allowed exchanges. Is one more exchange permitted?,Yes
+Order WB-1158 was delivered 19 days ago. Returns are allowed up to and including day 24. Is the order still eligible?,Yes
+Order WB-1215 is prepaid. A promotion is limited to prepaid orders. Is the payment method eligible?,Yes
+Order WB-1066 contains a speaker and a pencil case. Is there a speaker in the order?,Yes
+Order WB-1312 earned 46 rewards points. The customer spent 44 points. Did the customer spend more points than they earned on this order?,No
+Order WB-1073 costs INR 1340. Free shipping starts at INR 1400. Does this order qualify?,No
+Order WB-1230 was delivered 16 days ago. Returns are allowed up to and including day 20. Is the order still eligible?,Yes
+Order WB-1285 has used 0 of 1 allowed exchanges. Is one more exchange permitted?,Yes
+Order WB-1099 ships from Bengaluru to Chennai. Is Bengaluru the destination?,No
+Order WB-1047 is prepaid. A promotion is limited to prepaid orders. Is the payment method eligible?,Yes
+Order WB-1245 requests 15 units. There are 15 units in stock. Can the entire order ship from stock?,Yes
+Order WB-1324 earned 45 rewards points. The customer spent 49 points. Did the customer spend more points than they earned on this order?,Yes
+Order WB-1143 is prepaid. A promotion is limited to cash on delivery orders. Is the payment method eligible?,No
+Order WB-1075 ships from Chennai to Chennai. Is Chennai the destination?,Yes
+Order WB-1222 contains a key ring and a mug. Is there a water bottle in the order?,No
+Order WB-1149 requests 13 units. There are 12 units in stock. Can the entire order ship from stock?,No
+Order WB-1017 requests 22 units. There are 19 units in stock. Can the entire order ship from stock?,No
+Order WB-1193 costs INR 506. Free shipping starts at INR 500. Does this order qualify?,Yes
+Order WB-1012 earned 26 rewards points. The customer spent 22 points. Did the customer spend more points than they earned on this order?,No
+Order WB-1064 has status Delivered. Is the current status Delivered?,Yes
+Order WB-1341 requests 16 units. There are 19 units in stock. Can the entire order ship from stock?,Yes
+Order WB-1114 contains a travel bag and a key ring. Is there a speaker in the order?,No
+Order WB-1241 costs INR 1140. Free shipping starts at INR 1200. Does this order qualify?,No
+Order WB-1191 is prepaid. A promotion is limited to prepaid orders. Is the payment method eligible?,Yes
+Order WB-1117 has used 2 of 3 allowed exchanges. Is one more exchange permitted?,Yes
+Order WB-1095 is prepaid. A promotion is limited to cash on delivery orders. Is the payment method eligible?,No
+Order WB-1081 has used 1 of 1 allowed exchanges. Is one more exchange permitted?,No
+Order WB-1272 costs INR 1130 before a discount of INR 25. Is the discounted total INR 1105?,Yes
+Order WB-1185 requests 15 units. There are 18 units in stock. Can the entire order ship from stock?,Yes
+Order WB-1270 contains a mouse and a travel bag. Is there a backpack in the order?,No
+Order WB-1316 has status Cancelled. Is the current status Delivered?,No
+Order WB-1197 requests 7 units. There are 10 units in stock. Can the entire order ship from stock?,Yes
+Order WB-1346 was placed at 12:15. Orders placed before 12:00 ship today. Does it qualify for dispatch today?,No
+Order WB-1140 costs INR 1000 before a discount of INR 50. Is the discounted total INR 950?,Yes
+Order WB-1331 has 3 units at INR 725 each. Is the subtotal before tax INR 2175?,Yes
+Order WB-1229 costs INR 1457. Free shipping starts at INR 1400. Does this order qualify?,Yes
+Order WB-1106 was placed at 14:15. Orders placed before 13:00 ship today. Does it qualify for dispatch today?,No
+Order WB-1268 has status Cancelled. Is the current status Delivered?,No
+Order WB-1019 has 2 units at INR 175 each. Is the subtotal before tax INR 350?,Yes
+Order WB-1339 ships from Indore to Indore. Is Indore the destination?,Yes
+Order WB-1119 is cash on delivery. A promotion is limited to prepaid orders. Is the payment method eligible?,No
+Order WB-1094 was placed at 16:15. Orders placed before 15:00 ship today. Does it qualify for dispatch today?,No
+Order WB-1290 was delivered 27 days ago. Returns are allowed up to and including day 31. Is the order still eligible?,Yes
+Order WB-1006 contains a backpack and a speaker. Is there a pencil case in the order?,No
+Order WB-1025 costs INR 1080. Free shipping starts at INR 1100. Does this order qualify?,No
+Order WB-1145 costs INR 1447. Free shipping starts at INR 1500. Does this order qualify?,No
+Order WB-1214 was placed at 12:15. Orders placed before 14:00 ship today. Does it qualify for dispatch today?,Yes
+Order WB-1113 requests 22 units. There are 21 units in stock. Can the entire order ship from stock?,No
+Order WB-1065 requests 10 units. There are 6 units in stock. Can the entire order ship from stock?,No
+Order WB-1333 has used 4 of 4 allowed exchanges. Is one more exchange permitted?,No
+Order WB-1275 is prepaid. A promotion is limited to cash on delivery orders. Is the payment method eligible?,No
+Order WB-1338 was delivered 16 days ago. Returns are allowed up to and including day 12. Is the order still eligible?,No
+Order WB-1028 has status Processing. Is the current status Returned?,No
+Order WB-1243 ships from Nagpur to Nagpur. Is Nagpur the destination?,Yes
+Order WB-1060 earned 43 rewards points. The customer spent 47 points. Did the customer spend more points than they earned on this order?,Yes
+Order WB-1009 has used 0 of 1 allowed exchanges. Is one more exchange permitted?,Yes
+Order WB-1219 ships from Mumbai to Indore. Is Mumbai the destination?,No
+Order WB-1135 ships from Delhi to Delhi. Is Delhi the destination?,Yes
+Order WB-1325 costs INR 1443. Free shipping starts at INR 1400. Does this order qualify?,Yes
+Order WB-1102 contains a mouse and a travel bag. Is there a mouse in the order?,Yes
+Order WB-1045 has used 1 of 2 allowed exchanges. Is one more exchange permitted?,Yes
+Order WB-1008 costs INR 1070 before a discount of INR 75. Is the discounted total INR 985?,No
+Order WB-1340 has status Processing. Is the current status Delivered?,No
+Order WB-1084 earned 11 rewards points. The customer spent 17 points. Did the customer spend more points than they earned on this order?,Yes
+Order WB-1118 was placed at 14:15. Orders placed before 12:00 ship today. Does it qualify for dispatch today?,No
+Order WB-1052 has status Returned. Is the current status Returned?,Yes
+Order WB-1239 is prepaid. A promotion is limited to cash on delivery orders. Is the payment method eligible?,No
+Order WB-1184 has status Cancelled. Is the current status Processing?,No
+Order WB-1004 has status Delivered. Is the current status Returned?,No
+Order WB-1295 has 3 units at INR 675 each. Is the subtotal before tax INR 2025?,Yes
+Order WB-1238 was placed at 17:15. Orders placed before 17:00 ship today. Does it qualify for dispatch today?,No
+Order WB-1311 is cash on delivery. A promotion is limited to cash on delivery orders. Is the payment method eligible?,Yes
+Order WB-1224 costs INR 860 before a discount of INR 50. Is the discounted total INR 820?,No
+Order WB-1160 has status Cancelled. Is the current status Shipped?,No
+Order WB-1069 has used 1 of 1 allowed exchanges. Is one more exchange permitted?,No
+Order WB-1024 earned 72 rewards points. The customer spent 77 points. Did the customer spend more points than they earned on this order?,Yes
+Order WB-1051 ships from Kochi to Kochi. Is Kochi the destination?,Yes
+Order WB-1035 is prepaid. A promotion is limited to prepaid orders. Is the payment method eligible?,Yes
+Order WB-1169 costs INR 776. Free shipping starts at INR 800. Does this order qualify?,No
+Order WB-1068 costs INR 1250 before a discount of INR 75. Is the discounted total INR 1165?,No
+Order WB-1306 contains a travel bag and a key ring. Is there a backpack in the order?,No
+Order WB-1240 earned 15 rewards points. The customer spent 15 points. Did the customer spend more points than they earned on this order?,No
+Order WB-1178 was placed at 14:15. Orders placed before 12:00 ship today. Does it qualify for dispatch today?,No
+Order WB-1018 contains a mug and a notebook. Is there a desk lamp in the order?,No
+Order WB-1209 requests 9 units. There are 8 units in stock. Can the entire order ship from stock?,No
+Order WB-1156 earned 67 rewards points. The customer spent 65 points. Did the customer spend more points than they earned on this order?,No
+Order WB-1297 has used 1 of 1 allowed exchanges. Is one more exchange permitted?,No
+Order WB-1097 costs INR 1180. Free shipping starts at INR 1200. Does this order qualify?,No
+Order WB-1133 costs INR 1103. Free shipping starts at INR 1100. Does this order qualify?,Yes
+Order WB-1131 is prepaid. A promotion is limited to cash on delivery orders. Is the payment method eligible?,No
+Order WB-1266 was delivered 27 days ago. Returns are allowed up to and including day 25. Is the order still eligible?,No
+Order WB-1003 ships from Kochi to Mumbai. Is Kochi the destination?,No
+Order WB-1001 costs INR 853. Free shipping starts at INR 800. Does this order qualify?,Yes
+Order WB-1288 earned 15 rewards points. The customer spent 17 points. Did the customer spend more points than they earned on this order?,Yes
+Order WB-1154 was placed at 15:15. Orders placed before 14:00 ship today. Does it qualify for dispatch today?,No
+Order WB-1096 earned 22 rewards points. The customer spent 27 points. Did the customer spend more points than they earned on this order?,Yes
+Order WB-1269 requests 13 units. There are 15 units in stock. Can the entire order ship from stock?,Yes
+Order WB-1283 has 5 units at INR 475 each. Is the subtotal before tax INR 2350?,No
+Order WB-1151 has 2 units at INR 275 each. Is the subtotal before tax INR 525?,No
+Order WB-1046 was placed at 11:15. Orders placed before 13:00 ship today. Does it qualify for dispatch today?,Yes
+Order WB-1258 contains a pencil case and a water bottle. Is there a water bottle in the order?,Yes
+Order WB-1273 has used 2 of 2 allowed exchanges. Is one more exchange permitted?,No
+Order WB-1129 has used 4 of 5 allowed exchanges. Is one more exchange permitted?,Yes
+Order WB-1055 has 3 units at INR 250 each. Is the subtotal before tax INR 750?,Yes
+Order WB-1180 earned 36 rewards points. The customer spent 40 points. Did the customer spend more points than they earned on this order?,Yes
+Order WB-1251 is prepaid. A promotion is limited to cash on delivery orders. Is the payment method eligible?,No
+Order WB-1235 has 2 units at INR 150 each. Is the subtotal before tax INR 325?,No
+Order WB-1330 contains a travel bag and a key ring. Is there a speaker in the order?,No
+Order WB-1030 contains a desk lamp and a backpack. Is there a travel bag in the order?,No
+Order WB-1211 has 4 units at INR 275 each. Is the subtotal before tax INR 1125?,No
+Order WB-1087 ships from Surat to Delhi. Is Surat the destination?,No
+Order WB-1026 was delivered 14 days ago. Returns are allowed up to and including day 14. Is the order still eligible?,Yes
+Order WB-1335 is prepaid. A promotion is limited to prepaid orders. Is the payment method eligible?,Yes
+Order WB-1011 is cash on delivery. A promotion is limited to prepaid orders. Is the payment method eligible?,No
+Order WB-1234 contains a key ring and a mug. Is there a mug in the order?,Yes
+Order WB-1327 ships from Chennai to Delhi. Is Chennai the destination?,No
+Order WB-1027 ships from Hyderabad to Hyderabad. Is Hyderabad the destination?,Yes
+Order WB-1077 requests 7 units. There are 5 units in stock. Can the entire order ship from stock?,No
+Order WB-1298 was placed at 14:15. Orders placed before 15:00 ship today. Does it qualify for dispatch today?,Yes
+Order WB-1313 costs INR 710. Free shipping starts at INR 700. Does this order qualify?,Yes
+Order WB-1195 ships from Jaipur to Jaipur. Is Jaipur the destination?,Yes
+Order WB-1252 earned 38 rewards points. The customer spent 32 points. Did the customer spend more points than they earned on this order?,No
+Order WB-1289 costs INR 943. Free shipping starts at INR 900. Does this order qualify?,Yes
+Order WB-1083 is prepaid. A promotion is limited to cash on delivery orders. Is the payment method eligible?,No
+Order WB-1137 requests 12 units. There are 15 units in stock. Can the entire order ship from stock?,Yes
+Order WB-1079 has 5 units at INR 700 each. Is the subtotal before tax INR 3500?,Yes
+Order WB-1301 costs INR 493. Free shipping starts at INR 500. Does this order qualify?,No
+Order WB-1246 contains a travel bag and a key ring. Is there a desk lamp in the order?,No
+Order WB-1155 is prepaid. A promotion is limited to cash on delivery orders. Is the payment method eligible?,No
+Order WB-1031 has 2 units at INR 350 each. Is the subtotal before tax INR 700?,Yes
+Order WB-1347 is prepaid. A promotion is limited to cash on delivery orders. Is the payment method eligible?,No
+Order WB-1342 contains a mug and a notebook. Is there a mug in the order?,Yes
+Order WB-1067 has 4 units at INR 650 each. Is the subtotal before tax INR 2600?,Yes

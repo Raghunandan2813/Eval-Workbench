@@ -18,7 +18,8 @@
 		max_size 4400000
 	}
 
-	reverse_proxy {$EW_WEB_A:127.0.0.1:3121} {$EW_WEB_B:127.0.0.1:3122} {
+	# EW_WEB_MORE optionally lists further upstreams, separated by spaces.
+	reverse_proxy {$EW_WEB_A:127.0.0.1:3121} {$EW_WEB_B:127.0.0.1:3122} {$EW_WEB_MORE} {
 		lb_policy least_conn
 		health_uri /healthz
 		health_interval 3s
@@ -27,7 +28,10 @@
 		health_timeout 20s
 		fail_duration 5s
 		max_fails 3
-		unhealthy_request_count 600
+		# Requests in progress per upstream before it takes no more. Two upstreams
+		# admit 2,200 simultaneous requests; beyond that visitors get the 503
+		# page below and try again, instead of every request slowing down.
+		unhealthy_request_count {$EW_MAX_ACTIVE:1100}
 		transport http {
 			versions 1.1
 			max_conns_per_host 24

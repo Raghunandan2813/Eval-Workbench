@@ -58,6 +58,7 @@ svg {
 .tabs,
 .tabs a {
   height: 100%;
+  white-space: nowrap;
 }
 .tabs a {
   padding: 0 14px;
@@ -283,6 +284,43 @@ tr:hover {
   height: 10px;
   accent-color: var(--primary);
 }
+.quota {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f8f9ff;
+}
+.quota-title,
+.quota-grid {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+  font-size: 14px;
+}
+.quota-grid {
+  margin-top: 12px;
+  row-gap: 14px;
+}
+.allowance {
+  display: grid;
+  flex: 1 1 180px;
+  gap: 3px;
+  font-size: 13px;
+}
+.allowance b {
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.allowance small {
+  font-weight: 450;
+}
+.allowance progress {
+  width: 100%;
+  height: 9px;
+  accent-color: var(--primary);
+}
 .bar {
   height: 6px;
   border-radius: 3px;
@@ -404,6 +442,57 @@ summary {
   cursor: pointer;
   margin: 18px 0;
 }
+.key-intro,
+.key-title,
+.key-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.key-intro {
+  margin: 0 0 22px;
+  max-width: 760px;
+  color: var(--primary);
+}
+.key-intro svg {
+  width: 24px;
+  height: 24px;
+}
+.key-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  align-items: start;
+  gap: 20px;
+}
+.key-card,
+.key-card form {
+  display: grid;
+  gap: 16px;
+}
+.key-card {
+  padding: 24px;
+}
+.key-title,
+.key-controls {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.key-title h2,
+.key-card summary {
+  margin: 0;
+}
+.key-card summary {
+  font-size: 13px;
+  color: #a42f44;
+}
+.key-card details form {
+  margin-top: 12px;
+  justify-items: start;
+}
+.key-card strong {
+  padding: 10px 14px;
+  border-radius: 8px;
+}
 footer {
   font-size: 12px;
   margin-top: 36px;
@@ -414,7 +503,7 @@ h2,
 .info {
   overflow-wrap: anywhere;
 }
-@media (max-width: 850px) {
+@media (max-width: 1080px) {
   nav {
     height: auto;
     flex-wrap: wrap;
@@ -425,6 +514,7 @@ h2,
     width: 100%;
     height: 54px;
     justify-content: space-between;
+    overflow-x: auto;
   }
   .tabs a {
     padding-inline: 2px;
@@ -526,4 +616,39 @@ a:has(> .navigation-progress) {
 }
 .picks button {
   min-width: 128px;
+}
+button[aria-busy="true"] {
+  cursor: progress;
+}
+.auth .brand {
+  justify-content: center;
+}
+.auth .form {
+  max-width: 440px;
+  margin-inline: auto;
+}
+.auth form {
+  display: contents;
+}
+.auth .forgot {
+  align-self: flex-end;
+  margin-top: -8px;
+  font-size: 13px;
+}
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #8a8fa6;
+  font-size: 12px;
+}
+.divider::before,
+.divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+.google svg {
+  width: 18px;
+  height: 18px;
 }

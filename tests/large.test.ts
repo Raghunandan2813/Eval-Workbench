@@ -12,6 +12,44 @@ import { samples } from "../src/lib/demo";
 import { stats } from "../src/lib/eval";
 import { parseUpload } from "../src/lib/upload";
 
+test("concurrent uploads use one statement each and share a single daily allowance", async (t) => {
+  const { pg, conn } = await fixture();
+  t.after(() => pg.close());
+  const calls = t.mock.method(pg, "query");
+  const uploads = ["d-first", "d-second"].map((id) => ({
+    id,
+    name: "Quotes and Unicode",
+    createdAt: "2026-01-01",
+    cases: [
+      {
+        id: "c-" + id,
+        datasetId: id,
+        position: 0,
+        input: '"Quoted", ₹100\nnext line 😃',
+        expected: "O'Brien",
+      },
+      {
+        id: "c-empty-" + id,
+        datasetId: id,
+        position: 1,
+        input: "Another question",
+        expected: null,
+      },
+    ],
+  }));
+  const accepted = await Promise.all(
+    uploads.map((d) =>
+      insertDataset("a", d, conn, { role: "member", uploads: 1 }),
+    ),
+  );
+  assert.equal(calls.mock.callCount(), 2);
+  assert.equal(accepted.filter(Boolean).length, 1);
+  for (const [i, d] of uploads.entries()) {
+    const saved = await getDataset("a", d.id, conn);
+    assert.deepEqual(saved?.cases, accepted[i] ? d.cases : undefined);
+  }
+});
+
 test("large uploads are atomic, validate all rows and paginate without changing full scores", async (t) => {
   const { pg, conn } = await fixture();
   t.after(() => pg.close());
@@ -36,8 +74,8 @@ test("large uploads are atomic, validate all rows and paginate without changing 
       position,
     })),
   };
-  // The duplicate primary key is in the second write. The previous write
-  // and the single upload reservation must both roll back.
+  // A late duplicate primary key must roll back every case, the dataset
+  // and the single upload reservation.
   await assert.rejects(
     insertDataset(
       "a",

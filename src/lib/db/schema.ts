@@ -1,3 +1,4 @@
+import type { EvaluationMode } from "../limits";
 import {
   pgTable,
   text,
@@ -35,6 +36,17 @@ export const cases = pgTable(
   },
   (t) => [index("dataset_cases").on(t.datasetId, t.position)],
 ).enableRLS();
+export const providerKeys = pgTable(
+  "provider_keys",
+  {
+    id: id(),
+    owner: text("owner_id").notNull(),
+    provider: text().notNull(),
+    sealed: text().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [unique().on(t.owner, t.provider)],
+).enableRLS();
 export const runs = pgTable(
   "runs",
   {
@@ -48,6 +60,9 @@ export const runs = pgTable(
       .defaultNow()
       .notNull(),
     attempts: integer().notNull().default(0),
+    // Immutable reference to the chosen key version. Never null this on
+    // deletion: null is reserved for a workspace-funded run.
+    providerKeyId: text("provider_key_id"),
     model: text().notNull(),
     grader: text().notNull(),
     prompt: text().notNull(),
@@ -91,8 +106,10 @@ export type Dataset = Omit<typeof datasets.$inferSelect, "owner"> & {
 };
 export type Run = Omit<
   typeof runs.$inferSelect,
-  "owner" | "lease" | "due" | "attempts"
+  "owner" | "lease" | "due" | "attempts" | "providerKeyId"
 > & {
+  providerKeyId?: string | null;
+  mode?: EvaluationMode;
   totals?: {
     completed: number;
     passed: number;

@@ -1,4 +1,5 @@
 import type { Access } from "../access";
+import { balance, caseProblem, runProblem, type DailyQuota } from "../quota";
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { type SQL, eq, sql, and, inArray, desc, count } from "drizzle-orm";
@@ -11,6 +12,7 @@ import {
 } from "node:fs";
 import {
   datasets,
+  providerKeys,
   usage,
   cases,
   runs,
@@ -20,12 +22,24 @@ import {
 } from "./schema";
 import { demo, samples } from "../demo";
 import {
+  completedStatuses,
+  displayStatus,
+  statusMode,
+  queueStatus,
+} from "./queue-status";
+import {
   compare as compareRuns,
   countChanges,
+  providerFor,
   totalsFor,
   type ChangeCounts,
 } from "../eval";
-import { BATCH_SIZE, DEFAULT_DAILY_CASES, MAX_CASES } from "../limits";
+import {
+  BATCH_SIZE,
+  DEFAULT_DAILY_CASES,
+  DEFAULT_RPM,
+  MAX_CASES,
+} from "../limits";
 const connection = process.env.DATABASE_URL;
 export const db = connection
   ? drizzle(
@@ -62,6 +76,15 @@ export function limit(name: string, fallback: number) {
   return value;
 }
 export const pageSize = 12;
+export function providerRates() {
+  const groq = limit("MODEL_CALLS_PER_MINUTE", DEFAULT_RPM);
+  const gemini = limit("GEMINI_CALLS_PER_MINUTE", groq);
+  return {
+    groq,
+    gemini,
+    decision: limit("GEMINI_DECISION_CALLS_PER_MINUTE", gemini),
+  };
+}
 function localOnly(owner: string) {
   if (owner !== "local") throw Error("Missing database");
 }
@@ -92,13 +115,26 @@ export async function getDataset(
 }
 // Validate the entire dataset at launch without transferring all the questions
 // from Postgres to the web server. The worker reads the inputs as it needs them.
-export async function runInputs(owner: string, id: string, conn = db) {
+export async function runInputs(
+  owner: string,
+  id: string,
+  conn = db,
+  labels?: string[],
+) {
   if (!conn || id === demo.id) {
     const dataset = await getDataset(owner, id, conn);
     const items = dataset?.cases ?? [];
     return {
       total: items.length,
       missing: items.some((c) => !c.expected?.trim()),
+      incompatible: labels
+        ? items.some(
+            (c) =>
+              !labels.some(
+                (l) => l.toLowerCase() === c.expected?.trim().toLowerCase(),
+              ),
+          )
+        : false,
       items,
     };
   }
@@ -106,6 +142,12 @@ export async function runInputs(owner: string, id: string, conn = db) {
     .select({
       total: count(),
       missing: sql<boolean>`bool_or(coalesce(${cases.expected}, '') ~ '^[[:space:]]*$')`,
+      incompatible: labels
+        ? sql<boolean>`bool_or(lower(trim(coalesce(${cases.expected},''))) not in (${sql.join(
+            labels.map((label) => sql`lower(${label}::text)`),
+            sql`,`,
+          )}))`
+        : sql<boolean>`false`,
     })
     .from(datasets)
     .innerJoin(cases, eq(cases.datasetId, datasets.id))
@@ -121,12 +163,18 @@ type View = {
   b?: string;
 };
 export async function workspace(owner: string, v: View, conn = db) {
+  if (v.section === "keys")
+    return { ds: [], runs: [], more: false, changes: null };
   const caseOffset = (v.page - 1) * BATCH_SIZE;
   if (!conn) {
     localOnly(owner);
-    const all = read<Run>("r-").sort((a, b) =>
+    const all = read<Run & { grouped?: boolean }>("r-").sort((a, b) =>
       b.createdAt.localeCompare(a.createdAt),
     );
+    // File-only runs predating the mode selector stored a boolean.
+    for (const run of all) {
+      if (!run.mode && run.grouped) run.mode = "grouped";
+    }
     const sets = read<Dataset>("d-").sort((a, b) =>
       b.createdAt.localeCompare(a.createdAt),
     );
@@ -160,8 +208,28 @@ export async function workspace(owner: string, v: View, conn = db) {
   const compare = section === "compare";
   const runDetail = section === "runs" && id && id !== "new";
   const newRun = section === "runs" && id === "new";
-  if (section === "datasets" && id === "new")
-    return { ds: [], runs: [], more: false, changes: null };
+  // Opening a dataset after upload needs just one owner-checked page. Avoid
+  // planning the run history, comparison and summary queries on this path.
+  if (section === "datasets" && id) {
+    const empty = { runs: [], more: false, changes: null };
+    if (id === "new") return { ...empty, ds: [] };
+    if (id === demo.id) return { ...empty, ds: [demo] };
+    const ds = await rows<Dataset>(
+      conn,
+      sql`
+      select d.id, d.name, to_json(d.created_at) as "createdAt",
+        (select count(*)::int from cases where dataset_id = d.id) as "caseCount",
+        array_to_json(array(
+          select json_build_object(
+            'id', id, 'datasetId', dataset_id, 'position', position,
+            'input', input, 'expected', expected
+          ) from cases where dataset_id = d.id
+          order by position limit ${BATCH_SIZE} offset ${caseOffset}
+        )) as cases
+      from datasets d where d.id = ${id} and d.owner_id = ${owner}`,
+    );
+    return { ...empty, ds };
+  }
 
   // Bound both history windows before joining cases or results. Only list
   // views fetch one extra ID to tell whether there is another page.
@@ -173,7 +241,7 @@ export async function workspace(owner: string, v: View, conn = db) {
     .where(
       and(
         eq(runs.owner, owner),
-        compare ? eq(runs.status, "completed") : undefined,
+        compare ? inArray(runs.status, completedStatuses) : undefined,
       ),
     )
     .orderBy(desc(runs.createdAt), desc(runs.id))
@@ -197,11 +265,11 @@ export async function workspace(owner: string, v: View, conn = db) {
   const related = runDetail
     ? sql`
     union (select id from runs
-      where owner_id = ${owner} and status = 'completed'
+      where owner_id = ${owner} and status in ${completedStatuses}
         and dataset_id = (select dataset_id from pinned)
       order by created_at desc, id desc limit 2)`
     : sql``;
-  const setId = section === "datasets" ? id : newRun ? v.dataset : undefined;
+  const setId = newRun ? v.dataset : undefined;
   const selectedSet =
     typeof setId === "string" ? sql`union select ${setId}::text` : sql``;
   const detail = (choice: string | undefined, index: number) =>
@@ -214,11 +282,9 @@ export async function workspace(owner: string, v: View, conn = db) {
       ? sql`r.id = ${id}`
       : sql`false`;
   const showCases =
-    section === "datasets" && id
-      ? sql`d.id = ${id}`
-      : compare || runDetail
-        ? sql`d.id in (select dataset_id from selected_runs where detailed)`
-        : sql`false`;
+    compare || runDetail
+      ? sql`d.id in (select dataset_id from selected_runs where detailed)`
+      : sql`false`;
 
   // A single statement keeps the page consistent and pays network latency
   // once. Resolve all client-supplied IDs against the owner before reading
@@ -253,12 +319,28 @@ export async function workspace(owner: string, v: View, conn = db) {
     ) pairs having count(*) > 0
   )`
     : sql`null`;
+  // History cards use totals. Only load answers for the current page of
+  // the requested run(s), even when the comparison picker lists 30 runs.
+  const pageResults =
+    runDetail || compare
+      ? sql`
+    case when r.detailed then array(
+      select json_build_object(
+        'id', id, 'runId', run_id, 'caseId', case_id, 'passed', passed, 'error', error,
+        'latency', latency_ms, 'tokensIn', tokens_in, 'tokensOut', tokens_out,
+        'output', output
+      ) from results where run_id = r.id and (
+        r.dataset_id = ${demo.id} or case_id in (select id from case_page)
+      ) limit ${BATCH_SIZE}
+    ) else array[]::json[] end`
+      : sql`array[]::json[]`;
   const query = sql`
     with recent_runs as (${recentRuns}), recent_sets as (${recentSets}),
     pinned as (${pinned}),
     selected_runs as (
       select r.id, r.dataset_id, r.created_at, r.model, r.grader, r.status,
-        r.prompt, ${showOutput} as detailed
+        ${runDetail ? sql`r.prompt, r.provider_key_id` : sql`''::text as prompt, null::text as provider_key_id`},
+        ${showOutput} as detailed
       from runs r where r.owner_id = ${owner} and r.id in (
         (select id from recent_runs order by created_at desc, id desc limit ${runLimit})
         union select id from pinned
@@ -284,7 +366,9 @@ export async function workspace(owner: string, v: View, conn = db) {
       array_to_json(array(
         select json_build_object(
           'id', r.id, 'datasetId', r.dataset_id, 'createdAt', r.created_at,
-          'model', r.model, 'grader', r.grader, 'status', r.status, 'prompt', r.prompt,
+          'model', r.model, 'grader', r.grader, 'status', r.status,
+          'prompt', case when r.detailed then r.prompt else '' end,
+          'providerKeyId', case when r.detailed then r.provider_key_id end,
           'totals', (
             select json_build_object(
               'completed', count(*),
@@ -294,16 +378,7 @@ export async function workspace(owner: string, v: View, conn = db) {
               'tokens', coalesce(sum(tokens_in::bigint + tokens_out),0)
             ) from results where run_id = r.id
           ),
-          'results', array(
-            select json_build_object(
-              'id', id, 'runId', run_id, 'caseId', case_id, 'passed', passed, 'error', error,
-              'latency', latency_ms, 'tokensIn', tokens_in, 'tokensOut', tokens_out,
-              'output', case when r.detailed then output else '' end
-            ) from results where run_id = r.id and (
-              not r.detailed or r.dataset_id = ${demo.id}
-              or case_id in (select id from case_page)
-            ) limit ${BATCH_SIZE}
-          )
+          'results', ${pageResults}
         ) from selected_runs r order by r.created_at desc, r.id desc
       )) as history,
       array_to_json(array(
@@ -320,7 +395,14 @@ export async function workspace(owner: string, v: View, conn = db) {
       )) as ds,
       ${demoCountQuery} as "demoCount", ${hasMore} as more, ${diff} as changes
   `;
-  const { ds, history, demoCount, more, changes } = await readPage(conn, query);
+  const [{ ds, history, demoCount, more, changes }] = await rows<ViewRow>(
+    conn,
+    query,
+  );
+  for (const run of history) {
+    run.mode = statusMode(run.status);
+    run.status = displayStatus(run.status);
+  }
   ds.push({ ...demo, runCount: samples.length + demoCount });
   return { ds, runs: [...history, ...samples], more, changes };
 }
@@ -333,16 +415,17 @@ type ViewRow = {
   more: boolean;
 };
 
-function firstRow(result: ViewRow[] | { rows: ViewRow[] }) {
-  return Array.isArray(result) ? result[0] : result.rows[0];
-}
-
-async function readPage(conn: Database, query: SQL) {
-  const statement = conn.execute<ViewRow>(query);
+// Run one statement and return its rows.
+export async function rows<T extends Record<string, unknown>>(
+  conn: Database,
+  query: SQL,
+): Promise<T[]> {
+  const statement = conn.execute<T>(query);
   const client = conn.$client;
   if (!client.typed) {
     // The embedded PGlite test driver wraps rows in a result object.
-    return firstRow(await statement);
+    const result = (await statement) as unknown as T[] | { rows: T[] };
+    return Array.isArray(result) ? result : result.rows;
   }
   // Explicit PostgreSQL text (25) and int4 (23) types let postgres-js bind
   // and execute without a separate network trip for parameter discovery.
@@ -351,12 +434,59 @@ async function readPage(conn: Database, query: SQL) {
   const bound = params.map((value) => {
     if (typeof value === "string") return client.typed(value, 25);
     if (Number.isSafeInteger(value)) return client.typed(value, 23);
-    throw Error("Unexpected workspace parameter type");
+    throw Error("Unexpected query parameter type");
   });
-  const [page] = await client.unsafe<ViewRow[]>(text, bound);
-  return page;
+  return client.unsafe<T[]>(text, bound);
 }
 type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
+function allowances(access?: Access) {
+  return {
+    runs: Math.min(limit("DAILY_RUN_LIMIT", 10), access?.runs ?? Infinity),
+    uploads: Math.min(
+      limit("DAILY_UPLOAD_LIMIT", 20),
+      access?.uploads ?? Infinity,
+    ),
+    cases: limit("GLOBAL_DAILY_CASE_LIMIT", DEFAULT_DAILY_CASES),
+  };
+}
+function localRunCount(day: string) {
+  return read<Run>("r-").filter((r) => r.createdAt.startsWith(day)).length;
+}
+export async function dailyQuota(
+  owner: string,
+  access: Access,
+  conn = db,
+  day = new Date().toISOString().slice(0, 10),
+): Promise<DailyQuota> {
+  const max = allowances(access);
+  if (!conn) {
+    localOnly(owner);
+    return {
+      day,
+      runs: balance(max.runs, localRunCount(day)),
+      cases: null,
+      uploads: null,
+    };
+  }
+  const keys = [
+    "run:" + owner + ":" + day,
+    "cases:" + day,
+    "upload:" + owner + ":" + day,
+  ];
+  const counters = await conn
+    .select()
+    .from(usage)
+    .where(inArray(usage.key, keys));
+  const [runCount, caseCount, uploads] = keys.map(
+    (key) => counters.find((row) => row.key === key)?.used ?? 0,
+  );
+  return {
+    day,
+    runs: balance(max.runs, runCount),
+    cases: balance(max.cases, caseCount),
+    uploads: balance(max.uploads, uploads),
+  };
+}
 async function reserve(tx: Tx, key: string, n: number, max: number) {
   if (n > max) return false;
   const rows = await tx
@@ -384,46 +514,73 @@ export async function insertDataset(
     save(d);
     return true;
   }
-  return conn.transaction(async (tx) => {
-    if (
-      !(await reserve(
-        tx,
-        "upload:" + owner + ":" + d.createdAt.slice(0, 10),
-        1,
-        Math.min(limit("DAILY_UPLOAD_LIMIT", 20), access?.uploads ?? Infinity),
-      ))
+  const max = allowances(access).uploads;
+  if (max < 1) return false;
+  const key = "upload:" + owner + ":" + d.createdAt.slice(0, 10);
+  // One statement is atomic. If the daily allowance is exhausted, allowed
+  // returns no row and neither insert runs. A bad case rolls everything back.
+  // Bind one JSON value instead of building thousands of SQL parameters.
+  const data = JSON.stringify(d.cases, ["id", "position", "input", "expected"]);
+  const saved = await rows<{ id: string }>(
+    conn,
+    sql`
+    with allowed as (
+      insert into usage_limits as u ("key", used) values (${key}, 1)
+      on conflict ("key") do update set used = u.used + 1
+        where u.used < ${max}
+      returning "key"
+    ), saved as (
+      insert into datasets (id, owner_id, name, created_at)
+      select ${d.id}, ${owner}, ${d.name}, ${d.createdAt}::timestamptz from allowed
+      returning id
+    ), added as (
+      insert into cases (id, dataset_id, position, input, expected)
+      select c.id, saved.id, c.position, c.input, c.expected from saved
+      cross join json_to_recordset(${data}::json)
+        as c(id text, "position" integer, input text, expected text)
     )
-      return false;
-    await tx.insert(datasets).values({ ...d, owner });
-    // Coalesce ten batches per write. A failed chunk rolls back the dataset,
-    // earlier chunks and the single upload reservation together.
-    const chunkSize = BATCH_SIZE * 10;
-    for (let i = 0; i < d.cases.length; i += chunkSize)
-      await tx.insert(cases).values(d.cases.slice(i, i + chunkSize));
-    return true;
-  });
+    select id from saved`,
+  );
+  return saved.length === 1;
 }
 class Capacity extends Error {}
-export async function startRun(
+// A quota denial throws inside the transaction so previous reservations
+// roll back. Only the safe, actionable explanation leaves this function.
+export async function admitRun(
   owner: string,
   r: Run,
   conn = db,
   access?: Access,
-) {
-  if (access && (access.role !== "member" || access.runs === 0)) return false;
-  const max = Math.min(limit("DAILY_RUN_LIMIT", 10), access?.runs ?? Infinity),
+): Promise<string | null> {
+  if (access && (access.role !== "member" || access.runs === 0))
+    return "This account cannot start runs.";
+  const max = allowances(access),
     day = r.createdAt.slice(0, 10);
   if (!conn) {
     localOnly(owner);
-    if (
-      read<Run>("r-").filter((x) => x.createdAt.startsWith(day)).length >= max
-    )
-      return false;
+    if (r.providerKeyId != null)
+      return "Personal keys require a private account.";
+    if (localRunCount(day) >= max.runs) return runProblem(0);
     save(r);
-    return true;
+    return null;
   }
   try {
     return await conn.transaction(async (tx) => {
+      if (r.providerKeyId != null) {
+        const [key] = await tx
+          .select({ id: providerKeys.id })
+          .from(providerKeys)
+          .where(
+            and(
+              eq(providerKeys.id, r.providerKeyId),
+              eq(providerKeys.owner, owner),
+              eq(providerKeys.provider, providerFor(r.model)),
+            ),
+          )
+          .for("share");
+        if (!key)
+          return "That personal key is unavailable. Refresh and choose a key again.";
+      }
       if (r.datasetId === demo.id) {
         await tx
           .insert(datasets)
@@ -435,30 +592,35 @@ export async function startRun(
           .select()
           .from(datasets)
           .where(and(eq(datasets.id, r.datasetId), eq(datasets.owner, owner)));
-        if (!owned) return false;
+        if (!owned) return "This dataset is unavailable.";
       }
       const [size] = await tx
         .select({ n: count() })
         .from(cases)
         .where(eq(cases.datasetId, r.datasetId));
-      if (!size.n || size.n > MAX_CASES) return false;
-      if (
-        !(await reserve(tx, "run:" + owner + ":" + day, 1, max)) ||
-        !(await reserve(
-          tx,
-          "cases:" + day,
-          size.n,
-          limit("GLOBAL_DAILY_CASE_LIMIT", DEFAULT_DAILY_CASES),
-        ))
-      )
-        throw new Capacity();
-      await tx.insert(runs).values({ ...r, owner, status: "queued" });
-      return true;
+      if (!size.n || size.n > MAX_CASES)
+        return "Choose a valid, nonempty dataset.";
+      if (!(await reserve(tx, "run:" + owner + ":" + day, 1, max.runs)))
+        throw new Capacity(runProblem(0));
+      const key = "cases:" + day;
+      if (!(await reserve(tx, key, size.n, max.cases))) {
+        const [row] = await tx.select().from(usage).where(eq(usage.key, key));
+        throw new Capacity(
+          caseProblem(balance(max.cases, row?.used ?? 0), size.n),
+        );
+      }
+      await tx
+        .insert(runs)
+        .values({ ...r, owner, status: queueStatus(r, "queued") });
+      return null;
     });
   } catch (e) {
-    if (e instanceof Capacity) return false;
+    if (e instanceof Capacity) return e.message;
     throw e;
   }
+}
+export async function startRun(...args: Parameters<typeof admitRun>) {
+  return (await admitRun(...args)) === null;
 }
 export function saveLocal(r: Run) {
   if (db) throw Error("Local only");
@@ -477,5 +639,5 @@ export async function progress(owner: string, id: string, conn = db) {
     .leftJoin(results, eq(results.runId, runs.id))
     .where(and(eq(runs.owner, owner), eq(runs.id, id)))
     .groupBy(runs.id, runs.status);
-  return row ?? null;
+  return row ? { ...row, status: displayStatus(row.status) } : null;
 }

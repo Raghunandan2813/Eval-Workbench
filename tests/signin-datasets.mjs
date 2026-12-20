@@ -6,128 +6,17 @@ import { once } from "node:events";
 import { performance } from "node:perf_hooks";
 import { setTimeout as wait } from "node:timers/promises";
 import { address, fixturePassword, withLocalStack } from "./local-stack.mjs";
+import { busy, end, field, formFields, send, summary } from "./form-client.mjs";
 
 const count = process.argv.includes("--smoke")
   ? 20
   : process.argv.includes("--headroom")
     ? 10000
     : 1000;
-const boundary = "----WorkbenchLocalForm0001";
 const cellCount = 50;
 const who = (n) => "user-" + n + "@example.invalid";
 const cookie = (n) => "ew-session=fixture-" + n;
 const datasetName = (tag, n) => tag + " [" + n + "]";
-
-function field(name, value, file = false) {
-  const suffix = file ? '; filename="data.csv"\r\nContent-Type: text/csv' : "";
-  return (
-    "--" +
-    boundary +
-    '\r\nContent-Disposition: form-data; name="' +
-    name +
-    '"' +
-    suffix +
-    "\r\n\r\n" +
-    value +
-    "\r\n"
-  );
-}
-const end = "--" + boundary + "--\r\n";
-
-// Use the same public form fields a browser receives on the sign-in and upload pages.
-async function formFields(path, selector, session) {
-  const res = await fetch(address + path, {
-    redirect: "error",
-    headers: session ? { cookie: session } : {},
-  });
-  assert.equal(res.status, 200);
-  const text = await res.text();
-  const form = text
-    .match(/<form\b[\s\S]*?<\/form>/g)
-    ?.find((form) => form.includes('name="' + selector + '"'));
-  assert.ok(form, "Form missing on " + path);
-  const hidden = form.match(/<input [^>]*type="hidden"[^>]*>/g) ?? [];
-  assert.ok(hidden.length, "Missing form fields on " + path);
-  return hidden
-    .map((tag) => {
-      const key = tag.match(/ name="([^"]+)"/)[1];
-      const value = tag.match(/ value="([^"]*)"/)?.[1] ?? "";
-      return field(
-        key,
-        value
-          .replaceAll("&quot;", '"')
-          .replaceAll("&#x27;", "'")
-          .replaceAll("&amp;", "&"),
-      );
-    })
-    .join("");
-}
-
-function send(session, path, sessionCookie, body) {
-  const started = performance.now();
-  return new Promise((resolve) => {
-    const headers = { ":path": path };
-    if (sessionCookie) headers.cookie = sessionCookie;
-    if (body)
-      Object.assign(headers, {
-        ":method": "POST",
-        origin: address,
-        "content-type": "multipart/form-data; boundary=" + boundary,
-        "content-length": Buffer.byteLength(body),
-      });
-    let meta = {},
-      html = "";
-    const done = (failure) =>
-      resolve({
-        status: meta[":status"],
-        meta,
-        html,
-        failure,
-        ms: performance.now() - started,
-      });
-    if (session.closed || session.destroyed) return done("transport");
-    const req = session.request(headers);
-    req.setEncoding("utf8");
-    req.setTimeout(90000, () => {
-      done("timeout");
-      req.close();
-    });
-    req.on("response", (h) => (meta = h));
-    req.on("data", (chunk) => (html += chunk));
-    req.on("error", () => done("transport"));
-    req.on("end", () => done());
-    req.on("close", () => done("closed"));
-    req.end(body);
-  });
-}
-
-function busy({ status, meta, html, failure }) {
-  return (
-    !failure &&
-    status === 503 &&
-    meta["retry-after"] === "5" &&
-    html.includes("Temporarily busy")
-  );
-}
-
-function summary(records) {
-  const counts = { ok: 0, busy: 0 };
-  const times = [];
-  for (const { code, ms } of records) {
-    counts[code] = (counts[code] || 0) + 1;
-    if (code === "ok") times.push(ms);
-  }
-  times.sort((a, b) => a - b);
-  const pct = (p) =>
-    times.length ? Math.round(times[Math.ceil(p * times.length) - 1]) : null;
-  return {
-    sent: records.length,
-    ...counts,
-    successP50ms: pct(0.5),
-    successP95ms: pct(0.95),
-    successMaxMs: pct(1),
-  };
-}
 
 // Reconcile acknowledged IDs against committed records. A failed response
 // can still be a committed write, so never replay a timed-out submission.

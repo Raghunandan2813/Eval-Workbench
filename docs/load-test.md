@@ -1,6 +1,77 @@
 # Launch checks for 1,000 accounts
 
-The first release targets 1,000 registered accounts. This is a sizing goal. Registration is not capped automatically. The larger test is a separate overload check and changes no production setting.
+The first release targets 1,000 registered accounts. This is a sizing goal. Registration is not capped automatically. The larger test is a separate overload check and changes no production setting. A separate sign-in test has 2,000 people press the same button at once.
+
+## Navigation and upload review
+
+Local measurements include a production Next.js build with two web processes and a separate set of embedded PostgreSQL benchmarks. The numbers below are individual observations. They vary with machine load and exclude hosted network delays.
+
+### Database access
+
+The navigation fixture contained 30 completed runs with 100 answers each, 2,000-character prompts and one dataset. Each median covers 30 reads after five warmups. The upload fixture used 40 saves of 50 rows after five warmups. Times cover the server's database function, including constructing the query and decoding its result.
+
+| Operation | Previous median | Updated median | Change |
+|---|---:|---:|---|
+| Dashboard | 10.91 ms | 6.46 ms | Read totals and skip 250 answer records |
+| Runs list | 14.61 ms | 6.81 ms | Read totals and skip 600 answer records |
+| Compare | 29.97 ms | 13.15 ms | Read 100 answers for the selected page instead of 1,500 |
+| Open a dataset page | 7.74 ms | 4.13 ms | Query the selected dataset and its page directly |
+| Save a 50-row dataset | 9.19 ms | 3.59 ms | Reserve quota and insert the dataset and cases in one statement |
+
+The tests in `tests/navigation.test.ts` and `tests/large.test.ts` check the amount of data fetched, account ownership, query counts, quotas, pagination and rollback. They avoid timing thresholds that vary across machines. A rejected upload consumes no daily allowance. If the connection drops and the outcome is uncertain, check Datasets before retrying.
+
+### 1,000 simultaneous local users
+
+Each figure is the 95th percentile for the named operation, including time spent in the queue. The dashboard burst uses `npm run test:burst`. The sign-in, upload and read sequence uses `npm run test:activity` with a local stand-in for Supabase Auth. The dashboard was retested after the read optimizations. The upload change affects a separate code path.
+
+| Operation | Before | After |
+|---|---:|---:|
+| Open dashboard | 13,216 ms | 10,798 ms |
+| Sign in | 4,641 ms | 5,013 ms |
+| Upload 50 rows | 8,840 ms | 5,355 ms |
+| Read the saved dataset | 9,552 ms | 8,323 ms |
+| Complete all three steps | 22,466 ms | 18,646 ms |
+
+All 1,000 dashboards passed the ownership checks and a fresh request succeeded after stopping one web process. All 1,000 users completed the three-step sequence. A retest between the read and upload changes measured 22,982 ms for the sequence. On the final test, the three activity bursts verified 87,500 uploaded rows with no missing, duplicate or wrong-owner data. Sign-in alone was slower than the baseline. Repeat on isolated staging with real authentication before drawing conclusions about hosted performance.
+
+### Failure recovery
+
+The worker finishes a job with a clear error when its model is retired. It keeps valid answers if token metadata is malformed, treating unusable token counts as zero. Such totals can understate provider usage. Duplicate named CSV headers and invalid Unicode are rejected during validation. The worker waits five seconds before retrying an unexpected database error without printing the exception. Monitor queue age and worker health separately. An alive process can still be waiting on the database.
+
+## Sign-in bursts for 2,000 people
+
+`npm run test:auth` checks the sign-in page when 2,000 people press the same button at the same moment. It uses the production build behind the checked-in Caddy configuration, a temporary PostgreSQL database and a local stand-in for Supabase Auth. Each synthetic person connects from their own loopback address, so Caddy forwards a different client IP for each, as it does for real visitors. The app passes that address to the stand-in, which applies Supabase's per-address limits. Each person keeps their own cookies and continues through the flow. Nobody retries.
+
+| Wave | What each of the 2,000 people does | Finished | First reply p95, 2 / 4 processes | Whole flow p95, 2 / 4 processes |
+|---|---|---:|---:|---:|
+| Create account | Submits the sign-up form | 2,000 | 17.1 s / 13.3 s | 17.3 s / 13.5 s |
+| Sign in | Signs in, then loads the dashboard | 2,000 | 7.6 s / 5.3 s | 27.1 s / 18.4 s |
+| Continue with Google | Presses the button, picks an account on the simulated Google screen, returns, loads the dashboard | 2,000 | 5.3 s / 3.4 s | 29.7 s / 20.2 s |
+| Forgot password | Requests a link, opens it, saves a new password, opens a private dataset | 2,000 | 14.4 s / 10.9 s | 46.0 s / 33.4 s |
+| Open each tab | Opens Overview, Runs, Datasets and Compare in turn | 2,000 | 18.6 s / 12.9 s | 68.9 s / 48.5 s |
+| Mixed | One of the five flows above, a fifth of the people each | 2,000 | 12.4 s / 7.8 s | 30.7 s / 19.3 s |
+| Wrong password | Ten simultaneous wrong guesses for each of 200 accounts, from ten addresses | 2,000 | 12.2 s / 7.8 s | 12.4 s / 7.9 s |
+
+No request failed or received HTTP 503 in either configuration, and every app process stayed up. The times are mostly waiting at the proxy. Two app processes on this 6-core laptop served about 115 pages a second in total, and four served about 165, because the proxy, the database and the test share the same CPU. During such a burst the last person waits longest. On a quiet server after the bursts, one person clicking through the tabs got each page in 23 ms (p50) and 29 ms (p95), and the sign-in page in 13 ms.
+
+The test submits forms without JavaScript, so every reply that is not a redirect re-renders the whole page. In a browser with JavaScript, those replies carry only the message, which costs the server less. On Vercel, more function instances start as traffic grows. A self-hosted deployment adds processes with EW_WEB_MORE.
+
+### What the burst checks
+
+- Sign-in sets an HTTP-only, SameSite=Lax session cookie. Every page showed only that person's email and dataset label.
+- Google sign-in sets its PKCE cookie when the button is pressed and clears it at the callback. A cancelled or unknown code returns to the sign-in page with a notice.
+- A reset link opened in another browser, a link used twice and an invalid token hash all lead to the expired-link page. Mismatched passwords and the previous password are refused. Saving signs out the account's other sessions. The old password then fails and the new one works. A token-hash link works on a second device.
+- For each of the 200 accounts, exactly five of the ten simultaneous wrong guesses reached Auth and the other five were told to wait. The right password was then refused as well, without reaching Auth.
+- From one address, after 30 wrong passwords across 30 accounts, the next attempt was refused before reaching Auth, although every request carried a different forged X-Forwarded-For header. The same account then signed in from another address. One address could create 20 accounts and request 10 reset emails, and one email address could request three; the next request was refused each time.
+- Every visitor's own address reached Auth, and the stand-in's Supabase limits refused nothing.
+
+### Without IP address forwarding
+
+`npm run test:auth -- --no-forwarding` runs the app without a secret key, so the stand-in sees every sign-in coming from the server, as Supabase does without forwarding. Of 2,000 simultaneous sign-ins, 38 succeeded and 1,962 were told that sign-in was busy. None counted as a wrong password. Set up forwarding as described in the [README](../README.md#supabases-own-limits) before launch.
+
+### Not covered
+
+The stand-in compares passwords directly. Supabase hashes them with bcrypt, so its capacity for 2,000 simultaneous sign-ins is not measured here, and neither are email delivery or the real Google consent screen. The test skips browser JavaScript, assets and TLS. Everything ran on one computer.
 
 ## Sign-in and dataset bursts
 
@@ -66,13 +137,15 @@ These are individual local measurements. They exclude the public internet, TLS, 
 
 ## Repeat the checks
 
-Use Node 24, a local installation of Caddy and PostgreSQL binaries with initdb and pg_ctl. Set CADDY_BIN to the executable and PG_BIN to the PostgreSQL binary directory. The harness defaults to the ignored local tool directories on this Windows workspace. Leave loopback ports 3120–3122 and 55437 free. Run the tests one at a time under a regular operating system account.
+Use Node 24, a local installation of Caddy and PostgreSQL binaries with initdb and pg_ctl. Set CADDY_BIN to the executable and PG_BIN to the PostgreSQL binary directory. The harness defaults to the ignored local tool directories on this Windows workspace. Leave loopback ports 3120–3122 (one more per extra `--instances`) and 55437 free. The auth burst connects from loopback addresses 127.10.x.y and 127.20.x.y. Windows and Linux route all of 127.0.0.0/8 to loopback; on macOS, add those addresses as lo0 aliases first. Run the tests one at a time under a regular operating system account.
 
 ```sh
 npm ci
 npm run build
 npm test
 npm run test:activity -- --smoke
+npm run test:auth:smoke
+npm run test:auth
 npm run test:activity
 npm run test:activity:10k
 npm run test:burst
@@ -97,6 +170,6 @@ caddy run --config deploy/Caddyfile
 
 The default proxy address is loopback port 3120. Hosted sign-in requires HTTPS for secure cookies. For a public HTTPS endpoint set EW_SITE to the deployment domain and EW_BIND to the intended interface, configure DNS and verify certificate issuance. EW_WEB_A and EW_WEB_B select the two upstreams. A managed hosting platform such as Vercel uses its own routing. A repository Caddyfile alone does not enable load balancing on that platform.
 
-[Caddy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy) selects the server with fewer requests, checks /healthz every three seconds, and allows 24 HTTP/1.1 connections per upstream. Extra requests wait at the proxy. At approximately 600 outstanding requests per upstream the proxy restricts admission. The liveness probe checks the process only. Monitor database availability, auth latency, queue age, rejected requests and worker errors separately.
+[Caddy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy) selects the server with fewer requests, checks /healthz every three seconds, and allows 24 HTTP/1.1 connections per upstream. Extra requests wait at the proxy. At 1,100 outstanding requests per upstream (EW_MAX_ACTIVE) the proxy stops admitting more and answers HTTP 503 with Retry-After. EW_WEB_MORE adds further upstreams, separated by spaces. The liveness probe checks the process only. Monitor database availability, auth latency, queue age, rejected requests and worker errors separately.
 
 Before public launch, repeat the checks on the actual deployment with two real private accounts and realistic staged traffic. Confirm that private URLs stay isolated, verify login and sign-out across replicas, and measure latency and queue wait under sustained traffic. Decide the acceptable response time and cost before increasing capacity.

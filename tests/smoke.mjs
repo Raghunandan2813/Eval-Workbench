@@ -56,10 +56,15 @@ const env = {
   SUPABASE_URL: "",
   SUPABASE_PUBLISHABLE_KEY: "",
   GROQ_API_KEY: "",
+  GEMINI_API_KEY: "",
+  GEMINI_CALLS_PER_MINUTE: "8",
+  PROVIDER_KEY_ENCRYPTION_KEY: "",
   LOCAL_DEMO: "1",
 };
 await check(3112, env, [
   ["/", "Local demo"],
+  ["/keys", "Personal keys require a signed-in account"],
+  ["/runs/new", "Add a key or choose another model."],
   ["/compare", "Compare runs"],
   ["/runs/sample-3", "90%"],
 ]);
@@ -76,6 +81,8 @@ await check(
     ["/", "Sign in"],
     ["/runs/sample-3", "Sign in"],
     ["/datasets/new", "Sign in"],
+    ["/keys", "Sign in"],
+    ["/runs/new", "Sign in"],
     ["/compare", "Sign in"],
   ],
 );
