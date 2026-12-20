@@ -630,10 +630,58 @@ button[aria-busy="true"] {
 .auth form {
   display: contents;
 }
-.auth .forgot {
-  align-self: flex-end;
-  margin-top: -8px;
+.auth-heading p,
+#password-hint {
+  margin-top: 5px;
+}
+.password-label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.password-label a,
+.auth-switch a,
+.auth p a {
   font-size: 13px;
+}
+.auth .accent:hover {
+  text-decoration: underline;
+}
+.auth-switch {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+  text-align: center;
+}
+.auth-error,
+.auth-feedback,
+.auth-confirm {
+  border-radius: 9px;
+  padding: 12px 14px;
+  background: #f0efff;
+  color: #3f3689;
+}
+.auth-error {
+  background: #fff1f0;
+  color: #932738;
+}
+.confirmation-address {
+  display: block;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.auth-confirm {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.auth-confirm p {
+  color: inherit;
+}
+.auth-confirm svg {
+  margin-top: 2px;
+  width: 19px;
+  height: 19px;
 }
 .divider {
   display: flex;

@@ -36,7 +36,7 @@ import {
   countChanges,
   type ChangeCounts,
 } from "@/lib/eval";
-import { Upload, NewRun, Refresh } from "../forms";
+import { Upload, NewRun, RunProgress } from "../forms";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 const links = [
@@ -299,9 +299,11 @@ export default async function Page({
         notice={
           q.auth === "cancelled"
             ? "Google sign-in was cancelled."
-            : q.auth === "failed"
-              ? "Google sign-in did not finish. Please try again."
-              : ""
+            : q.auth === "confirmation"
+              ? "We couldn't sign you in from this link. Try your email and password. If you still need confirmation, you can request a new link there."
+              : q.auth === "failed"
+                ? "Google sign-in did not finish. Please try again."
+                : ""
         }
       />
     );
@@ -492,34 +494,6 @@ export default async function Page({
             )}
             <Metrics run={r} />
           </div>
-          {active && (
-            <Refresh
-              runId={r.id}
-              status={r.status}
-              count={s.completed}
-              grouped={grouped}
-            />
-          )}
-          {r.status === "queued" && (
-            <p className="mt-4">
-              {r.model === decisionModel
-                ? "Queued until a worker with Gemini Decision 2 support is available."
-                : r.mode === "large"
-                  ? "Queued until a worker with large group support is available."
-                  : grouped
-                    ? "Queued until a worker with grouped evaluation support is available."
-                    : r.model === geminiModel || r.providerKeyId
-                      ? "Queued until a worker with Gemini and personal key support is available."
-                      : "Queued for evaluation."}{" "}
-              You can leave this page and return later.
-            </p>
-          )}
-          {r.status === "retrying" && (
-            <p className="mt-4" role="status">
-              The worker will automatically retry unanswered questions.
-              Completed answers are saved.
-            </p>
-          )}
           {stats(r).errors > 0 && (
             <p className="mt-4">
               Request errors lower the overall pass rate. Answer accuracy counts
@@ -533,10 +507,34 @@ export default async function Page({
                 : "This run stopped. Review the error details before starting another run."}
             </p>
           )}
-          <h2 className="capitalize" role="status">
-            {r.status} · {s.completed.toLocaleString("en-US")}/
-            {total.toLocaleString("en-US")} cases · {s.errors} errors
-          </h2>
+          {active ? (
+            <RunProgress
+              key={[r.id, r.status, s.completed].join("/")}
+              runId={r.id}
+              status={r.status}
+              count={s.completed}
+              total={total}
+              errors={s.errors}
+            >
+              <p className="mt-4">
+                {r.model === decisionModel
+                  ? "Queued until a worker with Gemini Decision 2 support is available."
+                  : r.mode === "large"
+                    ? "Queued until a worker with large group support is available."
+                    : grouped
+                      ? "Queued until a worker with grouped evaluation support is available."
+                      : r.model === geminiModel || r.providerKeyId
+                        ? "Queued until a worker with Gemini and personal key support is available."
+                        : "Queued for evaluation."}{" "}
+                You can leave this page and return later.
+              </p>
+            </RunProgress>
+          ) : (
+            <h2 className="capitalize" role="status">
+              {r.status} · {s.completed.toLocaleString("en-US")}/
+              {total.toLocaleString("en-US")} cases · {s.errors} errors
+            </h2>
+          )}
           {active && (
             <div className="batch-progress">
               <progress

@@ -1,12 +1,15 @@
 "use client";
 import Link from "next/link";
-import { useActionState, type ReactNode } from "react";
-import { Layers } from "lucide-react";
+import { useActionState, useEffect, useRef, type ReactNode } from "react";
+import { Layers, MailCheck } from "lucide-react";
 import {
+  createAccount,
   requestPasswordReset,
+  resendConfirmation,
   signIn,
   signInWithGoogle,
   updatePassword,
+  type EmailState,
 } from "./session";
 import { Submit } from "./submit";
 
@@ -16,7 +19,7 @@ function Shell({
   children,
 }: {
   title: string;
-  intro: string;
+  intro: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -26,8 +29,10 @@ function Shell({
         Eval Workbench
       </div>
       <div className="panel form">
-        <h1>{title}</h1>
-        <p>{intro}</p>
+        <div className="auth-heading">
+          <h1>{title}</h1>
+          <p>{intro}</p>
+        </div>
         {children}
       </div>
     </main>
@@ -57,14 +62,106 @@ function GoogleMark() {
   );
 }
 
-export function Login({ google, notice }: { google: boolean; notice: string }) {
-  const [message, action] = useActionState(signIn, notice);
-  const [problem, continueWithGoogle] = useActionState(signInWithGoogle, "");
+function Confirmation({
+  email,
+  message,
+  resend,
+}: {
+  email: string;
+  message: string;
+  resend: (form: FormData) => void;
+}) {
+  const instructions = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    instructions.current?.focus();
+  }, []);
   return (
     <Shell
-      title="Sign in"
-      intro="Keep your datasets, prompts and results in your own workspace."
+      title="Check your email"
+      intro={
+        <>
+          Confirmation address <b className="confirmation-address">{email}</b>
+        </>
+      }
     >
+      <div className="auth-confirm" tabIndex={-1} ref={instructions}>
+        <MailCheck aria-hidden />
+        <p>
+          Open the latest confirmation link in this browser to finish setting up
+          your account.
+        </p>
+      </div>
+      <p>
+        Check your spam folder if you don't see it. If you already have an
+        account, sign in or{" "}
+        <Link className="accent" href="/forgot-password">
+          reset your password
+        </Link>
+        .
+      </p>
+      <form action={resend}>
+        <input type="hidden" name="email" value={email} />
+        <Submit className="secondary" pending="Requesting email…">
+          Resend confirmation email
+        </Submit>
+        {message && (
+          <p className="auth-feedback" role="status">
+            {message}
+          </p>
+        )}
+      </form>
+      {/* A full navigation also clears action state when the path is unchanged. */}
+      <a className="btn" href="/">
+        Back to sign in
+      </a>
+      <a className="accent auth-switch" href="/create-account">
+        Use another email
+      </a>
+    </Shell>
+  );
+}
+
+export function Login({
+  google,
+  notice = "",
+  create = false,
+}: {
+  google: boolean;
+  notice?: string;
+  create?: boolean;
+}) {
+  const [state, action] = useActionState<EmailState, FormData>(
+    create ? createAccount : signIn,
+    { email: "", error: notice },
+  );
+  const [problem, continueWithGoogle] = useActionState(signInWithGoogle, "");
+  // Keep the resend action mounted even before JS loads on the first submission.
+  const [resent, resend] = useActionState(resendConfirmation, {
+    email: "",
+    message: "",
+  });
+  if ("confirm" in state || resent.email)
+    return (
+      <Confirmation
+        email={resent.email || state.email}
+        message={resent.message}
+        resend={resend}
+      />
+    );
+  return (
+    <Shell
+      title={create ? "Create your account" : "Sign in"}
+      intro={
+        create
+          ? "Set up a private workspace for your datasets and runs."
+          : "Welcome back to your evaluation workspace."
+      }
+    >
+      {(problem || state.error || resent.message) && (
+        <p className="auth-error" role="alert">
+          {problem || state.error || resent.message}
+        </p>
+      )}
       {google && (
         <>
           <form action={continueWithGoogle}>
@@ -78,43 +175,54 @@ export function Login({ google, notice }: { google: boolean; notice: string }) {
               Continue with Google
             </Submit>
           </form>
-          {problem && <p role="alert">{problem}</p>}
           <div className="divider">or use your email</div>
         </>
       )}
       <form action={action}>
         <label>
           Email
-          <input type="email" name="email" autoComplete="email" required />
-        </label>
-        <label>
-          Password
           <input
+            type="email"
+            name="email"
+            autoComplete="email"
+            defaultValue={state.email}
+            maxLength={254}
+            required
+          />
+        </label>
+        <div>
+          <div className="password-label">
+            <label htmlFor="account-password">
+              {create ? "Choose a password" : "Password"}
+            </label>
+            {!create && (
+              <Link className="accent" href="/forgot-password">
+                Forgot password?
+              </Link>
+            )}
+          </div>
+          <input
+            id="account-password"
             type="password"
             name="password"
-            autoComplete="current-password"
+            autoComplete={create ? "new-password" : "current-password"}
             minLength={10}
             maxLength={128}
             required
-            placeholder="At least 10 characters"
+            aria-describedby={create ? "password-hint" : undefined}
           />
-        </label>
-        <Link className="accent forgot" href="/forgot-password">
-          Forgot password?
-        </Link>
-        <p aria-live="polite">{message}</p>
-        <Submit name="mode" value="login" pending="Signing in…">
-          Sign in
-        </Submit>
-        <Submit
-          className="secondary"
-          name="mode"
-          value="register"
-          pending="Creating account…"
-        >
-          Create account
+          {create && <p id="password-hint">Use 10–128 characters.</p>}
+        </div>
+        <Submit pending={create ? "Creating account…" : "Signing in…"}>
+          {create ? "Create account" : "Sign in"}
         </Submit>
       </form>
+      <p className="auth-switch">
+        {create ? "Already have an account?" : "New to Eval Workbench?"}{" "}
+        <Link className="accent" href={create ? "/" : "/create-account"}>
+          {create ? "Sign in" : "Create account"}
+        </Link>
+      </p>
     </Shell>
   );
 }

@@ -10,7 +10,13 @@ import {
   insertDataset,
   startRun,
 } from "../src/lib/db/store";
-import { claim, finish, step, type Job } from "../src/lib/db/queue";
+import {
+  claim,
+  finish,
+  hasReadyRun,
+  step,
+  type Job,
+} from "../src/lib/db/queue";
 import { balance, caseProblem, timeEstimate } from "../src/lib/quota";
 import { providerFailure, retryPlan } from "../src/lib/runner";
 
@@ -216,11 +222,14 @@ test("worker limits concurrent attempts to available minute slots, even on a sta
   const { pg, conn } = await fixture();
   t.after(() => pg.close());
   process.env.MODEL_CALLS_PER_MINUTE = "3";
+  assert.equal(await hasReadyRun(conn), false);
   assert.ok(await insertDataset("alice", dataset(12), conn));
   assert.ok(await startRun("alice", run, conn));
+  assert.equal(await hasReadyRun(conn), true);
   const first = await claim(conn, 2);
   assert.ok(first);
   assert.equal(first.work.length, 2);
+  assert.equal(await hasReadyRun(conn), false);
   await pg.exec("update runs set due=now()-interval '1 second'");
   const second = await claim(conn, 8);
   assert.ok(second);
@@ -231,7 +240,33 @@ test("worker limits concurrent attempts to available minute slots, even on a sta
   );
   assert.ok(await finish(conn, second, answer(second, 0)));
   await pg.exec("update runs set due=now()-interval '1 second'");
+  assert.equal(await hasReadyRun(conn), false);
   assert.equal(await claim(conn, 8), null);
+});
+
+test("a failed batch insert rolls back completion and the lease can publish only once", async (t) => {
+  const { pg, conn } = await fixture();
+  t.after(() => pg.close());
+  process.env.MODEL_CALLS_PER_MINUTE = "3";
+  assert.ok(await insertDataset("alice", dataset(2), conn));
+  assert.ok(await startRun("alice", run, conn));
+  const job = await claim(conn, 2);
+  assert.ok(job);
+  const a = answer(job, 0);
+  const b = answer(job, 1);
+  await assert.rejects(finish(conn, job, [a, { ...b, id: a.id }]));
+  assert.deepEqual(await progress("alice", run.id, conn), {
+    status: "running",
+    count: 0,
+  });
+  const calls = t.mock.method(pg, "query");
+  assert.equal(await finish(conn, job, [a, b]), true);
+  assert.equal(calls.mock.callCount(), 1);
+  assert.equal(await finish(conn, job, [a, b]), false);
+  assert.deepEqual(await progress("alice", run.id, conn), {
+    status: "completed",
+    count: 2,
+  });
 });
 
 test("transient network timeouts have a bounded retry budget and wrong answers never retry", () => {

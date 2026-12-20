@@ -1,5 +1,5 @@
 import { db, limit } from "./lib/db/store";
-import { step } from "./lib/db/queue";
+import { hasReadyRun, step } from "./lib/db/queue";
 import { MAX_PARALLEL } from "./lib/limits";
 import { setTimeout as wait } from "node:timers/promises";
 import { keysEnabled, workspaceKey } from "./lib/db/provider-keys";
@@ -16,18 +16,30 @@ for (const signal of ["SIGINT", "SIGTERM"])
   });
 async function loop() {
   let activeUntil = 0;
+  let idle = true;
   while (!stopping) {
     try {
-      if (await step(conn, undefined, width)) activeUntil = Date.now() + 20000;
-      else
-        await wait(
-          Date.now() < activeUntil
-            ? 400 + Math.random() * 200
-            : 2000 + Math.random() * 1000,
-        );
+      // Probe once per worker, never per visitor. Drain ready jobs without
+      // an extra probe or sleep between claims.
+      if (
+        (!idle || (await hasReadyRun(conn))) &&
+        !stopping &&
+        (await step(conn, undefined, width))
+      ) {
+        idle = false;
+        activeUntil = Date.now() + 20000;
+        continue;
+      }
+      idle = true;
+      await wait(
+        Date.now() < activeUntil
+          ? 250 + Math.random() * 200
+          : 650 + Math.random() * 250,
+      );
     } catch {
       // The lease can be reclaimed after a transient database failure.
       // Never print queries, credentials, or repeated outage messages.
+      idle = true;
       await wait(5000);
     }
   }

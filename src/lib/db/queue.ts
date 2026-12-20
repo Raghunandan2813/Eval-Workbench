@@ -8,7 +8,7 @@ import {
   getTableColumns,
 } from "drizzle-orm";
 import { runs, results, cases, usage } from "./schema";
-import { providerRates, type Database } from "./store";
+import { providerRates, rows, type Database } from "./store";
 import { personalKey } from "./provider-keys";
 import { claimableStatuses, statusMode, queueStatus } from "./queue-status";
 import {
@@ -41,13 +41,40 @@ const cooldownKey = sql<string>`case when ${runs.model} in (${geminiModel},${dec
   || 'resume:' || ${personalScope} || ${runs.model}`;
 const retryPrefix = (id: string) => "retry:" + id + ":";
 
+function eligibility() {
+  const rates = providerRates();
+  const rpm = sql<number>`case when ${runs.model}=${decisionModel} then ${rates.decision}::int when ${runs.model}=${geminiModel} then ${rates.gemini}::int else ${rates.groq}::int end`;
+  const ready = and(
+    inArray(runs.status, claimableStatuses),
+    sql`${runs.due} <= now()`,
+    sql`coalesce(${usage.used}, 0) < ${rpm}`,
+    sql`not exists (
+      select 1 from ${usage} as cooldown
+      where cooldown.key = ${cooldownKey} and cooldown.used > ${clockSeconds}
+    )`,
+  );
+  return { ready, rpm };
+}
+
+// While idle, pay for one indexed read instead of opening and committing
+// an empty transaction. Only claim() can lock a run or spend a minute slot.
+export async function hasReadyRun(conn: Database) {
+  const { ready } = eligibility();
+  const found = await rows(
+    conn,
+    sql`select 1 from ${runs}
+    left join ${usage} on ${usage.key} = ${minuteKey}
+    where ${ready} limit 1`,
+  );
+  return found.length > 0;
+}
+
 // One short transaction claims a bounded group. A shared lease keeps other
 // replicas out of the same run until completion or crash recovery.
 export async function claim(conn: Database, width = 1) {
   if (!Number.isInteger(width) || width < 1 || width > MAX_PARALLEL)
     throw Error("Invalid claim width");
-  const rates = providerRates();
-  const maxRpm = sql<number>`case when ${runs.model}=${decisionModel} then ${rates.decision}::int when ${runs.model}=${geminiModel} then ${rates.gemini}::int else ${rates.groq}::int end`;
+  const { ready, rpm: maxRpm } = eligibility();
   return conn.transaction(async (tx) => {
     const [candidate] = await tx
       .select({
@@ -55,28 +82,16 @@ export async function claim(conn: Database, width = 1) {
         minute: minuteKey,
         cooldownKey,
         rpm: maxRpm,
+        used: sql<number>`coalesce(${usage.used}, 0)`,
       })
       .from(runs)
-      .where(
-        and(
-          inArray(runs.status, claimableStatuses),
-          sql`${runs.due}<=now()`,
-          sql`not exists (
-            select 1 from ${usage}
-            where ${usage.key} = ${cooldownKey}
-              and ${usage.used} > ${clockSeconds}
-          )`,
-          sql`not exists (
-            select 1 from ${usage}
-            where ${usage.key} = ${minuteKey} and ${usage.used} >= ${maxRpm}
-          )`,
-        ),
-      )
+      .leftJoin(usage, eq(usage.key, minuteKey))
+      .where(ready)
       .orderBy(asc(runs.due), asc(runs.createdAt))
       .limit(1)
-      .for("update", { skipLocked: true });
+      .for("update", { of: runs, skipLocked: true });
     if (!candidate) return null;
-    const { minute, rpm, cooldownKey: pauseKey, ...stored } = candidate;
+    const { minute, rpm, used, cooldownKey: pauseKey, ...stored } = candidate;
     const run = { ...stored, mode: statusMode(stored.status) };
     const capacity = requestCapacity(run.mode, width, run.model);
     const retryKey = retryPrefix(run.id);
@@ -119,19 +134,7 @@ export async function claim(conn: Database, width = 1) {
       return null;
     }
 
-    // Reserve only available slots, including retries. The existing counter
-    // is locked until commit and is shared across worker replicas.
-    await tx
-      .insert(usage)
-      .values({ key: minute, used: 0 })
-      .onConflictDoNothing();
-    const [budget] = await tx
-      .select()
-      .from(usage)
-      .where(eq(usage.key, minute))
-      .for("update");
-    const available = rpm - budget.used;
-    if (available <= 0) return null;
+    const available = rpm - used;
     // Recover failed cases first, without spending fresh requests during
     // a provider outage. A smaller available budget may split a retry group.
     const attempt = next[0].retries;
@@ -144,17 +147,27 @@ export async function claim(conn: Database, width = 1) {
     );
     const size = sizes.reduce((total, n) => total + n, 0);
     const work = next.slice(0, size);
-    await tx
-      .update(usage)
-      .set({ used: budget.used + sizes.length })
-      .where(eq(usage.key, minute));
     const lease = crypto.randomUUID();
     // Leave time for key lookup and committing results after inference.
     const leaseSeconds = Math.max(
       90,
       requestTimeoutMs(Math.max(...sizes)) / 1000 + 60,
     );
-    await tx
+    // Recheck the budget atomically against competing workers. A lost
+    // race leaves the run untouched so the next claim can take fewer slots.
+    const reserved = tx.$with("reserved").as(
+      tx
+        .insert(usage)
+        .values({ key: minute, used: sizes.length })
+        .onConflictDoUpdate({
+          target: usage.key,
+          set: { used: sql`${usage.used} + excluded.used` },
+          setWhere: sql`${usage.used} + excluded.used <= ${rpm}`,
+        })
+        .returning({ key: usage.key }),
+    );
+    const [leased] = await tx
+      .with(reserved)
       .update(runs)
       .set({
         status: queueStatus(run, "running"),
@@ -162,7 +175,9 @@ export async function claim(conn: Database, width = 1) {
         attempts: run.attempts + 1,
         due: sql`now()+${leaseSeconds}::int * interval '1 second'`,
       })
-      .where(eq(runs.id, run.id));
+      .where(and(eq(runs.id, run.id), sql`exists (select 1 from ${reserved})`))
+      .returning({ id: runs.id });
+    if (!leased) return null;
     return {
       run: { ...run, results: [] },
       pauseKey,
@@ -199,13 +214,75 @@ export async function finish(
   const cooldown = Math.max(...plans.map((p) => p.cooldown));
   const stop = plans.some((p) => p.stop);
   const delay = stop ? 0 : Math.max(...plans.map((p) => p.delay));
+  const saved: (typeof results.$inferInsert)[] = [];
+  const retries: (typeof usage.$inferInsert)[] = [];
+  const cleared: string[] = [];
+  let nextPosition = following;
+  for (const [i, row] of rows.entries()) {
+    const { item, retries: previous } = work[i];
+    const key = retryPrefix(run.id) + item.id;
+    if (plans[i].delay && !stop) {
+      retries.push({ key, used: previous + run.attempts + 1 });
+      nextPosition = Math.min(nextPosition ?? item.position, item.position);
+    } else {
+      if (previous) cleared.push(key);
+      const { retryAfterSeconds, stopRun, transient, ...result } = row;
+      saved.push(result);
+    }
+  }
+  const done = stop || nextPosition === null;
+  const first = work[0].item.position;
+  const used = Math.floor((nextPosition ?? 0) / BATCH_SIZE) * BATCH_SIZE;
+  const checkpoint = done ? first >= BATCH_SIZE : used > first;
+  // Pace starts using the database clock embedded in the lease deadline.
+  const due = sql`greatest(now() + ${delay}::int * interval '1 second',
+      ${runs.due} - ${job.leaseSeconds}::int * interval '1 second'
+      + ${job.pacingMs}::int * interval '1 millisecond')`;
+  // A single statement can publish a normal batch. The lease-guarded
+  // update produces no row for a stale worker, so it cannot write answers.
+  // One JSON parameter keeps large batches out of the SQL parameter list.
+  const data = JSON.stringify(saved);
+  async function publish(client: Pick<Database, "$with" | "update" | "with">) {
+    const owned = client.$with("owned").as(
+      client
+        .update(runs)
+        .set({
+          status: queueStatus(
+            run,
+            stop
+              ? "failed"
+              : done
+                ? "completed"
+                : delay
+                  ? "retrying"
+                  : "running",
+          ),
+          lease: null,
+          attempts: 0,
+          due: done ? sql`now()` : due,
+        })
+        .where(and(eq(runs.id, run.id), eq(runs.lease, lease)))
+        .returning({ id: runs.id }),
+    );
+    const write = client.$with("saved", {}).as(sql`
+        insert into results (id, run_id, case_id, output, passed, error, latency_ms, tokens_in, tokens_out)
+        select a.id, owned.id, a."caseId", a.output, a.passed, a.error, a.latency, a."tokensIn", a."tokensOut"
+        from owned cross join json_to_recordset(${data}::json) as a(
+          id text, "caseId" text, output text, passed boolean, error text,
+          latency integer, "tokensIn" integer, "tokensOut" integer)
+      `);
+    const [row] = await client
+      .with(owned, write)
+      .select({ id: owned.id })
+      .from(owned);
+    return !!row;
+  }
+  if (!checkpoint && !cooldown && !stop && !retries.length && !cleared.length)
+    return publish(conn);
+
+  // When retry or checkpoint state changes, commit it with the answers.
   return conn.transaction(async (tx) => {
-    const [owned] = await tx
-      .select({ id: runs.id })
-      .from(runs)
-      .where(and(eq(runs.id, run.id), eq(runs.lease, lease)))
-      .for("update");
-    if (!owned) return false;
+    if (!(await publish(tx))) return false;
     if (cooldown) {
       const resume = sql`${clockSeconds} + ${cooldown}::int + 1`;
       await tx
@@ -216,23 +293,6 @@ export async function finish(
           set: { used: sql`greatest(${usage.used}, ${resume})` },
         });
     }
-    const saved: (typeof results.$inferInsert)[] = [];
-    const retries: (typeof usage.$inferInsert)[] = [];
-    const cleared: string[] = [];
-    let nextPosition = following;
-    for (const [i, row] of rows.entries()) {
-      const { item, retries: previous } = work[i];
-      const key = retryPrefix(run.id) + item.id;
-      if (plans[i].delay && !stop) {
-        retries.push({ key, used: previous + run.attempts + 1 });
-        nextPosition = Math.min(nextPosition ?? item.position, item.position);
-      } else {
-        if (previous) cleared.push(key);
-        const { retryAfterSeconds, stopRun, transient, ...result } = row;
-        saved.push(result);
-      }
-    }
-    if (saved.length) await tx.insert(results).values(saved);
     if (retries.length)
       await tx
         .insert(usage)
@@ -248,36 +308,15 @@ export async function finish(
     else if (cleared.length)
       await tx.delete(usage).where(inArray(usage.key, cleared));
 
-    const done = stop || nextPosition === null;
-    const key = batchKey(run.id);
-    if (done) {
-      if (work[0].item.position >= BATCH_SIZE)
-        await tx.delete(usage).where(eq(usage.key, key));
-    } else if (nextPosition !== null) {
-      const used = Math.floor(nextPosition / BATCH_SIZE) * BATCH_SIZE;
-      if (used > work[0].item.position)
+    if (checkpoint) {
+      const key = batchKey(run.id);
+      if (done) await tx.delete(usage).where(eq(usage.key, key));
+      else
         await tx
           .insert(usage)
           .values({ key, used })
           .onConflictDoUpdate({ target: usage.key, set: { used } });
     }
-    // Pace starts instead of sleeping again after inference. The lease
-    // deadline encodes the start time using the same database clock.
-    const due = sql`greatest(now() + ${delay}::int * interval '1 second',
-      ${runs.due} - ${job.leaseSeconds}::int * interval '1 second'
-      + ${job.pacingMs}::int * interval '1 millisecond')`;
-    await tx
-      .update(runs)
-      .set({
-        status: queueStatus(
-          run,
-          stop ? "failed" : done ? "completed" : delay ? "retrying" : "running",
-        ),
-        lease: null,
-        attempts: 0,
-        due: done ? sql`now()` : due,
-      })
-      .where(eq(runs.id, run.id));
     return true;
   });
 }

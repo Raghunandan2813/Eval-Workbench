@@ -7,7 +7,8 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 export const sessionName = "ew-session";
 export const recoveryName = "ew-recovery";
-export const flowName = (flow: "google" | "recovery") => "ew-pkce-" + flow;
+export const flowName = (flow: "google" | "recovery" | "signup") =>
+  "ew-pkce-" + flow;
 export const cookieBase = {
   httpOnly: true,
   sameSite: "lax",
@@ -64,7 +65,7 @@ export function authClient(ip?: string | null, storage?: SupportedStorage) {
   });
 }
 
-// One PKCE step for Google sign-in or a password reset. The verifier stays in
+// One PKCE step for Google, email confirmation or a password reset. The verifier stays in
 // an HTTP-only cookie between the redirect and the callback, so only the
 // browser that started the flow can complete it.
 const flowState = z.record(z.string(), z.string());
@@ -123,31 +124,40 @@ export function readRecovery(value?: string): Tokens | null {
   }
 }
 
-// Show the Google button only when the provider is switched on in Supabase,
-// so nobody lands on a raw provider error. Cached for five minutes.
-let google: { until: number; enabled: Promise<boolean> } | undefined;
-export function googleEnabled() {
+// Share the provider settings lookup between the auth pages and registration.
+// Supabase's email auto-confirm mode doesn't use PKCE.
+const defaults = { google: false, autoConfirm: false };
+let settings: { until: number; value: Promise<typeof defaults> } | undefined;
+export function authSettings() {
   const url = process.env.SUPABASE_URL,
     key =
       process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_SECRET_KEY;
-  if (!url || !key) return Promise.resolve(false);
-  if (google && google.until > Date.now()) return google.enabled;
+  if (!url || !key) return Promise.resolve(defaults);
+  if (settings && settings.until > Date.now()) return settings.value;
   const entry = {
     until: Date.now() + 30_000,
-    enabled: fetch(url + "/auth/v1/settings", {
+    value: fetch(url + "/auth/v1/settings", {
       headers: { apikey: key },
       cache: "no-store",
       signal: AbortSignal.timeout(2500),
     })
       .then(async (res) => {
-        if (!res.ok) return false;
+        if (!res.ok) return defaults;
+        const data = await res.json();
         entry.until = Date.now() + 5 * 60_000;
-        return (await res.json())?.external?.google === true;
+        return {
+          google: data?.external?.google === true,
+          autoConfirm: data?.mailer_autoconfirm === true,
+        };
       })
-      .catch(() => false),
+      .catch(() => defaults),
   };
-  google = entry;
-  return entry.enabled;
+  settings = entry;
+  return entry.value;
+}
+
+export async function googleEnabled() {
+  return (await authSettings()).google;
 }
 
 export const account = cache(async () => {

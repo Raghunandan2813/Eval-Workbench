@@ -17,6 +17,7 @@ export function createAuthFixture(total, { providerLimits = false } = {}) {
     buckets = new Map();
   // The latest reset email for each address: the PKCE link and the token hash.
   const outbox = new Map();
+  const confirmations = new Map();
   const stats = {
     passwordChecks: new Map(),
     logouts: [],
@@ -151,6 +152,24 @@ export function createAuthFixture(total, { providerLimits = false } = {}) {
     url.searchParams.set("code", code);
     return url.href;
   }
+  function confirmLink(account, input, url) {
+    const link = withCode(url.searchParams.get("redirect_to"), {
+      challenge: input.code_challenge,
+      method: input.code_challenge_method?.toLowerCase() ?? "s256",
+      email: account.email,
+      signupKey: account.key,
+    });
+    confirmations.set(account.email, link);
+  }
+  // Only synthetic, newly registered accounts can be removed by this test.
+  function removeRegistration(email) {
+    const account = byEmail.get(email);
+    if (!account?.key.startsWith("new-"))
+      throw Error("Unknown test registration");
+    byKey.delete(account.key);
+    byEmail.delete(email);
+    confirmations.delete(email);
+  }
   async function body(req) {
     let text = "";
     for await (const chunk of req) text += chunk;
@@ -223,6 +242,11 @@ export function createAuthFixture(total, { providerLimits = false } = {}) {
               "bad_code_verifier",
               "Code verifier does not match",
             );
+          if (flow.signupKey) {
+            const account = byKey.get(flow.signupKey);
+            if (!account) return fail(404, "user_not_found", "Removed account");
+            account.confirmed = true;
+          }
           stats.exchanges++;
           served();
           return reply(200, session(find(flow.email)));
@@ -240,20 +264,31 @@ export function createAuthFixture(total, { providerLimits = false } = {}) {
         let account = byEmail.get(input.email);
         if (!account) {
           stats.signups++;
+          const id = "new-" + randomUUID();
           account = remember({
-            key: "new-" + n,
-            id: "new-" + n,
+            key: id,
+            id,
             email: input.email,
             password: input.password,
             confirmed: false,
             provider: "email",
           });
         }
-        // A confirmation email would follow. Existing addresses look the same.
+        if (!account.confirmed) confirmLink(account, input, url);
+        // Supabase can obscure the existence of a confirmed account.
         return reply(200, {
           ...user(account),
           confirmation_sent_at: new Date().toISOString(),
         });
+      }
+      case "POST /auth/v1/resend": {
+        if (limited(req, "email")) return tooMany();
+        const input = await body(req);
+        if (input.type !== "signup")
+          return fail(400, "validation_failed", "Wrong type");
+        const account = byEmail.get(input.email);
+        if (account && !account.confirmed) confirmLink(account, input, url);
+        return reply(200, {});
       }
       case "POST /auth/v1/recover": {
         if (limited(req, "email")) return tooMany();
@@ -350,5 +385,5 @@ export function createAuthFixture(total, { providerLimits = false } = {}) {
     }
     fail(404, "not_found", "Not found");
   }
-  return { handle, outbox, stats, find };
+  return { handle, outbox, stats, find, confirmations, removeRegistration };
 }

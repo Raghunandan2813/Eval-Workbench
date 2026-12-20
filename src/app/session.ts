@@ -1,6 +1,7 @@
 "use server";
 import {
   authClient,
+  authSettings,
   clientAddress,
   cookieBase,
   flowName,
@@ -26,48 +27,134 @@ const minutes = (seconds: number) => {
 const busy = (error: AuthError | null) =>
   error?.status === 429 || error?.code?.startsWith("over_");
 
-export async function signIn(_: string, form: FormData) {
-  const input = z
-    .object({ email, password })
-    .safeParse(Object.fromEntries(form));
-  if (!input.success)
-    return "Enter a valid email and a password of 10–128 characters.";
+export type EmailState =
+  | { email: string; error: string }
+  | { email: string; confirm: true };
+
+const credentials = z.object({ email, password });
+const invalid = {
+  email: "",
+  error: "Enter a valid email and a password of 10–128 characters.",
+};
+
+export async function signIn(
+  _: EmailState,
+  form: FormData,
+): Promise<EmailState> {
+  const input = credentials.safeParse(Object.fromEntries(form));
+  if (!input.success) return invalid;
+  const address = input.data.email;
+  const problem = (error: string) => ({ email: address, error });
   const ip = await clientAddress();
   const client = authClient(ip);
-  if (form.get("mode") === "register") {
-    const wait = await requestGate("signup", input.data.email, ip);
-    if (wait)
-      return `Too many sign-up attempts. Try again in ${minutes(wait)}.`;
-    const { data, error } = await client.auth.signUp(input.data);
-    if (error) return signUpProblem(error);
-    if (!data.session)
-      return "Check your email to confirm your account, then sign in here.";
-    await startSession(data.session);
-    redirect("/");
-  }
-  const gate = await signInGate(input.data.email, ip);
+  const gate = await signInGate(address, ip);
   if (!gate.allowed)
-    return `Too many failed sign-in attempts. Try again in ${minutes(gate.retryAfter)} or reset your password.`;
+    return problem(
+      `Too many failed sign-in attempts. Try again in ${minutes(gate.retryAfter)} or reset your password.`,
+    );
   const { data, error } = await client.auth.signInWithPassword(input.data);
   if (error?.code === "invalid_credentials") {
     await gate.failed();
     if (gate.remaining <= 0)
-      return `Incorrect email or password. Sign-in for this account is paused for ${minutes(gate.retryAfter)}. You can reset your password.`;
+      return problem(
+        `Incorrect email or password. Sign-in for this account is paused for ${minutes(gate.retryAfter)}. You can reset your password.`,
+      );
     if (gate.remaining <= 2)
-      return `Incorrect email or password. ${gate.remaining} ${gate.remaining === 1 ? "attempt" : "attempts"} left before sign-in pauses for 15 minutes.`;
-    return "Incorrect email or password.";
+      return problem(
+        `Incorrect email or password. ${gate.remaining} ${gate.remaining === 1 ? "attempt" : "attempts"} left before sign-in pauses for 15 minutes.`,
+      );
+    return problem("Incorrect email or password.");
   }
   if (error || !data.session) {
     await gate.released();
     if (error?.code === "email_not_confirmed")
-      return "Confirm your email address first. Check your inbox for the link.";
-    return busy(error)
-      ? "Sign-in is busy right now. Wait a minute and try again."
-      : "Unable to sign in right now. Try again later.";
+      return { email: address, confirm: true };
+    return problem(
+      busy(error)
+        ? "Sign-in is busy right now. Wait a minute and try again."
+        : "Unable to sign in right now. Try again later.",
+    );
   }
   await gate.succeeded();
   await startSession(data.session);
   redirect("/");
+}
+
+export async function createAccount(
+  _: EmailState,
+  form: FormData,
+): Promise<EmailState> {
+  const input = credentials.safeParse(Object.fromEntries(form));
+  if (!input.success) return invalid;
+  const address = input.data.email;
+  const ip = await clientAddress();
+  const wait = await requestGate("signup", address, ip);
+  if (wait)
+    return {
+      email: address,
+      error: `Too many sign-up attempts. Try again in ${minutes(wait)}.`,
+    };
+
+  const flow = (await authSettings()).autoConfirm ? null : pkceClient(ip);
+  const client = flow?.client ?? authClient(ip);
+  const { data, error } = await client.auth.signUp({
+    ...input.data,
+    options: {
+      emailRedirectTo: (await siteOrigin()) + "/auth/callback?flow=signup",
+    },
+  });
+  if (error) return { email: address, error: signUpProblem(error) };
+  if (data.session) {
+    await startSession(data.session);
+    redirect("/");
+  }
+  // Supabase can intentionally return the same response for existing users.
+  // Never infer that a new account was created from this response alone.
+  if (flow) await rememberConfirmation(flow.save());
+  return { email: address, confirm: true };
+}
+
+async function rememberConfirmation(verifier: string) {
+  (await cookies()).set(flowName("signup"), verifier, {
+    ...cookieBase,
+    maxAge: 60 * 60,
+  });
+}
+
+export async function resendConfirmation(
+  _: { email: string; message: string },
+  form: FormData,
+) {
+  const address = email.safeParse(form.get("email"));
+  if (!address.success)
+    return { email: "", message: "Enter a valid email address." };
+  return { email: address.data, message: await sendConfirmation(address.data) };
+}
+
+async function sendConfirmation(address: string) {
+  const ip = await clientAddress();
+  const wait = await requestGate("signup", address, ip);
+  if (wait) return `Too many requests. Try again in ${minutes(wait)}.`;
+  const { client, save } = pkceClient(ip);
+  const { error } = await client.auth.resend({
+    type: "signup",
+    email: address,
+    options: {
+      emailRedirectTo: (await siteOrigin()) + "/auth/callback?flow=signup",
+    },
+  });
+  // Keep the previous link usable if the provider rejects the resend.
+  if (!error) await rememberConfirmation(save());
+  else if (
+    error.code !== "user_not_found" &&
+    error.code !== "email_exists" &&
+    error.code !== "user_already_exists"
+  ) {
+    return busy(error)
+      ? "Please wait before requesting another email. Check your inbox and spam folder."
+      : "We couldn't resend the email. Try again later.";
+  }
+  return "If your email needs confirmation, use the newest link in your inbox.";
 }
 
 function signUpProblem(error: AuthError) {
@@ -75,7 +162,17 @@ function signUpProblem(error: AuthError) {
     return "Choose a stronger password. Avoid common or previously leaked passwords.";
   if (error.code === "user_already_exists" || error.code === "email_exists")
     return "An account with this email already exists. Sign in or reset your password.";
-  if (error.code === "signup_disabled") return "New sign-ups are closed.";
+  if (error.code === "email_address_invalid")
+    return "Check the email address or try another one.";
+  if (error.code === "email_address_not_authorized")
+    return "Email delivery is restricted for this address. Contact the workspace administrator.";
+  if (
+    error.code === "signup_disabled" ||
+    error.code === "email_provider_disabled"
+  )
+    return "Creating accounts by email is currently disabled.";
+  if (error.code === "over_email_send_rate_limit")
+    return "The email limit has been reached. Check your inbox for a recent confirmation link or try again later.";
   if (busy(error))
     return "Too many sign-ups right now. Try again in a few minutes.";
   return "Unable to create the account right now. Try again later.";

@@ -438,7 +438,6 @@ export async function rows<T extends Record<string, unknown>>(
   });
   return client.unsafe<T[]>(text, bound);
 }
-type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 function allowances(access?: Access) {
   return {
     runs: Math.min(limit("DAILY_RUN_LIMIT", 10), access?.runs ?? Infinity),
@@ -486,19 +485,6 @@ export async function dailyQuota(
     cases: balance(max.cases, caseCount),
     uploads: balance(max.uploads, uploads),
   };
-}
-async function reserve(tx: Tx, key: string, n: number, max: number) {
-  if (n > max) return false;
-  const rows = await tx
-    .insert(usage)
-    .values({ key, used: n })
-    .onConflictDoUpdate({
-      target: usage.key,
-      set: { used: sql`${usage.used} + ${n}` },
-      setWhere: sql`${usage.used} + ${n} <= ${max}`,
-    })
-    .returning();
-  return !!rows.length;
 }
 export async function insertDataset(
   owner: string,
@@ -566,47 +552,62 @@ export async function admitRun(
   }
   try {
     return await conn.transaction(async (tx) => {
-      if (r.providerKeyId != null) {
-        const [key] = await tx
-          .select({ id: providerKeys.id })
-          .from(providerKeys)
-          .where(
-            and(
-              eq(providerKeys.id, r.providerKeyId),
-              eq(providerKeys.owner, owner),
-              eq(providerKeys.provider, providerFor(r.model)),
-            ),
-          )
-          .for("share");
-        if (!key)
-          return "That personal key is unavailable. Refresh and choose a key again.";
-      }
       if (r.datasetId === demo.id) {
         await tx
           .insert(datasets)
           .values({ ...demo, owner: "demo" })
           .onConflictDoNothing();
         await tx.insert(cases).values(demo.cases).onConflictDoNothing();
-      } else {
-        const [owned] = await tx
-          .select()
-          .from(datasets)
-          .where(and(eq(datasets.id, r.datasetId), eq(datasets.owner, owner)));
-        if (!owned) return "This dataset is unavailable.";
       }
-      const [size] = await tx
-        .select({ n: count() })
-        .from(cases)
-        .where(eq(cases.datasetId, r.datasetId));
-      if (!size.n || size.n > MAX_CASES)
+      // Check ownership and size together. Hold the chosen key version
+      // through commit, without reading its encrypted value.
+      const [dataset] = await tx
+        .select({
+          n: sql<number>`(select count(*)::int from ${cases}
+            where ${cases.datasetId} = ${r.datasetId})`,
+          keyAvailable:
+            r.providerKeyId == null
+              ? sql<boolean>`true`
+              : sql<boolean>`exists (select 1 from ${providerKeys}
+              where ${providerKeys.id} = ${r.providerKeyId}
+              and ${providerKeys.owner} = ${owner}
+              and ${providerKeys.provider} = ${providerFor(r.model)}
+              for share)`,
+        })
+        .from(datasets)
+        .where(
+          and(
+            eq(datasets.id, r.datasetId),
+            eq(datasets.owner, r.datasetId === demo.id ? "demo" : owner),
+          ),
+        );
+      if (!dataset) return "This dataset is unavailable.";
+      if (!dataset.keyAvailable)
+        return "That personal key is unavailable. Refresh and choose a key again.";
+      if (!dataset.n || dataset.n > MAX_CASES)
         return "Choose a valid, nonempty dataset.";
-      if (!(await reserve(tx, "run:" + owner + ":" + day, 1, max.runs)))
-        throw new Capacity(runProblem(0));
+      const runKey = "run:" + owner + ":" + day;
       const key = "cases:" + day;
-      if (!(await reserve(tx, key, size.n, max.cases))) {
+      // One round trip for both counters, always in member/workspace order.
+      // Don't insert a first reservation larger than the workspace limit.
+      const reservations = [{ key: runKey, used: 1 }];
+      if (dataset.n <= max.cases) reservations.push({ key, used: dataset.n });
+      const reserved = await tx
+        .insert(usage)
+        .values(reservations)
+        .onConflictDoUpdate({
+          target: usage.key,
+          set: { used: sql`${usage.used} + excluded.used` },
+          setWhere: sql`${usage.used} + excluded.used <=
+          case when ${usage.key} = ${runKey} then ${max.runs}::int else ${max.cases}::int end`,
+        })
+        .returning({ key: usage.key });
+      if (!reserved.some((row) => row.key === runKey))
+        throw new Capacity(runProblem(0));
+      if (!reserved.some((row) => row.key === key)) {
         const [row] = await tx.select().from(usage).where(eq(usage.key, key));
         throw new Capacity(
-          caseProblem(balance(max.cases, row?.used ?? 0), size.n),
+          caseProblem(balance(max.cases, row?.used ?? 0), dataset.n),
         );
       }
       await tx

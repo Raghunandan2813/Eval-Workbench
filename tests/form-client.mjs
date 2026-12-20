@@ -29,6 +29,10 @@ export async function formFields(path, selector, session) {
   });
   assert.equal(res.status, 200);
   const text = await res.text();
+  return hiddenFields(text, selector, path);
+}
+
+export function hiddenFields(text, selector, path) {
   const form = text
     .match(/<form\b[\s\S]*?<\/form>/g)
     ?.find((form) => form.includes('name="' + selector + '"'));

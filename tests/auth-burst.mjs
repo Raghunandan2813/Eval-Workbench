@@ -13,7 +13,15 @@ import { connect } from "node:http2";
 import { performance } from "node:perf_hooks";
 import { setTimeout as wait } from "node:timers/promises";
 import { address, fixturePassword, withLocalStack } from "./local-stack.mjs";
-import { busy, end, field, formFields, send, summary } from "./form-client.mjs";
+import {
+  busy,
+  end,
+  field,
+  formFields,
+  hiddenFields,
+  send,
+  summary,
+} from "./form-client.mjs";
 
 const args = process.argv.slice(2);
 function option(name, fallback) {
@@ -226,16 +234,16 @@ async function exercise({ apps, dispatch, sql, auth }) {
     );
   const forms = {
     login: await formFields("/", "email"),
+    register: await formFields("/create-account", "email"),
     google: await formFields("/", "provider"),
     forgot: await formFields("/forgot-password", "email"),
     reset: "",
   };
-  const login = (email, secret, mode = "login") =>
-    forms.login +
-    field("email", email) +
-    field("password", secret) +
-    field("mode", mode) +
-    end;
+  const credentials = (email, secret) =>
+    field("email", email) + field("password", secret) + end;
+  const login = (email, secret) => forms.login + credentials(email, secret);
+  const register = (email, secret) =>
+    forms.register + credentials(email, secret);
   const googleForm = () => forms.google + field("provider", "google") + end;
   const forgot = (email) => forms.forgot + field("email", email) + end;
   const choose = (secret, confirm = secret) =>
@@ -246,14 +254,18 @@ async function exercise({ apps, dispatch, sql, auth }) {
     p.jar.clear();
     const res = await call(
       p,
-      "/",
-      login(email, "fixture-new-" + p.n, "register"),
+      "/create-account",
+      register(email, "fixture-new-" + p.n),
     );
     return track(
       "signUp",
       res,
       200,
-      res.html.includes("Check your email to confirm your account"),
+      res.html.includes("Check your email") &&
+        res.html.includes("Resend confirmation email") &&
+        res.html.includes(email) &&
+        !res.html.includes('name="password"') &&
+        p.jar.has("ew-pkce-signup"),
     );
   }
   async function signIn(p, track) {
@@ -473,6 +485,90 @@ async function exercise({ apps, dispatch, sql, auth }) {
       phone = person(warmFirst + 3, "127.20.1.5"),
       stranger = person(0, "127.20.1.6");
     await ready([w1, w2, other, w4, phone, stranger]);
+    // Follow the actual forms without relying on a clicked submit button.
+    // A returning email gets a new identity after its previous user is removed.
+    {
+      const email = "new-9900001@example.invalid";
+      const path = "/create-account";
+      const first = await call(stranger, "/");
+      assert.match(first.html, /href="\/create-account"/);
+      assert.match(first.html, /current-password/);
+      assert.doesNotMatch(first.html, /new-password/);
+      const create = await call(stranger, path);
+      assert.match(create.html, /Create your account/);
+      assert.match(create.html, /new-password/);
+      assert.doesNotMatch(create.html, /Forgot password/);
+      const sent = await call(
+        stranger,
+        path,
+        register(email, "old-password-1"),
+      );
+      assert.ok(sent.html.includes("Check your email"));
+      assert.ok(!sent.html.includes("old-password-1"));
+      assert.ok(!stranger.jar.has("ew-session"));
+      const oldOwner = auth.find(email).id;
+      const firstLink = auth.confirmations.get(email);
+      assert.ok(pathOf(firstLink).startsWith("/auth/callback?flow=signup"));
+      const done = await call(stranger, pathOf(firstLink));
+      assert.ok(at(done, "/") && stranger.jar.has("ew-session"));
+      assert.ok(!stranger.jar.has("ew-pkce-signup"));
+      const oldPage = await call(stranger, "/");
+      assert.ok(oldPage.html.includes(email));
+      await sql`insert into datasets (id,owner_id,name) values ('d-old-signup',${oldOwner},'Only the first identity')`;
+      auth.removeRegistration(email);
+      const next = await call(
+        stranger,
+        path,
+        register(email, "new-password-2"),
+      );
+      assert.ok(next.html.includes("Check your email"));
+      assert.notEqual(oldOwner, auth.find(email).id);
+      const unconfirmed = await call(
+        stranger,
+        "/",
+        login(email, "new-password-2"),
+      );
+      assert.ok(unconfirmed.html.includes("Resend confirmation email"));
+      const before = auth.confirmations.get(email);
+      const resend = hiddenFields(next.html, "email", path) + end;
+      const again = await call(stranger, path, resend);
+      assert.equal(again.status, 200);
+      assert.ok(again.html.includes("newest link in your inbox"));
+      assert.ok(again.html.includes("Check your email"));
+      const newest = auth.confirmations.get(email);
+      assert.notEqual(newest, before);
+      const stale = await call(stranger, pathOf(before));
+      assert.ok(at(stale, "/?auth=confirmation"));
+      assert.ok(stranger.jar.has("ew-pkce-signup"));
+      const signup = await call(stranger, pathOf(newest));
+      assert.ok(at(signup, "/") && stranger.jar.has("ew-session"));
+      const freshHome = await call(stranger, "/");
+      assert.ok(freshHome.html.includes(email));
+      const privatePage = await call(stranger, "/datasets/d-old-signup");
+      assert.equal(privatePage.status, 404);
+      assert.ok(!privatePage.html.includes("Only the first identity"));
+      stranger.jar.clear();
+      const oldLink = await call(stranger, pathOf(firstLink));
+      assert.ok(
+        at(oldLink, "/?auth=confirmation") && !stranger.jar.has("ew-session"),
+      );
+      const blocked = await call(
+        stranger,
+        path,
+        register(email, "new-password-2"),
+      );
+      assert.ok(blocked.html.includes("Too many sign-up attempts"));
+      const loginAgain = await call(
+        stranger,
+        "/",
+        login(email, "new-password-2"),
+      );
+      assert.ok(at(loginAgain, "/") && stranger.jar.has("ew-session"));
+      stranger.jar.clear();
+      console.log(
+        "Account creation, confirmation, same-email re-registration, resend and private data isolation passed.",
+      );
+    }
     const steps = [
       await signUp(w1, track, "new-9000001@example.invalid"),
       await signIn(w1, track),
@@ -738,12 +834,8 @@ async function exercise({ apps, dispatch, sql, auth }) {
     for (let i = 1; i <= 21; i++) {
       res = await call(
         signups,
-        "/",
-        login(
-          "new-" + (5000000 + i) + "@example.invalid",
-          "fixture-new-0",
-          "register",
-        ),
+        "/create-account",
+        register("new-" + (5000000 + i) + "@example.invalid", "fixture-new-0"),
         { jar: false },
       );
       check(

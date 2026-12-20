@@ -12,7 +12,7 @@ import { notFound, redirect } from "next/navigation";
 import type { NextRequest } from "next/server";
 export const dynamic = "force-dynamic";
 
-// Supabase returns here after Google sign-in or from a password reset email.
+// Supabase returns here after Google sign-in, email confirmation or a reset.
 // A code is exchanged with the verifier saved in this browser. A token hash
 // comes from a customised reset email template and works on any device.
 export async function GET(request: NextRequest) {
@@ -20,10 +20,12 @@ export async function GET(request: NextRequest) {
   const query = request.nextUrl.searchParams;
   const recovery =
     query.get("flow") === "recovery" || query.get("type") === "recovery";
-  const name = flowName(recovery ? "recovery" : "google");
+  const signup = !recovery && query.get("flow") === "signup";
+  const name = flowName(recovery ? "recovery" : signup ? "signup" : "google");
   const jar = await cookies();
   const saved = jar.get(name)?.value;
-  jar.delete(name);
+  // Opening a stale confirmation email must not discard the newer verifier.
+  if (!signup) jar.delete(name);
   const ip = await clientAddress();
   const code = query.get("code"),
     tokenHash = query.get("token_hash");
@@ -43,6 +45,7 @@ export async function GET(request: NextRequest) {
   } catch {
     session = null;
   }
+  if (!session && signup) redirect("/?auth=confirmation");
   if (!session)
     redirect(
       recovery
@@ -55,6 +58,7 @@ export async function GET(request: NextRequest) {
     await saveRecovery(session);
     redirect("/reset-password");
   }
+  if (signup) jar.delete(name);
   await startSession(session);
   redirect("/");
 }

@@ -45,7 +45,16 @@ In **New run**, choose a model and review **API key**. A personal key is presele
 
 ## Sign-in, Google and password reset
 
-The sign-in page offers email and password, Continue with Google, and Forgot password. Every Supabase call runs on the server. The browser only holds HTTP-only cookies.
+Returning users sign in at `/`. New users choose **Create account** to open `/create-account`. Both pages offer Google when the provider is enabled. Email sign-in and registration have separate form actions, so submitting with Enter uses the action for the current page.
+
+### Email registration
+
+1. Enable the email provider and new registrations in Supabase Auth. For public users configure [custom SMTP](https://supabase.com/docs/guides/auth/auth-smtp). The built-in sender is for project team testing.
+2. In Authentication → URL Configuration, allow the WorkBench host's `/auth/callback?flow=signup` redirect, including the query string. The existing trusted host entry ending in `/**` also covers this path. Keep the default confirmation email link using `{{ .ConfirmationURL }}`. Use the same host for the initial request and return. Set `SITE_URL` to the canonical public origin in production. For a Preview using its own allowed host, remove any production `SITE_URL` override.
+3. With confirmation enabled, open the newest link in the browser that requested it. The server uses a separate one-hour HTTP-only verifier for registration. A failed or expired link returns to sign-in with instructions. Signing in with the correct password before email verification reopens the confirmation screen. A resend shares the registration rate limits. When auto-confirm is enabled the provider can return a session immediately.
+4. Check **Authentication → Users** in the matching project when troubleshooting. Supabase can return a generic response for an existing address. A confirmation prompt alone does not establish that a new account was created or an email was delivered. Recreating a deleted Auth identity creates a new owner, even if the same email is used. Existing private data stays with the original ID.
+
+Run `npm run build` and then `npm run test:auth:smoke` for a disposable local registration, confirmation, re-registration, resend and account-isolation test. The test sends no email.
 
 ### Google
 
@@ -133,9 +142,12 @@ HTTP 429, 498 and 503 responses pause the affected model across workers for the 
 
 Overall pass rate counts every processed case. Answer accuracy counts only graded responses. A high accuracy with many request errors says little about the ungraded cases.
 
+The latency column measures the provider request. Time from **Start run** to visible results also includes accepting the run, waiting for a worker, saving answers and refreshing the page. An idle worker checks the database with one read and waits 650–900 ms between checks, or 250–450 ms for 20 seconds after activity. A visible run page starts checking for the first result after 650–850 ms and slows down when nothing changes. Hidden tabs pause checks and check immediately when reopened. Deploy the web app and worker together to pick up both changes. No new settings or migration are needed for this timing change.
+
 ## Checks
 
 - `npm test` runs parser, grading, comparison and embedded Postgres integration tests.
+- `node --import tsx tests/queue-contention.mjs` submits 200 runs for 100 synthetic owners, checks daily and per-minute quotas across competing claims, and races two writes for each batch. It uses the [local PostgreSQL fixture](docs/load-test.md) and makes no model calls.
 - `npm run test:scale` creates a temporary in-memory PostgreSQL database with 1,000 owners, 2,000 runs and 40,000 results. It verifies 1,000 sequential dashboard queries. It does not simulate concurrent browsers, real auth or model requests.
 - `npm run test:activity` exercises sign-in, CSV upload and private dataset reads for 1,000 simultaneous synthetic users. `npm run test:activity:10k` runs a separate overload check. See the [local prerequisites, results and interpretation](docs/load-test.md) before running either command.
 - `npm run test:auth` has 2,000 synthetic people press Create account, Sign in, Continue with Google and Forgot password at the same moment, each from a separate loopback address, then open every tab. It also checks the lockout, the per-address limits and the expired-link paths. `npm run test:auth:smoke` runs 20 people. Both use the production build, the Caddy proxy and a local Supabase Auth stand-in. See [the results](docs/load-test.md#sign-in-bursts-for-2000-people).

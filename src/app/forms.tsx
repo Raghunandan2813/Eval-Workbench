@@ -1,5 +1,6 @@
 "use client";
 import { useActionState, useState, useEffect } from "react";
+import { watchRun } from "@/lib/run-progress";
 import { useRouter } from "next/navigation";
 import { launch, upload } from "./actions";
 import {
@@ -32,63 +33,41 @@ import {
   FILE_LIMIT,
 } from "@/lib/limits";
 import { UploadCloud, Play } from "lucide-react";
-export function Refresh({
+export function RunProgress({
   runId,
   status,
   count,
-  grouped,
+  total,
+  errors,
+  children,
 }: {
   runId: string;
   status: string;
   count: number;
-  grouped?: boolean;
+  total: number;
+  errors: number;
+  children: React.ReactNode;
 }) {
   const router = useRouter();
+  const [label, setLabel] = useState(status);
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    const controller = new AbortController();
-    // A small grouped run can finish before the normal first queue poll.
-    // Back off quickly if the worker is busy or the provider is throttling.
-    let quickChecks = grouped && count === 0 && status !== "retrying" ? 3 : 0;
-    function schedule() {
-      if (quickChecks > 0) {
-        const delay = 1000 * 2 ** (3 - quickChecks);
-        quickChecks--;
-        timer = setTimeout(poll, delay + Math.random() * 250);
-        return;
-      }
-      timer = setTimeout(
-        poll,
-        (status === "queued" ? 10000 : 5000) + Math.random() * 2500,
-      );
-    }
-    async function poll() {
-      try {
-        if (document.visibilityState !== "visible") return;
-        const res = await fetch(
-          "/api/runs/" + encodeURIComponent(runId) + "/progress",
-          { cache: "no-store", signal: controller.signal },
-        );
-        if (res.status === 401 || res.status === 404) {
-          router.refresh();
-          return;
-        }
-        if (!res.ok) return;
-        const next = await res.json();
-        if (next.status !== status || next.count !== count) router.refresh();
-      } catch {
-        /* A later poll can recover from a brief network failure. */
-      } finally {
-        if (!controller.signal.aborted) schedule();
-      }
-    }
-    schedule();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [router, runId, status, count, grouped]);
-  return null;
+    return watchRun(runId, { status, count }, setLabel, () => router.refresh());
+  }, [router, runId, status, count]);
+  return (
+    <>
+      {label === "queued" && children}
+      {label === "retrying" && (
+        <p className="mt-4" role="status">
+          The worker will automatically retry unanswered questions. Completed
+          answers are saved.
+        </p>
+      )}
+      <h2 className="capitalize" role="status">
+        {label} · {count.toLocaleString("en-US")}/
+        {total.toLocaleString("en-US")} cases · {errors} errors
+      </h2>
+    </>
+  );
 }
 function Allowance({ title, value }: { title: string; value: Balance }) {
   return (
