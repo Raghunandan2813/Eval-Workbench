@@ -6,6 +6,7 @@ import { requiredAccount } from "@/lib/auth";
 import { z } from "zod";
 import {
   storeUpload,
+  storeTable,
   inputProblem,
   runInputs,
   limit,
@@ -24,7 +25,7 @@ import {
 } from "@/lib/eval";
 import { decisionForm, decisionLabels } from "@/lib/decisions";
 import { keysEnabled, workspaceKey } from "@/lib/db/provider-keys";
-import { parseUpload } from "@/lib/upload";
+import { parseTable } from "@/lib/table";
 import { submissionId } from "@/lib/submission";
 import { evaluationModes, MAX_UPLOAD_BYTES, FILE_LIMIT } from "@/lib/limits";
 export async function upload(_: string, form: FormData) {
@@ -43,19 +44,25 @@ export async function upload(_: string, form: FormData) {
     return `Enter a name and select a file up to ${FILE_LIMIT}.`;
   const nonce = z.uuid().safeParse(form.get("submission"));
   if (!nonce.success) return "Refresh the page before uploading.";
-  let rows;
+  let table;
   try {
-    rows = parseUpload(file.name, await file.text());
+    table = parseTable(file.name, await file.text(), form.get("roles"));
   } catch (e) {
     return (e as Error).message;
   }
-  const id = submissionId("d", owner, nonce.data, [name, rows]);
-  const saved = await storeUpload(
+  // Input/expected files keep the original storage path and IDs.
+  const { columns, rows } = table;
+  const id = submissionId(
+    "d",
     owner,
-    { id, name, createdAt: new Date().toISOString() },
-    rows,
-    db,
-    access,
+    nonce.data,
+    columns ? [name, columns, rows] : [name, rows],
+  );
+  const info = { id, name, createdAt: new Date().toISOString() };
+  const saved = await (
+    columns
+      ? storeTable(owner, info, { columns, rows }, db, access)
+      : storeUpload(owner, info, rows, db, access)
   ).catch(() => null);
   if (saved === null)
     return "Could not confirm the upload. Check Datasets before trying again.";

@@ -1,6 +1,6 @@
 # Eval Workbench
 
-For the 500-account launch, see the [V1.1 deployment guide](docs/v1.1-release.md) for the background worker, personal keys, question caching, local tests, monitoring and rollback.
+For the 500-account launch, see the [V1.1 deployment guide](docs/v1.1-release.md) for the background worker, personal keys, question caching, local tests, monitoring and rollback. For multi-column CSVs, instant grading and CSV export, see the [V1.2 guide](docs/v1.2-release.md).
 
 Compare prompts and models across the same dataset. The 20 built-in support tickets and three simulated runs are shared examples. Compare Sample 2 with Sample 3 to see four fixes, one regression and fifteen unchanged cases.
 
@@ -13,8 +13,8 @@ For a local production build only, set LOCAL_DEMO=1 and bind next start to 127.0
 ## Multi-user staging
 
 1. Copy .env.example to .env.local. Use a dedicated Supabase staging project. Set SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_SECRET_KEY, SITE_URL and DATABASE_URL, and follow [Sign-in, Google and password reset](#sign-in-google-and-password-reset). Never commit secrets. Configure email and password sign-in, email confirmation, the site URL and an outbound mail provider for real users. See [Supabase email configuration](https://supabase.com/docs/guides/auth/auth-smtp).
-2. Use a direct or session connection for schema setup. On a new empty database run `npm run db:push` and review the plan, or apply [the baseline](drizzle/0000_even_mauler.sql), [the key migration](drizzle/0001_provider_keys.sql) and [the import migration](drizzle/0002_dataset_imports.sql) in order. Choose one schema setup method. For existing installations, back up first and apply only missing migrations. Then install the [Supabase registration limit](deploy/supabase-account-limit.sql) separately on a dedicated Auth project. Follow the [500-account launch guide](docs/launch-500.md) before deploying.
-3. For serverless web requests use a [Supabase transaction pooler](https://supabase.com/docs/guides/database/connecting-to-postgres). The web server and worker use trusted database connections. Enable RLS on all six tables with no direct client policies. Owner checks run on the server using the verified Supabase user. Recheck the installed RLS settings before deployment. Access cookies expire with the Supabase access token and users then sign in again.
+2. Use a direct or session connection for schema setup. On a new empty database run `npm run db:push` and review the plan, or apply [the baseline](drizzle/0000_even_mauler.sql), [the key migration](drizzle/0001_provider_keys.sql), [the import migration](drizzle/0002_dataset_imports.sql) and [the extra columns migration](drizzle/0003_case_extras.sql) in order. Choose one schema setup method. For existing installations, back up first and apply only missing migrations. Then install the [Supabase registration limit](deploy/supabase-account-limit.sql) separately on a dedicated Auth project. Follow the [500-account launch guide](docs/launch-500.md) before deploying.
+3. For serverless web requests use a [Supabase transaction pooler](https://supabase.com/docs/guides/database/connecting-to-postgres). The web server and worker use trusted database connections. Enable RLS on all seven tables with no direct client policies. Owner checks run on the server using the verified Supabase user. Recheck the installed RLS settings before deployment. Access cookies expire with the Supabase access token and users then sign in again.
 4. Follow [Provider keys](#provider-keys) to configure key storage and optional workspace keys. Set the same limits on the web app and every worker. Start the web app with `npm run build` then `npm start`. A Vercel deployment needs the same web environment variables. Never set LOCAL_DEMO in hosting.
 5. Start `npm run worker` as a separate, continuously running Node service with the repository files and production dependencies. The worker needs DATABASE_URL, the same provider settings as the web app and WORKER_CONCURRENCY. Without it, jobs remain queued. Use a process supervisor with automatic restart. Keep queue settings identical across replicas.
 6. Test two confirmed accounts in separate browser profiles. Upload a dataset with one account, verify its private URL is unavailable to the other, then compare the available models on a small dataset. Compare two prompt versions. Restart a worker mid-run and verify recovery. Check real quota and latency before enabling signups.
@@ -173,6 +173,12 @@ The latency column measures the provider request. Time from **Start run** to vis
 Upload one CSV with an `input` header or a JSON array of objects with an `input` property. A dataset can have 1–10,000 questions, up to 4 MiB per file and 4,000 characters per field. A CSV header does not count as a question. Oversized datasets are rejected in full. Each database upload reserves one upload slot and all rows commit in one transaction.
 
 Include exactly one `{{input}}` placeholder in the prompt. Exact and contains ignore case and surrounding whitespace and require `expected` on every row. Valid JSON checks syntax only. Pass rate includes errors in the denominator. Latency excludes errors. Comparisons separate request failures from regressions.
+
+### Multi-column CSVs and instant grading
+
+A CSV can also have more input columns, several correct-answer columns and output columns, up to 20 used columns. The upload form guesses each column's role from its name, and each role can be changed. Try the [sample with outputs](public/sample-outputs.csv).
+
+Open a dataset with output columns and use **Grade uploaded outputs** to grade them without a model. Each chosen column becomes a completed run that counts toward the daily run allowance. A row passes when its output matches any correct answer. Besides Exact, Contains and Valid JSON, uploaded outputs can use Number within a tolerance, a regular expression or fuzzy matching. Model runs put the main input column in `{{input}}` and check the first correct answer. Every run can be exported as CSV. See the [V1.2 guide](docs/v1.2-release.md) for the database migration and limits.
 
 ### Gemini Decision 2
 

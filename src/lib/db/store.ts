@@ -18,9 +18,13 @@ import {
   cases,
   runs,
   results,
+  type CaseExtra,
   type Dataset,
   type Run,
+  type TableColumns,
 } from "./schema";
+import type { TableRow } from "../table";
+import { EXPORT_PAGE, type ExportInfo, type ExportRow } from "../export";
 import { demo, samples } from "../demo";
 import { importStatement } from "./imports";
 import { decisionLabels, readDecision, type Decision } from "../decisions";
@@ -109,9 +113,10 @@ export async function getDataset(
     .from(datasets)
     .where(and(eq(datasets.id, id), eq(datasets.owner, owner)));
   if (!d) return;
-  const { pending, ...record } = d;
+  const { pending, columns, ...record } = d;
   return {
     ...record,
+    ...(columns ? { columns } : {}),
     cases: pending
       ? pending.map(([input, expected], position) => ({
           id: d.id + ":" + position,
@@ -248,10 +253,12 @@ export async function workspace(owner: string, v: View, conn = db) {
     const empty = { runs: [], more: false, changes: null };
     if (id === "new") return { ...empty, ds: [] };
     if (id === demo.id) return { ...empty, ds: [demo] };
+    // Only multi-column datasets look up extra cells. Their cases are
+    // inserted directly, so they never have pending rows.
     const ds = await rows<Dataset>(
       conn,
       sql`
-      select d.id, d.name, to_json(d.created_at) as "createdAt",
+      select d.id, d.name, to_json(d.created_at) as "createdAt", d.columns,
         coalesce(jsonb_array_length(d.pending_cases),
           (select count(*)::int from cases where dataset_id = d.id)) as "caseCount",
         case when d.pending_cases is not null then array_to_json(array(
@@ -262,14 +269,16 @@ export async function workspace(owner: string, v: View, conn = db) {
           order by ord limit ${BATCH_SIZE} offset ${caseOffset}
         )) else array_to_json(array(
           select json_build_object(
-            'id', id, 'datasetId', dataset_id, 'position', position,
-            'input', input, 'expected', expected
-          ) from cases where dataset_id = d.id
-          order by position limit ${BATCH_SIZE} offset ${caseOffset}
+            'id', c.id, 'datasetId', c.dataset_id, 'position', c.position,
+            'input', c.input, 'expected', c.expected,
+            'extra', case when d.columns is not null then
+              (select x.data from case_extras x where x.case_id = c.id) end
+          ) from cases c where c.dataset_id = d.id
+          order by c.position limit ${BATCH_SIZE} offset ${caseOffset}
         )) end as cases
       from datasets d where d.id = ${id} and d.owner_id = ${owner}`,
     );
-    return { ...empty, ds };
+    return { ...empty, ds: tidy(ds) };
   }
 
   // Bound both history windows before joining cases or results. Only list
@@ -389,7 +398,7 @@ export async function workspace(owner: string, v: View, conn = db) {
       )
     ),
     selected_sets as (
-      select d.id, d.name, d.created_at, jsonb_array_length(d.pending_cases) as pending_count from datasets d
+      select d.id, d.name, d.created_at, d.columns, jsonb_array_length(d.pending_cases) as pending_count from datasets d
       where d.owner_id = ${owner} and d.id in (
         (select id from recent_sets order by created_at desc, id desc limit ${setLimit})
         union select dataset_id from selected_runs
@@ -424,12 +433,14 @@ export async function workspace(owner: string, v: View, conn = db) {
       )) as history,
       array_to_json(array(
         select json_build_object(
-          'id', d.id, 'name', d.name, 'createdAt', d.created_at,
+          'id', d.id, 'name', d.name, 'createdAt', d.created_at, 'columns', d.columns,
           'caseCount', coalesce(d.pending_count, (select count(*) from cases where dataset_id = d.id)),
           'runCount', (select count(*) from runs where owner_id = ${owner} and dataset_id = d.id),
           'cases', array(
             select json_build_object(
-              'id', id, 'datasetId', dataset_id, 'position', position, 'input', input, 'expected', expected
+              'id', id, 'datasetId', dataset_id, 'position', position, 'input', input, 'expected', expected,
+              'extra', case when d.columns is not null then
+                (select x.data from case_extras x where x.case_id = case_page.id) end
             ) from case_page where dataset_id = d.id order by position
           )
         ) from selected_sets d order by d.created_at desc, d.id desc
@@ -444,8 +455,17 @@ export async function workspace(owner: string, v: View, conn = db) {
     run.mode = statusMode(run.status);
     run.status = displayStatus(run.status);
   }
-  ds.push({ ...demo, runCount: samples.length + demoCount });
+  tidy(ds).push({ ...demo, runCount: samples.length + demoCount });
   return { ds, runs: [...history, ...samples], more, changes };
+}
+
+// Older datasets keep exactly the shape they had before V1.2.
+function tidy(ds: Dataset[]) {
+  for (const d of ds) {
+    if (d.columns == null) delete d.columns;
+    for (const c of d.cases) if (c.extra == null) delete c.extra;
+  }
+  return ds;
 }
 
 type ViewRow = {
@@ -646,6 +666,299 @@ async function persistDataset(
   );
   return saved.length === 1;
 }
+
+// A multi-column upload. Every case and its extra cells are inserted in
+// the same statement, never through the background importer, so an older
+// worker can't import the rows without their extra cells.
+export async function storeTable(
+  owner: string,
+  d: UploadInfo,
+  table: { columns: TableColumns; rows: TableRow[] },
+  conn = db,
+  access?: Access,
+) {
+  const { columns, rows: items } = table;
+  if (
+    !items.length ||
+    items.length > MAX_CASES ||
+    (access && (access.role !== "member" || access.uploads === 0))
+  )
+    return false;
+  if (!conn) {
+    localOnly(owner);
+    if (existsSync(".local/" + d.id + ".json")) return true;
+    save({
+      ...d,
+      columns,
+      cases: items.map(({ input, expected, extra }, position) => ({
+        id: d.id + ":" + position,
+        datasetId: d.id,
+        position,
+        input,
+        expected,
+        ...(extra ? { extra } : {}),
+      })),
+    });
+    return true;
+  }
+  let saved: boolean;
+  try {
+    saved = await persistTable(owner, d, table, conn, access);
+  } catch (error) {
+    // As in storeUpload: a simultaneous retry rolls back the whole statement.
+    const e = error as { code?: string; cause?: { code?: string } };
+    if ((e.code ?? e.cause?.code) !== "23505") throw error;
+    saved = false;
+  }
+  if (saved) return true;
+  const [existing] = await conn
+    .select({ id: datasets.id })
+    .from(datasets)
+    .where(and(eq(datasets.id, d.id), eq(datasets.owner, owner)));
+  return !!existing;
+}
+
+async function persistTable(
+  owner: string,
+  d: UploadInfo,
+  { columns, rows: items }: { columns: TableColumns; rows: TableRow[] },
+  conn: Database,
+  access: Access | undefined,
+) {
+  const max = allowances(access).uploads;
+  if (max < 1) return false;
+  const key = "upload:" + owner + ":" + d.createdAt.slice(0, 10);
+  // One JSON value instead of thousands of SQL parameters, as for uploads.
+  const data = JSON.stringify(
+    items.map(({ input, expected, extra }) => [input, expected, extra ?? null]),
+  );
+  const saved = await rows<{ id: string }>(
+    conn,
+    sql`
+    with existing as (
+      select id from datasets where id = ${d.id} and owner_id = ${owner}
+    ), allowed as (
+      insert into usage_limits as u ("key", used)
+      select ${key}, 1 where not exists (select 1 from existing)
+      on conflict ("key") do update set used = u.used + 1
+        where u.used < ${max}
+      returning "key"
+    ), saved as (
+      insert into datasets (id, owner_id, name, created_at, columns)
+      select ${d.id}, ${owner}, ${d.name}, ${d.createdAt}::timestamptz,
+        ${JSON.stringify(columns)}::jsonb from allowed
+      returning id
+    ), parsed as (
+      select saved.id || ':' || (r.ord - 1) as id, saved.id as dataset_id,
+        r.ord - 1 as position, r.item->>0 as input, r.item->>1 as expected,
+        r.item->2 as extra
+      from saved cross join json_array_elements(${data}::json) with ordinality as r(item, ord)
+    ), added as (
+      insert into cases (id, dataset_id, position, input, expected)
+      select id, dataset_id, position, input, expected from parsed
+    ), extras as (
+      insert into case_extras (case_id, data)
+      select id, extra::jsonb from parsed where json_typeof(extra) = 'object'
+    )
+    select id from saved`,
+  );
+  return saved.length === 1;
+}
+
+export type GradingRow = {
+  position: number;
+  input: string;
+  expected: string | null;
+  extra: CaseExtra | null;
+};
+// Every row of an owner's multi-column dataset, in order. One query.
+export async function tableRows(
+  owner: string,
+  id: string,
+  conn = db,
+): Promise<{ columns: TableColumns; rows: GradingRow[] } | null> {
+  if (!conn) {
+    localOnly(owner);
+    const d = read<Dataset>("d-").find((x) => x.id === id);
+    if (!d?.columns) return null;
+    return {
+      columns: d.columns,
+      rows: d.cases.map((c) => ({
+        position: c.position,
+        input: c.input,
+        expected: c.expected,
+        extra: c.extra ?? null,
+      })),
+    };
+  }
+  // The column names come back once, on the first row.
+  const items = await rows<GradingRow & { columns: TableColumns | null }>(
+    conn,
+    sql`
+    select case when c.position = 0 then d.columns end as columns,
+      c.position, c.input, c.expected, x.data as extra
+    from datasets d join cases c on c.dataset_id = d.id
+    left join case_extras x on x.case_id = c.id
+    where d.id = ${id} and d.owner_id = ${owner} and d.columns is not null
+    order by c.position`,
+  );
+  const columns = items[0]?.columns;
+  if (!columns) return null;
+  // Grades are stored by position, so positions must be 0, 1, 2…
+  if (items.some((row, i) => row.position !== i))
+    throw Error("Dataset rows are out of order");
+  return { columns, rows: items };
+}
+
+export type InstantRun = Pick<Run, "id" | "model" | "grader" | "prompt"> & {
+  // Index into the dataset's output columns, and "1"/"0" per row.
+  column: number;
+  passes: string;
+};
+// Graded uploads become completed runs with their results, in one
+// statement. A run counts toward the daily run allowance but uses no
+// model calls, so it doesn't use the shared case allowance.
+export async function saveInstantRuns(
+  owner: string,
+  plan: {
+    datasetId: string;
+    createdAt: string;
+    total: number;
+    runs: InstantRun[];
+  },
+  conn = db,
+  access?: Access,
+): Promise<string | null | typeof replayed> {
+  if (access && (access.role !== "member" || access.runs === 0))
+    return "This account cannot start runs.";
+  const n = plan.runs.length,
+    max = allowances(access).runs,
+    day = plan.createdAt.slice(0, 10);
+  if (!n || plan.runs.some((r) => r.passes.length !== plan.total))
+    throw Error("Invalid grading plan");
+  const shortfall = (left: number) =>
+    left === 0
+      ? runProblem(0)
+      : `Grading ${n} output columns needs ${n} runs. You have ${left} left today.`;
+  if (!conn) {
+    localOnly(owner);
+    const d = read<Dataset>("d-").find((x) => x.id === plan.datasetId);
+    if (!d?.columns || d.cases.length !== plan.total)
+      return "This dataset is unavailable.";
+    if (plan.runs.every((r) => existsSync(".local/" + r.id + ".json")))
+      return replayed;
+    const used = localRunCount(day);
+    if (used + n > max) return shortfall(Math.max(0, max - used));
+    for (const r of plan.runs)
+      save({
+        id: r.id,
+        datasetId: plan.datasetId,
+        model: r.model,
+        grader: r.grader,
+        prompt: r.prompt,
+        status: "completed",
+        createdAt: plan.createdAt,
+        results: d.cases.map((c) => ({
+          id: r.id + ":" + c.position,
+          runId: r.id,
+          caseId: c.id,
+          output: c.extra?.outputs?.[r.column] ?? "",
+          passed: r.passes[c.position] === "1",
+          error: null,
+          latency: 0,
+          tokensIn: 0,
+          tokensOut: 0,
+        })),
+      });
+    return null;
+  }
+  const runKey = "run:" + owner + ":" + day;
+  const planned = JSON.stringify(
+    plan.runs.map(({ id, column, passes, model, grader, prompt }) => ({
+      id,
+      col: column,
+      passes,
+      model,
+      grader,
+      prompt,
+    })),
+  );
+  let saved: { existing: number; ready: number; added: number } | undefined;
+  try {
+    // Nothing is written unless the dataset still belongs to this owner
+    // and has exactly the graded rows, none of these runs exist yet, and
+    // the allowance has room, including on the day's first reservation.
+    // Result IDs are derived from the run ID. Each grade string becomes a
+    // boolean array once, so reading a row's grade doesn't rescan the text.
+    [saved] = await rows<{ existing: number; ready: number; added: number }>(
+      conn,
+      sql`
+      with planned as (
+        select p.*, string_to_array(p.passes, null)::boolean[] as bits
+        from json_to_recordset(${planned}::json)
+          as p(id text, col integer, passes text, model text, grader text, prompt text)
+      ), existing as (
+        select r.id from runs r join planned p on p.id = r.id
+      ), ready as (
+        select 1 from datasets d
+        where d.id = ${plan.datasetId} and d.owner_id = ${owner}
+          and (select count(*) from cases where dataset_id = d.id) = ${plan.total}
+          and not exists (select 1 from existing)
+      ), allowed as (
+        insert into usage_limits as u ("key", used)
+        select ${runKey}, ${n} from ready where ${n}::int <= ${max}::int
+        on conflict ("key") do update set used = u.used + excluded.used
+          where u.used + excluded.used <= ${max}
+        returning "key"
+      ), added as (
+        insert into runs (id, dataset_id, owner_id, model, grader, prompt, status, created_at)
+        select p.id, ${plan.datasetId}, ${owner}, p.model, p.grader, p.prompt,
+          'completed', ${plan.createdAt}::timestamptz
+        from planned p cross join allowed
+        returning id
+      ), graded as (
+        insert into results (id, run_id, case_id, output, passed, error, latency_ms, tokens_in, tokens_out)
+        select p.id || ':' || c.position, p.id, c.id,
+          coalesce(x.data->'outputs'->>p.col, ''),
+          coalesce(p.bits[c.position + 1], false), null, 0, 0, 0
+        from planned p cross join allowed
+        join cases c on c.dataset_id = ${plan.datasetId}
+        left join case_extras x on x.case_id = c.id
+      )
+      select (select count(*)::int from existing) as existing,
+        (select count(*)::int from ready) as ready,
+        (select count(*)::int from added) as added`,
+    );
+  } catch (error) {
+    // An identical submission committed first. Check it below.
+    const e = error as { code?: string; cause?: { code?: string } };
+    if ((e.code ?? e.cause?.code) !== "23505") throw error;
+  }
+  if (saved?.added === n) return null;
+  if (!saved || saved.existing) {
+    const ids = plan.runs.map((r) => r.id);
+    const found = await conn
+      .select()
+      .from(runs)
+      .where(and(inArray(runs.id, ids), eq(runs.owner, owner)));
+    const same = plan.runs.every((r) =>
+      found.some(
+        (x) =>
+          x.id === r.id &&
+          x.datasetId === plan.datasetId &&
+          x.model === r.model &&
+          x.grader === r.grader &&
+          x.prompt === r.prompt,
+      ),
+    );
+    return same
+      ? replayed
+      : "This submission is unavailable. Open the dataset again.";
+  }
+  if (!saved.ready) return "This dataset is unavailable.";
+  const [row] = await conn.select().from(usage).where(eq(usage.key, runKey));
+  return shortfall(balance(max, row?.used ?? 0).remaining);
+}
 class Capacity extends Error {}
 export const replayed = Symbol("replayed");
 // A quota denial throws inside the transaction so previous reservations
@@ -799,4 +1112,103 @@ export async function progress(owner: string, id: string, conn = db) {
     .where(and(eq(runs.owner, owner), eq(runs.id, id)))
     .groupBy(runs.id, runs.status);
   return row ? { ...row, status: displayStatus(row.status) } : null;
+}
+
+// The run an owner wants to export, with its dataset's column names.
+export async function exportRun(
+  owner: string,
+  id: string,
+  conn = db,
+): Promise<ExportInfo | null> {
+  if (!conn) {
+    localOnly(owner);
+    const r = read<Run>("r-").find((x) => x.id === id);
+    if (!r) return null;
+    const d =
+      r.datasetId === demo.id
+        ? demo
+        : read<Dataset>("d-").find((x) => x.id === r.datasetId);
+    if (!d) return null;
+    return {
+      id: r.id,
+      model: r.model,
+      status: displayStatus(r.status),
+      datasetId: d.id,
+      columns: d.columns ?? null,
+    };
+  }
+  const [row] = await rows<ExportInfo>(
+    conn,
+    sql`
+    select u.id, u.model, u.status, u.dataset_id as "datasetId", d.columns
+    from runs u join datasets d on d.id = u.dataset_id
+    where u.id = ${id} and u.owner_id = ${owner}`,
+  );
+  return row ? { ...row, status: displayStatus(row.status) } : null;
+}
+
+// One page of an export, from a position onwards. Indexed by dataset
+// position and by (run, case), so each page is one short query.
+export async function exportPage(
+  owner: string,
+  run: ExportInfo,
+  from: number,
+  conn = db,
+): Promise<ExportRow[]> {
+  if (!conn) {
+    localOnly(owner);
+    const r = read<Run>("r-").find((x) => x.id === run.id);
+    const d =
+      run.datasetId === demo.id
+        ? demo
+        : read<Dataset>("d-").find((x) => x.id === run.datasetId);
+    if (!r || !d) return [];
+    const answers = new Map(r.results.map((x) => [x.caseId, x]));
+    return d.cases
+      .filter((c) => c.position >= from)
+      .slice(0, EXPORT_PAGE)
+      .map((c) => {
+        const x = answers.get(c.id);
+        return {
+          position: c.position,
+          input: c.input,
+          expected: c.expected,
+          extra: c.extra ?? null,
+          output: x?.output ?? null,
+          passed: x ? x.passed : null,
+          error: x?.error ?? null,
+          latency: x?.latency ?? null,
+          tokensIn: x?.tokensIn ?? null,
+          tokensOut: x?.tokensOut ?? null,
+        };
+      });
+  }
+  return rows<ExportRow>(
+    conn,
+    sql`
+    select c.position, c.input, c.expected, x.data as extra,
+      r.output, r.passed, r.error, r.latency_ms as latency,
+      r.tokens_in as "tokensIn", r.tokens_out as "tokensOut"
+    from cases c
+    left join case_extras x on x.case_id = c.id
+    left join results r on r.run_id = ${run.id} and r.case_id = c.id
+    where c.dataset_id = ${run.datasetId} and c.position >= ${from}
+      and exists (select 1 from runs where id = ${run.id} and owner_id = ${owner})
+    order by c.position limit ${EXPORT_PAGE}`,
+  );
+}
+
+// At most 10 exports per account per minute. One small write.
+export async function exportAllowed(owner: string, conn = db) {
+  if (!conn) return true;
+  const minute = Math.floor(Date.now() / 60000);
+  const allowed = await rows<{ key: string }>(
+    conn,
+    sql`
+    insert into usage_limits as u ("key", used)
+    values (${"export:" + owner + ":" + minute}, 1)
+    on conflict ("key") do update set used = u.used + 1 where u.used < 10
+    returning "key"`,
+  );
+  return allowed.length === 1;
 }

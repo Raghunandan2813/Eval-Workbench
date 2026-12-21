@@ -1,8 +1,18 @@
 "use client";
-import { useActionState, useState, useEffect } from "react";
+import { useActionState, useState, useEffect, useRef } from "react";
 import { watchRun } from "@/lib/run-progress";
 import { useRouter } from "next/navigation";
 import { launch, upload } from "./actions";
+import { gradeOutputs } from "./instant-actions";
+import {
+  columnRoles,
+  guessRoles,
+  primaryInput,
+  roleLabels,
+  rolesProblem,
+  MAX_FILE_COLUMNS,
+  type ColumnRole,
+} from "@/lib/columns";
 import {
   models,
   decisionModel,
@@ -12,6 +22,8 @@ import {
   modelLabel,
   providerFor,
   providerLabel,
+  instantGraders,
+  type InstantGrader,
   type Provider,
   type KeyOptions,
 } from "@/lib/eval";
@@ -32,7 +44,7 @@ import {
   MAX_UPLOAD_BYTES,
   FILE_LIMIT,
 } from "@/lib/limits";
-import { UploadCloud, Play } from "lucide-react";
+import { UploadCloud, Play, Zap } from "lucide-react";
 export function RunProgress({
   runId,
   status,
@@ -140,6 +152,78 @@ function Submission({ initial }: { initial: string }) {
   const [id] = useState(initial);
   return <input type="hidden" name="submission" value={id} />;
 }
+type CsvColumns = { names: string[]; roles: ColumnRole[] };
+
+// Read only the start of a CSV to show its columns before upload. The
+// parser is loaded on demand and uses the same delimiter detection as the
+// server, which checks the roles against the full file again.
+async function readColumns(file: File): Promise<CsvColumns | null> {
+  if (!/\.csv$/i.test(file.name) || file.size > MAX_UPLOAD_BYTES) return null;
+  const sample = (await file.slice(0, 65536).text()).replace(/^\uFEFF/, "");
+  if (file.size > 65536 && !/[\r\n]/.test(sample)) return null;
+  const { default: Papa } = await import("papaparse");
+  const { data, errors } = Papa.parse<string[]>(sample, {
+    preview: 10,
+    skipEmptyLines: "greedy",
+  });
+  if (errors.some((e) => e.row === 0 && e.code !== "UndetectableDelimiter"))
+    return null;
+  const header = data[0];
+  if (!Array.isArray(header) || header.length > MAX_FILE_COLUMNS) return null;
+  const names = header.map((name) => String(name).trim());
+  return { names, roles: guessRoles(names) };
+}
+
+function ColumnRoles({
+  value,
+  onChange,
+}: {
+  value: CsvColumns;
+  onChange: (value: CsvColumns) => void;
+}) {
+  const { names, roles } = value;
+  const primary = primaryInput(names, roles);
+  return (
+    <fieldset className="columns">
+      <legend>Columns</legend>
+      <input type="hidden" name="roles" value={JSON.stringify(roles)} />
+      <div className="column-roles">
+        {names.map((name, i) => (
+          <label key={i}>
+            <span>
+              {name || `Column ${i + 1} (unnamed)`}
+              {i === primary && roles.filter((r) => r === "input").length > 1
+                ? " · used in {{input}}"
+                : ""}
+            </span>
+            <select
+              value={roles[i]}
+              onChange={(event) =>
+                onChange({
+                  names,
+                  roles: roles.map((role, k) =>
+                    k === i ? (event.target.value as ColumnRole) : role,
+                  ),
+                })
+              }
+            >
+              {columnRoles.map((role) => (
+                <option key={role} value={role}>
+                  {roleLabels[role]}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+      </div>
+      <p>
+        A row passes if its output matches any correct answer. After upload,
+        each output column can be graded instantly, with no model or API key.
+      </p>
+    </fieldset>
+  );
+}
+
 export function Upload({
   quota,
   submission,
@@ -149,6 +233,12 @@ export function Upload({
 }) {
   const [error, action, busy] = useActionState(upload, "");
   const [tooLarge, setTooLarge] = useState(false);
+  const [columns, setColumns] = useState<CsvColumns | null>(null);
+  // Ignore a slow read of a file that was replaced by another choice.
+  const chosen = useRef(0);
+  const columnProblem = columns
+    ? rolesProblem(columns.names, columns.roles)
+    : "";
   return (
     <form action={action} className="panel form">
       <Submission initial={submission} />
@@ -169,29 +259,158 @@ export function Upload({
           accept=".csv,.json"
           required
           name="file"
-          onChange={(event) =>
-            setTooLarge((event.target.files?.[0]?.size ?? 0) > MAX_UPLOAD_BYTES)
-          }
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            setTooLarge((file?.size ?? 0) > MAX_UPLOAD_BYTES);
+            const ticket = ++chosen.current;
+            setColumns(null);
+            if (file)
+              readColumns(file).then(
+                (found) => ticket === chosen.current && setColumns(found),
+                () => {},
+              );
+          }}
         />
       </label>
+      {columns && <ColumnRoles value={columns} onChange={setColumns} />}
       <p>
         CSV or JSON · {CASE_RANGE} cases · {FILE_LIMIT} maximum
         <br />
-        Include input and optionally expected for each case.
+        Include input and optionally expected for each case. A CSV can also have
+        more input columns, several correct answers and output columns.
       </p>
-      <a className="accent" download href="/sample-upload.csv">
-        Download sample CSV
-      </a>
+      <span className="flex gap-4 flex-wrap">
+        <a className="accent" download href="/sample-upload.csv">
+          Download sample CSV
+        </a>
+        <a className="accent" download href="/sample-outputs.csv">
+          Download sample with outputs
+        </a>
+      </span>
       <strong role="alert">
         {quota.uploads?.remaining === 0
           ? "No uploads left today. Your allowance resets at midnight UTC."
           : tooLarge
             ? `Choose a file up to ${FILE_LIMIT}.`
-            : error}
+            : columnProblem || error}
       </strong>
-      <button disabled={busy || tooLarge || quota.uploads?.remaining === 0}>
+      <button
+        disabled={
+          busy || tooLarge || !!columnProblem || quota.uploads?.remaining === 0
+        }
+      >
         <UploadCloud />
         {busy ? "Saving…" : "Create dataset"}
+      </button>
+    </form>
+  );
+}
+
+// Grade uploaded output columns in one step. Each column becomes a run.
+export function GradeOutputs({
+  datasetId,
+  outputs,
+  runs,
+  submission,
+}: {
+  datasetId: string;
+  outputs: string[];
+  runs: Balance;
+  submission: string;
+}) {
+  const [error, action, busy] = useActionState(gradeOutputs, "");
+  const [kind, setKind] = useState<InstantGrader>("exact");
+  const [picked, setPicked] = useState(() => outputs.map(() => true));
+  const count = picked.filter(Boolean).length;
+  const problem =
+    runProblem(runs.remaining) ||
+    (!count
+      ? "Choose at least one output column."
+      : count > runs.remaining
+        ? `Grading ${count} output columns needs ${count} runs. You have ${runs.remaining} left today.`
+        : "");
+  return (
+    <form action={action} className="panel form">
+      <Submission initial={submission} />
+      <input type="hidden" name="datasetId" value={datasetId} />
+      <h2 className="m-0">Grade uploaded outputs</h2>
+      <Allowance title="Your runs" value={runs} />
+      <fieldset className="columns">
+        <legend>Output columns</legend>
+        {outputs.map((name, i) => (
+          <label className="choice" key={name}>
+            <input
+              type="checkbox"
+              name="output"
+              value={i}
+              checked={picked[i]}
+              onChange={(event) =>
+                setPicked(
+                  picked.map((on, k) => (k === i ? event.target.checked : on)),
+                )
+              }
+            />
+            <span>{name}</span>
+          </label>
+        ))}
+      </fieldset>
+      <label>
+        Grader
+        <select
+          name="grader"
+          value={kind}
+          onChange={(event) => setKind(event.target.value as InstantGrader)}
+        >
+          {Object.entries(instantGraders).map(([k, label]) => (
+            <option value={k} key={k}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {kind === "number" && (
+        <label>
+          Tolerance (±)
+          <input
+            type="number"
+            name="tolerance"
+            min={0}
+            step="any"
+            defaultValue="0"
+            required
+          />
+        </label>
+      )}
+      {kind === "fuzzy" && (
+        <label>
+          Minimum similarity (%)
+          <input
+            type="number"
+            name="threshold"
+            min={50}
+            max={100}
+            step={1}
+            defaultValue={80}
+            required
+          />
+        </label>
+      )}
+      <p>
+        {kind === "number"
+          ? "Compares the last number in each output with each correct answer. Use a dot for decimals."
+          : kind === "regex"
+            ? "Each correct answer is a pattern, checked anywhere in the output and ignoring case. Supports . [ ] ( ) | * + ? {n,m} ^ $ \\d \\w \\s \\b. Lookarounds and backreferences aren't supported."
+            : kind === "fuzzy"
+              ? "Passes when the output is at least this similar to a correct answer, ignoring case and extra spaces."
+              : kind === "json_valid"
+                ? "Checks that each output is valid JSON. Correct answers are not used."
+                : "A row passes if its output matches any correct answer, ignoring case and surrounding spaces."}{" "}
+        Results appear immediately and use one run per output column.
+      </p>
+      <strong role="alert">{problem || error}</strong>
+      <button disabled={busy || !!problem}>
+        <Zap />
+        {busy ? "Grading…" : "Grade now"}
       </button>
     </form>
   );
@@ -321,13 +540,14 @@ export function NewRun({
   rates,
 }: {
   submission: string;
-  options: { name: string; id: string; count: number }[];
+  options: { name: string; id: string; count: number; note?: string }[];
   initial: string;
   keys: KeyOptions;
   quota: DailyQuota;
   rates: ModelRates;
 }) {
   const [selected, set] = useState(initial);
+  const note = options.find((d) => d.id === selected)?.note;
   function defaultKey(provider: Provider) {
     const own = keys.personal[provider];
     if (own && keys.enabled) return own.id;
@@ -377,6 +597,7 @@ export function NewRun({
           ))}
         </select>
       </label>
+      {note && <p>{note}</p>}
       <label>
         Model
         <select

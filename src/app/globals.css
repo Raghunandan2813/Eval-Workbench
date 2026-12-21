@@ -700,3 +700,46 @@ button[aria-busy="true"] {
   width: 18px;
   height: 18px;
 }
+/* V1.2 multi-column uploads and instant grading */
+.columns {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.columns legend {
+  font-weight: 600;
+  padding: 0 6px;
+}
+.column-roles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
+  gap: 12px;
+}
+.column-roles span,
+.choice span {
+  overflow-wrap: anywhere;
+}
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 450;
+}
+.choice input {
+  display: inline-block;
+  width: auto;
+  margin: 0;
+}
+th small {
+  display: block;
+  font-weight: 450;
+  text-transform: none;
+}
+.answers {
+  margin: 0;
+  padding-left: 16px;
+}

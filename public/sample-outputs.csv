@@ -1,0 +1,6 @@
+question,context,expected,expected_2,output_v1,output_v2
+What is the capital of France?,Geography,Paris,,Paris,paris
+What is 2 + 2?,Math,4,four,4,5
+Which planet is the largest?,Astronomy,Jupiter,,Saturn,Jupiter
+Who wrote Hamlet?,Literature,William Shakespeare,Shakespeare,Shakespeare,Christopher Marlowe
+What is the boiling point of water in Celsius?,Science,100,,100 degrees,212
