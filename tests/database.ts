@@ -6,6 +6,7 @@ export async function fixture() {
   const pg = new PGlite();
   await pg.exec(readFileSync("drizzle/0000_even_mauler.sql", "utf8"));
   await pg.exec(readFileSync("drizzle/0001_provider_keys.sql", "utf8"));
+  await pg.exec(readFileSync("drizzle/0002_dataset_imports.sql", "utf8"));
   // Drizzle exposes driver-specific clients, but these tests only use shared PG methods.
   const conn = drizzle(pg) as unknown as Database;
   return { pg, conn };

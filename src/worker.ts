@@ -1,5 +1,6 @@
 import { db, limit } from "./lib/db/store";
 import { runWorker } from "./lib/db/scheduler";
+import { runImporter } from "./lib/db/imports";
 import { MAX_PARALLEL } from "./lib/limits";
 import { keysEnabled, workspaceKey } from "./lib/db/provider-keys";
 if (!db || !(workspaceKey("groq") || workspaceKey("gemini") || keysEnabled()))
@@ -12,8 +13,11 @@ const shutdown = new AbortController();
 for (const signal of ["SIGINT", "SIGTERM"])
   process.on(signal, () => shutdown.abort());
 
-runWorker(conn, {
-  width,
-  signal: shutdown.signal,
-  listenUrl: process.env.WORKER_LISTEN_URL,
-}).finally(() => conn.$client.end());
+Promise.all([
+  runImporter(conn, shutdown.signal),
+  runWorker(conn, {
+    width,
+    signal: shutdown.signal,
+    listenUrl: process.env.WORKER_LISTEN_URL,
+  }),
+]).finally(() => conn.$client.end());

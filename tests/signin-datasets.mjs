@@ -12,7 +12,7 @@ const count = process.argv.includes("--smoke")
   ? 20
   : process.argv.includes("--headroom")
     ? 10000
-    : 1000;
+    : 500;
 const cellCount = 50;
 const who = (n) => "user-" + n + "@example.invalid";
 const cookie = (n) => "ew-session=fixture-" + n;

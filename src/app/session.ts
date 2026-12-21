@@ -14,6 +14,7 @@ import {
   startSession,
 } from "@/lib/auth";
 import { clearSignInFailures, requestGate, signInGate } from "@/lib/attempts";
+import { accountsFull, accountsFullMessage } from "@/lib/db/accounts";
 import type { AuthError } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -95,6 +96,8 @@ export async function createAccount(
       error: `Too many sign-up attempts. Try again in ${minutes(wait)}.`,
     };
 
+  if (await accountsFull())
+    return { email: address, error: accountsFullMessage };
   const flow = (await authSettings()).autoConfirm ? null : pkceClient(ip);
   const client = flow?.client ?? authClient(ip);
   const { data, error } = await client.auth.signUp({
@@ -103,7 +106,13 @@ export async function createAccount(
       emailRedirectTo: (await siteOrigin()) + "/auth/callback?flow=signup",
     },
   });
-  if (error) return { email: address, error: signUpProblem(error) };
+  if (error)
+    return {
+      email: address,
+      error: (await accountsFull())
+        ? accountsFullMessage
+        : signUpProblem(error),
+    };
   if (data.session) {
     await startSession(data.session);
     redirect("/");

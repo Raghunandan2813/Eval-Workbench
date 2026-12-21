@@ -1,8 +1,10 @@
+import { sql } from "drizzle-orm";
 import type { EvaluationMode } from "../limits";
 import {
   pgTable,
   text,
   integer,
+  jsonb,
   boolean,
   timestamp,
   unique,
@@ -19,9 +21,17 @@ export const datasets = pgTable(
     id: id(),
     owner: text("owner_id").notNull().default("unassigned"),
     name: text().notNull(),
+    // Only the validated input and expected values. Cleared atomically
+    // when the importer publishes the indexed case rows.
+    pending: jsonb("pending_cases").$type<[string, string | null][]>(),
     createdAt: createdAt(),
   },
-  (t) => [index("dataset_history").on(t.owner, t.createdAt, t.id)],
+  (t) => [
+    index("dataset_history").on(t.owner, t.createdAt, t.id),
+    index("dataset_import_queue")
+      .on(t.createdAt, t.id)
+      .where(sql`${t.pending} is not null`),
+  ],
 ).enableRLS();
 export const cases = pgTable(
   "cases",
@@ -98,7 +108,10 @@ export const usage = pgTable("usage_limits", {
   key: text().primaryKey(),
   used: integer().notNull(),
 }).enableRLS();
-export type Dataset = Omit<typeof datasets.$inferSelect, "owner"> & {
+export type Dataset = Omit<
+  typeof datasets.$inferSelect,
+  "owner" | "pending"
+> & {
   runCount?: number;
   caseCount?: number;
 } & {

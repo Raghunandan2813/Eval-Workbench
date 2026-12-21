@@ -19,6 +19,7 @@ import { account, googleEnabled } from "@/lib/auth";
 import { Login } from "../login";
 import { signOut } from "../session";
 import { workspace, dailyQuota, providerRates, db } from "@/lib/db/store";
+import { accountsFullMessage } from "@/lib/db/accounts";
 import { keyOptions } from "@/lib/db/provider-keys";
 import { KeySettings } from "../keys";
 import { BATCH_SIZE, groupLimit } from "@/lib/limits";
@@ -297,13 +298,15 @@ export default async function Page({
       <Login
         google={await googleEnabled()}
         notice={
-          q.auth === "cancelled"
-            ? "Google sign-in was cancelled."
-            : q.auth === "confirmation"
-              ? "We couldn't sign you in from this link. Try your email and password. If you still need confirmation, you can request a new link there."
-              : q.auth === "failed"
-                ? "Google sign-in did not finish. Please try again."
-                : ""
+          q.auth === "full"
+            ? accountsFullMessage
+            : q.auth === "cancelled"
+              ? "Google sign-in was cancelled."
+              : q.auth === "confirmation"
+                ? "We couldn't sign you in from this link. Try your email and password. If you still need confirmation, you can request a new link there."
+                : q.auth === "failed"
+                  ? "Google sign-in did not finish. Please try again."
+                  : ""
         }
       />
     );
@@ -396,7 +399,7 @@ export default async function Page({
         return (
           <>
             <Heading title="New dataset" />
-            <Upload quota={quota!} />
+            <Upload quota={quota!} submission={crypto.randomUUID()} />
           </>
         );
       const d = ds.find((d) => d.id === id);
@@ -430,6 +433,7 @@ export default async function Page({
           <>
             <Heading title="New run" />
             <NewRun
+              submission={crypto.randomUUID()}
               options={ds.map((d) => ({
                 id: d.id,
                 name: d.name,

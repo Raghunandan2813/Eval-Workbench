@@ -1,0 +1,2 @@
+ALTER TABLE "datasets" ADD COLUMN "pending_cases" jsonb;--> statement-breakpoint
+CREATE INDEX "dataset_import_queue" ON "datasets" USING btree ("created_at","id") WHERE "datasets"."pending_cases" is not null;
