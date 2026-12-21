@@ -1,26 +1,28 @@
 import { db, limit } from "./lib/db/store";
-import { step } from "./lib/db/queue";
-import { setTimeout as wait } from "node:timers/promises";
-if (!db || !process.env.GROQ_API_KEY)
-  throw Error("Worker requires DATABASE_URL and GROQ_API_KEY");
+import { runWorker } from "./lib/db/scheduler";
+import { runImporter } from "./lib/db/imports";
+import { MAX_PARALLEL } from "./lib/limits";
+import { keysEnabled, workspaceKey } from "./lib/db/provider-keys";
+import { workerScope } from "./lib/db/worker-health";
+const scope = workerScope();
+if (scope === "personal" && !keysEnabled())
+  throw Error("Personal worker requires a valid PROVIDER_KEY_ENCRYPTION_KEY");
+if (!db || !(workspaceKey("groq") || workspaceKey("gemini") || keysEnabled()))
+  throw Error(
+    "Worker requires DATABASE_URL and a workspace provider key or the personal key encryption secret",
+  );
 const conn = db;
-let stopping = false;
+const width = Math.min(MAX_PARALLEL, limit("WORKER_CONCURRENCY", 2));
+const shutdown = new AbortController();
 for (const signal of ["SIGINT", "SIGTERM"])
-  process.on(signal, () => {
-    stopping = true;
-  });
-async function loop() {
-  while (!stopping) {
-    try {
-      if (!(await step(conn))) await wait(2000 + Math.random() * 1000);
-    } catch {
-      console.error(
-        "Worker step failed. Check database connectivity and schema.",
-      );
-      await wait(5000);
-    }
-  }
-}
-Promise.all(
-  Array.from({ length: Math.min(32, limit("WORKER_CONCURRENCY", 2)) }, loop),
-).then(() => conn.$client.end());
+  process.on(signal, () => shutdown.abort());
+
+Promise.all([
+  runImporter(conn, shutdown.signal),
+  runWorker(conn, {
+    width,
+    scope,
+    signal: shutdown.signal,
+    listenUrl: process.env.WORKER_LISTEN_URL,
+  }),
+]).finally(() => conn.$client.end());

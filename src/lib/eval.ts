@@ -1,10 +1,47 @@
 import type { Run } from "./db/schema";
-export const models = ["openai/gpt-oss-20b", "openai/gpt-oss-120b"] as const;
+export const geminiModel = "gemini-3.5-flash-lite";
+export const decisionModel = "gemini-decision-2";
+export const models = [
+  "openai/gpt-oss-20b",
+  "openai/gpt-oss-120b",
+  geminiModel,
+  decisionModel,
+] as const;
+export const providers = ["groq", "gemini"] as const;
+export type Provider = (typeof providers)[number];
+export const providerLabel = { groq: "Groq", gemini: "Gemini" };
+export function supportsModel(model: string) {
+  return models.some((id) => id === model);
+}
+export function providerFor(model: string): Provider {
+  if (model === geminiModel || model === decisionModel) return "gemini";
+  if (model === models[0] || model === models[1]) return "groq";
+  throw Error("Unsupported model.");
+}
+export const modelLabel = (model: string) =>
+  model === decisionModel
+    ? "Gemini Decision 2"
+    : model === geminiModel
+      ? "Gemini 3.5 Flash-Lite"
+      : model.replace("openai/gpt-oss-", "GPT-OSS ").toUpperCase();
+export type KeyOptions = {
+  enabled: boolean;
+  workspace: Record<Provider, boolean>;
+  personal: Partial<Record<Provider, { id: string; saved: string }>>;
+};
 export const graders = {
   exact: "Exact match",
   contains: "Contains",
   json_valid: "Valid JSON",
 };
+export type ModelRates = Record<Provider | "decision", number>;
+export function modelRate(model: string, rates: ModelRates) {
+  return model === decisionModel
+    ? rates.decision
+    : model === geminiModel
+      ? rates.gemini
+      : rates.groq;
+}
 export function grade(kind: string, output: string, expected: string | null) {
   if (kind === "json_valid") {
     try {

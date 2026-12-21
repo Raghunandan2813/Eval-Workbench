@@ -1,0 +1,40 @@
+# Optional. Copy into .github/workflows/ on the default branch to enable.
+name: WorkBench production health
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check web and evaluation worker
+        env:
+          ORIGIN: ${{ vars.WORKBENCH_MONITOR_ORIGIN }}
+          SCOPE: ${{ vars.WORKER_SCOPE }}
+          TOKEN: ${{ secrets.WORKER_MONITOR_TOKEN }}
+        shell: node {0}
+        run: |
+          const { ORIGIN, TOKEN } = process.env;
+          async function check() {
+            if (!ORIGIN || !TOKEN || TOKEN.length < 32) return "configuration";
+            const root = new URL(ORIGIN);
+            if (root.protocol !== "https:" || root.origin !== ORIGIN) return "origin";
+            const get = (path, headers = {}) => fetch(root.origin + path, {
+              headers, redirect: "error", signal: AbortSignal.timeout(12000)
+            });
+            const web = await get("/healthz");
+            if (web.status !== 200 || (await web.text()) !== "ok") return "website";
+            const worker = await get("/api/worker-health", { Authorization: "Bearer " + TOKEN });
+            if (worker.status !== 200) return "worker HTTP " + worker.status;
+            const state = await worker.json();
+            if (state.healthy !== true || state.scope !== (process.env.SCOPE || "all")) return "worker scope or queue";
+          }
+          check().catch(() => "connection or response").then(failure => {
+            if (failure) {
+              console.error("WorkBench check failed for " + failure);
+              process.exitCode = 1;
+            }
+          });

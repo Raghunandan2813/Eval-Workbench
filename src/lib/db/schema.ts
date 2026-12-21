@@ -1,7 +1,10 @@
+import { sql } from "drizzle-orm";
+import type { EvaluationMode } from "../limits";
 import {
   pgTable,
   text,
   integer,
+  jsonb,
   boolean,
   timestamp,
   unique,
@@ -18,9 +21,17 @@ export const datasets = pgTable(
     id: id(),
     owner: text("owner_id").notNull().default("unassigned"),
     name: text().notNull(),
+    // Only the validated input and expected values. Cleared atomically
+    // when the importer publishes the indexed case rows.
+    pending: jsonb("pending_cases").$type<[string, string | null][]>(),
     createdAt: createdAt(),
   },
-  (t) => [index("dataset_history").on(t.owner, t.createdAt, t.id)],
+  (t) => [
+    index("dataset_history").on(t.owner, t.createdAt, t.id),
+    index("dataset_import_queue")
+      .on(t.createdAt, t.id)
+      .where(sql`${t.pending} is not null`),
+  ],
 ).enableRLS();
 export const cases = pgTable(
   "cases",
@@ -35,6 +46,17 @@ export const cases = pgTable(
   },
   (t) => [index("dataset_cases").on(t.datasetId, t.position)],
 ).enableRLS();
+export const providerKeys = pgTable(
+  "provider_keys",
+  {
+    id: id(),
+    owner: text("owner_id").notNull(),
+    provider: text().notNull(),
+    sealed: text().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [unique().on(t.owner, t.provider)],
+).enableRLS();
 export const runs = pgTable(
   "runs",
   {
@@ -48,6 +70,9 @@ export const runs = pgTable(
       .defaultNow()
       .notNull(),
     attempts: integer().notNull().default(0),
+    // Immutable reference to the chosen key version. Never null this on
+    // deletion: null is reserved for a workspace-funded run.
+    providerKeyId: text("provider_key_id"),
     model: text().notNull(),
     grader: text().notNull(),
     prompt: text().notNull(),
@@ -83,7 +108,10 @@ export const usage = pgTable("usage_limits", {
   key: text().primaryKey(),
   used: integer().notNull(),
 }).enableRLS();
-export type Dataset = Omit<typeof datasets.$inferSelect, "owner"> & {
+export type Dataset = Omit<
+  typeof datasets.$inferSelect,
+  "owner" | "pending"
+> & {
   runCount?: number;
   caseCount?: number;
 } & {
@@ -91,8 +119,10 @@ export type Dataset = Omit<typeof datasets.$inferSelect, "owner"> & {
 };
 export type Run = Omit<
   typeof runs.$inferSelect,
-  "owner" | "lease" | "due" | "attempts"
+  "owner" | "lease" | "due" | "attempts" | "providerKeyId"
 > & {
+  providerKeyId?: string | null;
+  mode?: EvaluationMode;
   totals?: {
     completed: number;
     passed: number;

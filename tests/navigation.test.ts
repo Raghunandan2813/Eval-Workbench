@@ -31,15 +31,26 @@ test("navigation bounds queries and loads full answers only for the selected run
   assert.equal(home.ds[0].runCount, 32);
   assert.equal(home.ds[0].caseCount, 2);
   assert.deepEqual(home.ds[0].cases, []);
-  assert.equal(home.runs[0].results[0].output, "");
-  assert.equal(home.runs[0].results[0].latency, 123);
+  assert.deepEqual(home.runs[0].results, []);
+  assert.equal(home.runs[0].prompt, "");
+  assert.equal(home.runs[0].totals?.totalLatency, 123);
+  assert.equal(home.runs[0].totals?.completed, 1);
   const first = await open({ section: "runs" });
   assert.equal(first.more, true);
   assert.equal(first.runs[0].id, "r-32");
+  assert.deepEqual(first.runs[0].results, []);
   const last = await open({ section: "runs" }, 3);
   assert.equal(last.more, false);
   assert.equal(last.runs[0].id, "r-8");
   const dataset = await open({ section: "datasets", id: "d-tests" });
+  assert.equal(dataset.ds[0].caseCount, 2);
+  assert.deepEqual(dataset.runs, []);
+  const privatePage = await workspace(
+    "other",
+    { section: "datasets", id: "d-tests", page: 1 },
+    conn,
+  );
+  assert.deepEqual(privatePage.ds, []);
   assert.deepEqual(
     dataset.ds[0].cases.map((c) => c.input),
     ["First", "Second"],
@@ -49,8 +60,14 @@ test("navigation bounds queries and loads full answers only for the selected run
     detail.runs.find((r) => r.id === "r-1")?.results[0].output,
     "output for r-1",
   );
-  assert.equal(detail.runs.find((r) => r.id === "r-32")?.results[0].output, "");
+  assert.equal(detail.runs.find((r) => r.id === "r-1")?.prompt, "{{input}}");
+  assert.deepEqual(detail.runs.find((r) => r.id === "r-32")?.results, []);
   const current = await open({ section: "compare" });
+  assert.equal(
+    current.runs.filter((r) => r.id.startsWith("r-") && r.results.length)
+      .length,
+    2,
+  );
   const outputs = (data: typeof current) =>
     data.runs
       .filter((r) => r.id.startsWith("r-"))
@@ -69,5 +86,11 @@ test("navigation bounds queries and loads full answers only for the selected run
   assert.ok(!hidden.ds.some((d) => d.id === "d-tests"));
   const before = calls.mock.callCount();
   await workspace("me", { page: 1, section: "datasets", id: "new" }, conn);
+  const shared = await workspace(
+    "me",
+    { page: 1, section: "datasets", id: "support" },
+    conn,
+  );
+  assert.equal(shared.ds[0].cases.length, 20);
   assert.equal(calls.mock.callCount(), before);
 });

@@ -1,30 +1,32 @@
 "use server";
 import { after } from "next/server";
 import { redirect } from "next/navigation";
-import { evaluate } from "@/lib/runner";
+import { runLocal } from "@/lib/local-evaluation";
 import { requiredAccount } from "@/lib/auth";
 import { z } from "zod";
 import {
-  insertDataset,
+  storeUpload,
+  inputProblem,
   runInputs,
   limit,
-  startRun,
-  saveLocal,
+  submitRun,
+  replayed,
   db,
+  providerRates,
 } from "@/lib/db/store";
 import type { Run } from "@/lib/db/schema";
-import { models } from "@/lib/eval";
-import { parseUpload } from "@/lib/upload";
 import {
-  MAX_CASES,
-  BATCH_SIZE,
-  CASE_RANGE,
-  MAX_UPLOAD_BYTES,
-  FILE_LIMIT,
-  DEFAULT_RPM,
-  DEFAULT_DAILY_CASES,
-} from "@/lib/limits";
-import { setTimeout as wait } from "node:timers/promises";
+  decisionModel,
+  modelRate,
+  models,
+  providerFor,
+  providerLabel,
+} from "@/lib/eval";
+import { decisionForm, decisionLabels } from "@/lib/decisions";
+import { keysEnabled, workspaceKey } from "@/lib/db/provider-keys";
+import { parseUpload } from "@/lib/upload";
+import { submissionId } from "@/lib/submission";
+import { evaluationModes, MAX_UPLOAD_BYTES, FILE_LIMIT } from "@/lib/limits";
 export async function upload(_: string, form: FormData) {
   const { id: owner, access } = await requiredAccount();
   if (access.role !== "member" || access.uploads === 0)
@@ -33,43 +35,39 @@ export async function upload(_: string, form: FormData) {
     file = form.get("file");
   if (
     !name ||
+    name.includes("\0") ||
     name.length > 80 ||
     !(file instanceof File) ||
     file.size > MAX_UPLOAD_BYTES
   )
     return `Enter a name and select a file up to ${FILE_LIMIT}.`;
-  const id = "d-" + crypto.randomUUID();
+  const nonce = z.uuid().safeParse(form.get("submission"));
+  if (!nonce.success) return "Refresh the page before uploading.";
   let rows;
   try {
     rows = parseUpload(file.name, await file.text());
   } catch (e) {
     return (e as Error).message;
   }
-  if (
-    !(await insertDataset(
-      owner,
-      {
-        id,
-        name,
-        createdAt: new Date().toISOString(),
-        cases: rows.map((c, position) => ({
-          ...c,
-          position,
-          id: crypto.randomUUID(),
-          datasetId: id,
-        })),
-      },
-      db,
-      access,
-    ))
-  )
-    return "Daily upload limit reached.";
+  const id = submissionId("d", owner, nonce.data, [name, rows]);
+  const saved = await storeUpload(
+    owner,
+    { id, name, createdAt: new Date().toISOString() },
+    rows,
+    db,
+    access,
+  ).catch(() => null);
+  if (saved === null)
+    return "Could not confirm the upload. Check Datasets before trying again.";
+  if (!saved) return "Daily upload limit reached.";
   redirect("/datasets/" + id);
 }
 export async function launch(_: string, form: FormData) {
   const { id: owner, access } = await requiredAccount();
   if (access.role !== "member" || access.runs === 0)
     return "This account cannot start runs.";
+  const nonce = z.uuid().safeParse(form.get("submission"));
+  if (!nonce.success) return "Refresh the page before starting a run.";
   const config = z
     .object({
       datasetId: z.string(),
@@ -78,55 +76,74 @@ export async function launch(_: string, form: FormData) {
       grader: z.enum(["exact", "contains", "json_valid"]),
     })
     .safeParse(Object.fromEntries(form));
-  if (!config.success || config.data.prompt.split("{{input}}").length > 2)
+  if (
+    !config.success ||
+    config.data.prompt.includes("\0") ||
+    config.data.prompt.split("{{input}}").length > 2
+  )
     return "Choose a model and grader and include exactly one {{input}} in your prompt.";
-  const { total, missing, items } = await runInputs(
-    owner,
-    config.data.datasetId,
-  );
-  if (!total || total > MAX_CASES)
-    return `Select a dataset with ${CASE_RANGE} cases.`;
-  if (config.data.grader !== "json_valid" && missing)
-    return "Missing expected answers. Choose Valid JSON or upload expected answers.";
-  if (!process.env.GROQ_API_KEY)
-    return "Set GROQ_API_KEY in .env.local and restart to run live evaluations.";
-  const daily = limit("GLOBAL_DAILY_CASE_LIMIT", DEFAULT_DAILY_CASES);
-  if (db && total > daily)
-    return `This dataset exceeds the shared daily budget of ${daily.toLocaleString("en-US")} cases. Choose a smaller dataset or contact the administrator.`;
-  const r: Run = {
+  const native = config.data.model === decisionModel;
+  const decision = native ? decisionForm(form, config.data.prompt) : null;
+  if (native && !decision)
+    return "Check your decision type and criteria. Use distinct labels or 2–10 rubric levels with a passing score between 0 and the highest level.";
+  // Hosted launches validate and count in the admission transaction.
+  const local = db
+    ? null
+    : await runInputs(
+        owner,
+        config.data.datasetId,
+        null,
+        decision ? decisionLabels(decision) : undefined,
+      );
+  if (local) {
+    const invalid = inputProblem(local, decision, config.data.grader);
+    if (invalid) return invalid;
+  }
+  const provider = providerFor(config.data.model);
+  const choice = z
+    .union([z.literal("workspace"), z.string().uuid()])
+    .safeParse(form.get("credential"));
+  if (!choice.success) return "Choose a valid API key.";
+  const mode = z
+    .enum(evaluationModes)
+    .safeParse(form.get("mode") ?? "independent");
+  if (!mode.success) return "Choose a valid evaluation mode.";
+  const providerKeyId = choice.data === "workspace" ? null : choice.data;
+  if (providerKeyId !== null) {
+    if (!db || !keysEnabled())
+      return "Personal keys are unavailable. Contact your workspace administrator.";
+  } else if (!workspaceKey(provider))
+    return `No workspace ${providerLabel[provider]} key is configured. Choose a personal key or a different provider.`;
+  const values = {
     ...config.data,
-    id: "r-" + crypto.randomUUID(),
+    prompt: decision ? JSON.stringify(decision) : config.data.prompt,
+    grader: decision
+      ? decision.type === "score"
+        ? "score"
+        : "exact"
+      : config.data.grader,
+    mode: mode.data,
+    providerKeyId,
+  };
+  const r: Run = {
+    ...values,
+    id: submissionId("r", owner, nonce.data, values),
     createdAt: new Date().toISOString(),
     status: "running",
     results: [],
   };
-  if (!(await startRun(owner, r, db, access)))
-    return "Daily run limit reached or too few cases left in the shared daily budget. Try a smaller dataset or wait until midnight UTC.";
-  if (!db)
-    after(async () => {
-      // Local demos have no durable worker. Keep long evaluations paced and
-      // checkpoint them without rewriting a growing file after every call.
-      const interval = Math.ceil(
-        60000 / limit("MODEL_CALLS_PER_MINUTE", DEFAULT_RPM),
-      );
-      try {
-        for (const c of items) {
-          if (r.results.length) await wait(interval);
-          const { retryAfterSeconds, stopRun, ...row } = await evaluate(r, c);
-          r.results.push(row);
-          if (stopRun || retryAfterSeconds) {
-            r.status = "failed";
-            saveLocal(r);
-            return;
-          }
-          if (total <= BATCH_SIZE || r.results.length % BATCH_SIZE === 0)
-            saveLocal(r);
-        }
-        r.status = "completed";
-      } catch {
-        r.status = "failed";
-      }
-      saveLocal(r);
-    });
+  const problem = await submitRun(owner, r, db, access).catch(
+    () => "Could not confirm this run. Check Runs or retry this form.",
+  );
+  if (typeof problem === "string") return problem;
+  if (local && problem !== replayed)
+    after(() =>
+      runLocal(
+        r,
+        local.items,
+        modelRate(r.model, providerRates()),
+        limit("WORKER_CONCURRENCY", 2),
+      ),
+    );
   redirect("/runs/" + r.id);
 }

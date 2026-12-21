@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
-import { WorkspaceLink as Link, CompareForm } from "../navigation";
+import { WorkspaceLink as Link, CompareForm, PageJump } from "../navigation";
+import { Submit } from "../submit";
 import {
   ArrowRight,
   ChevronRight,
@@ -12,21 +13,31 @@ import {
   History,
   Clock3,
   Boxes,
+  KeyRound,
 } from "lucide-react";
-import { account } from "@/lib/auth";
+import { account, googleEnabled } from "@/lib/auth";
 import { Login } from "../login";
 import { signOut } from "../session";
-import { workspace, limit } from "@/lib/db/store";
-import { BATCH_SIZE, DEFAULT_DAILY_CASES, DEFAULT_RPM } from "@/lib/limits";
+import { workspace, dailyQuota, providerRates, db } from "@/lib/db/store";
+import { accountsFullMessage } from "@/lib/db/accounts";
+import { keyOptions } from "@/lib/db/provider-keys";
+import { KeySettings } from "../keys";
+import { BATCH_SIZE, groupLimit } from "@/lib/limits";
+import { describeDecision } from "@/lib/decisions";
+import { timeEstimate } from "@/lib/quota";
 import type { Run, Dataset } from "@/lib/db/schema";
 import {
   compare,
   stats,
   graders,
+  modelLabel,
+  geminiModel,
+  decisionModel,
+  modelRate,
   countChanges,
   type ChangeCounts,
 } from "@/lib/eval";
-import { Upload, NewRun, Refresh } from "../forms";
+import { Upload, NewRun, RunProgress } from "../forms";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 const links = [
@@ -34,14 +45,23 @@ const links = [
   ["datasets", "Datasets", Database],
   ["runs", "Runs", History],
   ["compare", "Compare", GitCompareArrows],
+  ["keys", "API keys", KeyRound],
 ] as const;
 const model = (r: Run) =>
-  r.model.replace("openai/gpt-oss-", "GPT-OSS ").toUpperCase();
+  modelLabel(r.model) +
+  (r.mode === "large"
+    ? " · Large group"
+    : r.mode === "grouped"
+      ? " · Grouped"
+      : "");
 const name = (r: Run) =>
   r.id.startsWith("sample")
     ? "Sample " + r.id.slice(-1)
     : "Run " + r.id.slice(2, 9);
-const grader = (r: Run) => graders[r.grader as keyof typeof graders];
+const grader = (r: Run) =>
+  r.grader === "score"
+    ? "Rubric score"
+    : graders[r.grader as keyof typeof graders];
 function Heading({
   title,
   children,
@@ -106,25 +126,7 @@ function CasePages({
           Previous
         </Link>
       )}
-      <form action={path} method="get">
-        {Object.entries(params).map(([name, value]) => (
-          <input type="hidden" key={name} name={name} value={value} />
-        ))}
-        <label>
-          Page{" "}
-          <input
-            key={page}
-            type="number"
-            name="page"
-            min={1}
-            max={last}
-            defaultValue={page}
-            required
-          />{" "}
-          of {last}
-        </label>
-        <button className="secondary">Go</button>
-      </form>
+      <PageJump path={path} params={params} page={page} last={last} />
       {page < last && (
         <Link className="accent" href={href(page + 1)}>
           Next
@@ -284,13 +286,30 @@ export default async function Page({
     dataset?: string;
     a?: string;
     b?: string;
+    auth?: string;
   }>;
 }) {
   const [section = "", id, extra] = (await params).path || [];
   if (extra) notFound();
   const q = await searchParams;
   const user = await account();
-  if (!user) return <Login />;
+  if (!user)
+    return (
+      <Login
+        google={await googleEnabled()}
+        notice={
+          q.auth === "full"
+            ? accountsFullMessage
+            : q.auth === "cancelled"
+              ? "Google sign-in was cancelled."
+              : q.auth === "confirmation"
+                ? "We couldn't sign you in from this link. Try your email and password. If you still need confirmation, you can request a new link there."
+                : q.auth === "failed"
+                  ? "Google sign-in did not finish. Please try again."
+                  : ""
+        }
+      />
+    );
   const { access, id: owner } = user;
   if (access.role === "disabled")
     return (
@@ -300,7 +319,7 @@ export default async function Page({
           Contact your workspace administrator to restore access.
         </p>
         <form action={signOut}>
-          <button>Sign out</button>
+          <Submit pending="Signing out…">Sign out</Submit>
         </form>
       </main>
     );
@@ -312,14 +331,24 @@ export default async function Page({
   )
     notFound();
   const page = Math.max(1, Math.min(100000, Math.floor(Number(q.page) || 1)));
-  const { ds, runs, more, changes } = await workspace(user.id, {
-    section,
-    id,
-    page,
-    dataset: q.dataset,
-    a: q.a,
-    b: q.b,
-  });
+  const [view, quota, keys] = await Promise.all([
+    workspace(user.id, {
+      section,
+      id,
+      page,
+      dataset: q.dataset,
+      a: q.a,
+      b: q.b,
+    }),
+    id === "new" && (section === "runs" || section === "datasets")
+      ? dailyQuota(owner, access)
+      : null,
+    section === "keys" || (section === "runs" && id === "new")
+      ? keyOptions(db, owner)
+      : null,
+  ]);
+  const { ds, runs, more, changes } = view;
+  const rates = providerRates();
   if (
     section === "compare" &&
     [q.a, q.b].some(
@@ -343,6 +372,17 @@ export default async function Page({
       </Link>
     );
   function content() {
+    if (section === "keys" && !id)
+      return (
+        <>
+          <Heading title="API keys">{runLink()}</Heading>
+          <KeySettings
+            options={keys!}
+            member={access.role === "member"}
+            local={owner === "local"}
+          />
+        </>
+      );
     if (section === "compare" && !id)
       return (
         <Comparison
@@ -359,7 +399,7 @@ export default async function Page({
         return (
           <>
             <Heading title="New dataset" />
-            <Upload />
+            <Upload quota={quota!} submission={crypto.randomUUID()} />
           </>
         );
       const d = ds.find((d) => d.id === id);
@@ -393,19 +433,16 @@ export default async function Page({
           <>
             <Heading title="New run" />
             <NewRun
+              submission={crypto.randomUUID()}
               options={ds.map((d) => ({
                 id: d.id,
                 name: d.name,
                 count: d.caseCount ?? d.cases.length,
               }))}
               initial={ds.find((d) => d.id === q.dataset)?.id || ds[0].id}
-              live={!!process.env.GROQ_API_KEY}
-              daily={
-                owner === "local"
-                  ? null
-                  : limit("GLOBAL_DAILY_CASE_LIMIT", DEFAULT_DAILY_CASES)
-              }
-              rpm={limit("MODEL_CALLS_PER_MINUTE", DEFAULT_RPM)}
+              keys={keys!}
+              quota={quota!}
+              rates={rates}
             />
           </>
         );
@@ -414,6 +451,11 @@ export default async function Page({
       const d = dataset(r);
       const total = d.caseCount ?? d.cases.length;
       const s = stats(r);
+      const perRequest = groupLimit(r.mode, r.model);
+      const grouped = perRequest > 1;
+      const wrongProvider =
+        r.model === geminiModel &&
+        r.results.some((row) => row.error?.includes("Groq"));
       const active = ["running", "queued", "retrying"].includes(r.status);
       const currentPage = Math.min(
         Math.ceil(total / BATCH_SIZE),
@@ -439,24 +481,23 @@ export default async function Page({
           <div className="panel info">
             <b>
               {d.name} · {model(r)} · {grader(r)}
+              {!r.id.startsWith("sample") &&
+                (r.providerKeyId ? " · Personal key" : " · Workspace key")}
             </b>
-            <p className="whitespace-pre-wrap my-4">{r.prompt}</p>
+            <p className="whitespace-pre-wrap my-4">
+              {r.model === decisionModel
+                ? describeDecision(r.prompt)
+                : r.prompt}
+            </p>
+            {grouped && (
+              <p>
+                Up to {perRequest} questions share a request. Each answer is
+                graded separately. Rows show the shared request latency and a
+                split of its token usage.
+              </p>
+            )}
             <Metrics run={r} />
           </div>
-          {active && (
-            <Refresh runId={r.id} status={r.status} count={s.completed} />
-          )}
-          {r.status === "queued" && (
-            <p className="mt-4">
-              Queued for evaluation. You can leave this page and return later.
-            </p>
-          )}
-          {r.status === "retrying" && (
-            <p className="mt-4" role="status">
-              Groq is temporarily unavailable or rate limited. The worker will
-              retry this case automatically.
-            </p>
-          )}
           {stats(r).errors > 0 && (
             <p className="mt-4">
               Request errors lower the overall pass rate. Answer accuracy counts
@@ -465,35 +506,84 @@ export default async function Page({
           )}
           {r.status === "failed" && (
             <p className="mt-4">
-              This run stopped. Review the error details before starting another
-              run.
+              {wrongProvider
+                ? "An older worker sent this Gemini request to Groq. Update the evaluation worker before starting a new run."
+                : "This run stopped. Review the error details before starting another run."}
             </p>
           )}
-          <h2 className="capitalize" role="status">
-            {r.status} · {s.completed.toLocaleString("en-US")}/
-            {total.toLocaleString("en-US")} cases · {s.errors} errors
-          </h2>
-          {total > BATCH_SIZE && active && (
+          {active ? (
+            <RunProgress
+              key={[r.id, r.status, s.completed].join("/")}
+              runId={r.id}
+              status={r.status}
+              count={s.completed}
+              total={total}
+              perRequest={perRequest}
+              errors={s.errors}
+            >
+              <p className="mt-4">
+                {r.model === decisionModel
+                  ? "Queued until a worker with Gemini Decision 2 support is available."
+                  : r.mode === "large"
+                    ? "Queued until a worker with large group support is available."
+                    : grouped
+                      ? "Queued until a worker with grouped evaluation support is available."
+                      : r.model === geminiModel || r.providerKeyId
+                        ? "Queued until a worker with Gemini and personal key support is available."
+                        : "Queued for evaluation."}{" "}
+                You can leave this page and return later.
+              </p>
+            </RunProgress>
+          ) : (
+            <h2 className="capitalize" role="status">
+              {r.status} · {s.completed.toLocaleString("en-US")}/
+              {total.toLocaleString("en-US")} cases · {s.errors} errors
+            </h2>
+          )}
+          {active && (
             <div className="batch-progress">
               <progress
                 max={total}
                 value={s.completed}
                 aria-label="Cases processed"
               />
-              <Link
-                className="accent"
-                href={"/runs/" + r.id + "?page=" + currentPage}
-              >
-                Batch {currentPage} of {Math.ceil(total / BATCH_SIZE)}
-              </Link>
+              {r.mode === "large" && !s.completed ? (
+                <small>
+                  Waiting for the first response. Up to{" "}
+                  {Math.min(total, perRequest)} answers can appear together.
+                </small>
+              ) : grouped && total <= perRequest ? (
+                <small>
+                  Results appear as soon as the worker saves the answers.
+                </small>
+              ) : (
+                <small>
+                  About{" "}
+                  {timeEstimate(
+                    total - s.completed,
+                    modelRate(r.model, rates) * perRequest,
+                    Date.now() - Date.parse(r.createdAt),
+                    s.completed,
+                  )}{" "}
+                  {s.completed ? "left at this pace" : "once processing starts"}
+                </small>
+              )}
+              {total > BATCH_SIZE && (
+                <Link
+                  className="accent"
+                  href={"/runs/" + r.id + "?page=" + currentPage}
+                >
+                  Page {currentPage} of {Math.ceil(total / BATCH_SIZE)}
+                </Link>
+              )}
             </div>
           )}
           <CasePages page={page} total={total} path={"/runs/" + id} />
           <Table
             labels={[
               "Input",
-              "Expected",
-              "Output",
+              r.grader === "score" ? "Expected (unused)" : "Expected",
+              r.grader === "score" ? "Score" : "Output",
               "Grade",
               "Latency",
               "Tokens in / out",
@@ -676,9 +766,13 @@ export default async function Page({
             <small>Local storage</small>
           ) : (
             <form action={signOut} className="ml-auto">
-              <button title={user.email} className="secondary">
+              <Submit
+                title={user.email}
+                className="secondary"
+                pending="Signing out…"
+              >
                 Sign out
-              </button>
+              </Submit>
             </form>
           )}
         </nav>

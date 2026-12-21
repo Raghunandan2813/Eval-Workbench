@@ -9,16 +9,30 @@ export function parseUpload(file: string, text: string) {
     // Count parsed records, not physical lines. Blank lines and quoted
     // newlines must never hide or truncate the last questions.
     const records: unknown[] = [];
-    Papa.parse(text, {
-      header: true,
+    let width = 0,
+      input = -1,
+      expected = -1;
+    // Parse the header as a row. Papa's automatic header handling silently
+    // renames duplicates and emits a warning before we can reject them.
+    Papa.parse<string[]>(text, {
       skipEmptyLines: "greedy",
-      transformHeader: (h) => h.trim(),
-      step({ data, errors, meta }, parser) {
-        if (!meta.fields?.includes("input"))
-          throw Error("CSV needs an input column.");
+      step({ data, errors }, parser) {
         if (errors.some((e) => e.code !== "UndetectableDelimiter"))
           throw Error("Check the CSV columns and quotes.");
-        records.push(data);
+        if (!width) {
+          const fields = data.map((name) => name.trim());
+          const named = fields.filter(Boolean);
+          if (new Set(named).size !== named.length)
+            throw Error("CSV column names must be unique.");
+          width = fields.length;
+          input = fields.indexOf("input");
+          expected = fields.indexOf("expected");
+          if (input < 0) throw Error("CSV needs an input column.");
+          return;
+        }
+        if (data.length !== width)
+          throw Error("Check the CSV columns and quotes.");
+        records.push({ input: data[input], expected: data[expected] });
         if (records.length > MAX_CASES) parser.abort();
       },
     });
@@ -35,7 +49,7 @@ export function parseUpload(file: string, text: string) {
   const field = z
     .string()
     .max(4000)
-    .refine((s) => !s.includes("\0"));
+    .refine((s) => !s.includes("\0") && s.isWellFormed());
   const parsed = z
     .array(
       z.object({
@@ -48,7 +62,7 @@ export function parseUpload(file: string, text: string) {
     .safeParse(rows);
   if (!parsed.success)
     throw Error(
-      `Provide ${CASE_RANGE} cases with nonempty input text. Fields can contain up to 4,000 characters and no null bytes.`,
+      `Provide ${CASE_RANGE} cases with nonempty input text. Use valid Unicode, up to 4,000 characters per field and no null bytes.`,
     );
   return parsed.data.map((c) => ({
     input: c.input,

@@ -4,6 +4,14 @@ import { parseUpload } from "../src/lib/upload";
 import { grade, compare, stats } from "../src/lib/eval";
 import { samples } from "../src/lib/demo";
 test("upload formats and limits", () => {
+  assert.throws(
+    () => parseUpload("a.json", '[{"input":"\\ud800"}]'),
+    /Unicode/,
+  );
+  assert.throws(
+    () => parseUpload("a.json", '[{"input":"question","expected":"\\udc00"}]'),
+    /Unicode/,
+  );
   assert.equal(
     parseUpload("a.csv", 'input,expected\n"one, two",3')[0].input,
     "one, two",
@@ -20,6 +28,26 @@ test("upload formats and limits", () => {
     "input\nbad\0data",
   ])
     assert.throws(() => parseUpload("a.csv", text));
+});
+test("duplicate CSV headers fail quietly and quoted columns stay aligned", (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  for (const header of [
+    "input,input",
+    "input,expected, expected ",
+    'input,"input"',
+  ]) {
+    assert.throws(() => parseUpload("a.csv", header + "\na,b"), /unique/);
+  }
+  assert.equal(warn.mock.callCount(), 0);
+  assert.deepEqual(
+    parseUpload(
+      "a.csv",
+      '\uFEFFother,expected, input \r\n"one,two",result,"hello\r\nworld"',
+    ),
+    [{ input: "hello\r\nworld", expected: "result" }],
+  );
+  assert.throws(() => parseUpload("a.csv", "input,expected\nmissing"));
+  assert.throws(() => parseUpload("a.csv", "input,expected\na,b,extra"));
 });
 test("CSV and JSON preserve 10,000 questions and reject overflow without truncating", () => {
   const rows = Array.from({ length: 10000 }, (_, i) => ({

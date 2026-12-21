@@ -5,19 +5,32 @@ import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as wait } from "node:timers/promises";
+import { createAuthFixture, fixturePassword } from "./auth-fixture.mjs";
 import { withPostgres } from "./local-pg.mjs";
 
-export const fixturePassword = (n) => "fixture-only-" + n;
+export { fixturePassword };
 const host = "127.0.0.1";
 export const address = "http://" + host + ":3120";
 export async function withLocalStack(
   total,
   exercise,
-  { allowQueue = false } = {},
+  {
+    allowQueue = false,
+    monitorToken = "",
+    keySecret = "",
+    // Web processes behind the proxy, on ports 3121, 3122 and up.
+    instances = 2,
+    // Give the app a secret key so it forwards each visitor's address.
+    forwarding = false,
+    // Make the Auth stand-in apply Supabase's per-IP rate limits.
+    providerLimits = false,
+  } = {},
 ) {
   const servers = [],
     children = [],
-    dispatch = [0, 0];
+    dispatch = Array(instances).fill(0);
+  // One shared account store, like the single hosted Auth service.
+  const auth = createAuthFixture(total, { providerLimits });
   function processFor(file, args, env) {
     const child = spawn(file, args, {
       windowsHide: true,
@@ -40,63 +53,16 @@ export async function withLocalStack(
     await exited;
   }
   async function instance(i, url) {
-    // Each process gets a separate loopback Auth fixture. No Supabase or
-    // email service is contacted. Only reserved synthetic addresses work.
-    const auth = createServer(async (req, res) => {
-      const login =
-        req.method === "POST" &&
-        req.url === "/auth/v1/token?grant_type=password";
-      let number;
-      if (login) {
-        let body = "";
-        for await (const chunk of req) body += chunk;
-        const credentials = JSON.parse(body);
-        const match = /^user-([1-9]\d*)@example\.invalid$/.exec(
-          credentials.email,
-        );
-        if (match && credentials.password === fixturePassword(Number(match[1])))
-          number = match[1];
-      } else if (req.method === "GET" && req.url === "/auth/v1/user") {
-        number = /^Bearer fixture-([1-9]\d*)$/.exec(
-          req.headers.authorization ?? "",
-        )?.[1];
-      }
-      if (!number || Number(number) > total) {
-        res
-          .writeHead(401, { "content-type": "application/json" })
-          .end(JSON.stringify({ message: "Invalid test account" }));
-        return;
-      }
-      dispatch[i]++;
-      const id = "user-" + number;
-      const user = {
-        id,
-        email: id + "@example.invalid",
-        email_confirmed_at: "2026-01-01T00:00:00Z",
-        app_metadata: {},
-        user_metadata: {},
-      };
-      res.writeHead(200, {
-        "content-type": "application/json",
-        "cache-control": "no-store",
-      });
-      res.end(
-        JSON.stringify(
-          login
-            ? {
-                access_token: "fixture-" + number,
-                refresh_token: "loopback-only",
-                token_type: "bearer",
-                expires_in: 3600,
-                user,
-              }
-            : user,
-        ),
-      );
-    });
-    servers.push(auth);
-    auth.listen(0, host);
-    await once(auth, "listening");
+    // Each process gets a separate loopback Auth listener that counts its
+    // calls. No Supabase or email service is contacted.
+    const listener = createServer((req, res) =>
+      auth
+        .handle(req, res, () => dispatch[i]++)
+        .catch(() => res.writeHead(500).end()),
+    );
+    servers.push(listener);
+    listener.listen(0, host);
+    await once(listener, "listening");
     const port = 3121 + i;
     const child = processFor(
       process.execPath,
@@ -109,15 +75,22 @@ export async function withLocalStack(
         String(port),
       ],
       {
-        SUPABASE_URL: "http://" + host + ":" + auth.address().port,
+        SUPABASE_URL: "http://" + host + ":" + listener.address().port,
         SUPABASE_PUBLISHABLE_KEY: "local-fixture",
+        SUPABASE_SECRET_KEY: forwarding ? "sb_secret_local_fixture" : "",
+        SITE_URL: "",
         DATABASE_URL: url,
+        WORKER_SCOPE: "all",
+        WORKER_MONITOR_TOKEN: monitorToken,
         LOCAL_DEMO: "",
         DAILY_UPLOAD_LIMIT: "20",
         NO_PROXY: host,
         // No inference worker is started. Only enable the web enqueue form
-        // when the caller supplies an in-process fake worker for its test.
+        // when the caller supplies a simulated provider for its test.
         GROQ_API_KEY: allowQueue ? "local-placeholder" : "",
+        GEMINI_API_KEY: allowQueue ? "local-placeholder" : "",
+        GEMINI_CALLS_PER_MINUTE: "8",
+        PROVIDER_KEY_ENCRYPTION_KEY: keySecret,
         GLOBAL_DAILY_CASE_LIMIT: "10000",
         MODEL_CALLS_PER_MINUTE: "8",
         NEXT_TELEMETRY_DISABLED: "1",
@@ -145,7 +118,10 @@ export async function withLocalStack(
   }
   await withPostgres(total, async (url, sql) => {
     try {
-      const [a, b] = await Promise.all([instance(0, url), instance(1, url)]);
+      const apps = await Promise.all(
+        Array.from({ length: instances }, (_, i) => instance(i, url)),
+      );
+      const upstreams = apps.map((_, i) => host + ":" + (3121 + i));
       const proxy = processFor(
         process.env.CADDY_BIN || resolve(".local/tools/caddy/caddy.exe"),
         ["run", "--config", "deploy/Caddyfile"],
@@ -153,13 +129,15 @@ export async function withLocalStack(
           EW_SITE: address,
           EW_PROTOCOLS: "h1 h2c",
           EW_BIND: host,
-          EW_WEB_A: host + ":3121",
-          EW_WEB_B: host + ":3122",
+          EW_WEB_A: upstreams[0],
+          EW_WEB_B: upstreams[1],
+          EW_WEB_MORE: upstreams.slice(2).join(" "),
           NO_PROXY: host,
         },
       );
       await ready(proxy, address);
-      return await exercise({ a, b, stop, dispatch, sql });
+      const [a, b] = apps;
+      return await exercise({ a, b, apps, stop, dispatch, sql, auth, url });
     } finally {
       for (const child of children.reverse()) await stop(child);
       for (const server of servers) {
