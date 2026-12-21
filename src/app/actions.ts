@@ -6,6 +6,7 @@ import { requiredAccount } from "@/lib/auth";
 import { z } from "zod";
 import {
   insertDataset,
+  inputProblem,
   runInputs,
   limit,
   admitRun,
@@ -23,13 +24,7 @@ import {
 import { decisionForm, decisionLabels } from "@/lib/decisions";
 import { keysEnabled, workspaceKey } from "@/lib/db/provider-keys";
 import { parseUpload } from "@/lib/upload";
-import {
-  evaluationModes,
-  MAX_CASES,
-  CASE_RANGE,
-  MAX_UPLOAD_BYTES,
-  FILE_LIMIT,
-} from "@/lib/limits";
+import { evaluationModes, MAX_UPLOAD_BYTES, FILE_LIMIT } from "@/lib/limits";
 export async function upload(_: string, form: FormData) {
   const { id: owner, access } = await requiredAccount();
   if (access.role !== "member" || access.uploads === 0)
@@ -95,20 +90,19 @@ export async function launch(_: string, form: FormData) {
   const decision = native ? decisionForm(form, config.data.prompt) : null;
   if (native && !decision)
     return "Check your decision type and criteria. Use distinct labels or 2–10 rubric levels with a passing score between 0 and the highest level.";
-  const { total, missing, items, incompatible } = await runInputs(
-    owner,
-    config.data.datasetId,
-    db,
-    decision ? decisionLabels(decision) : undefined,
-  );
-  if (!total || total > MAX_CASES)
-    return `Select a dataset with ${CASE_RANGE} cases.`;
-  if (incompatible)
-    return decision?.type === "noul"
-      ? "Every expected answer must be Yes or No. Use Flash-Lite for mixed or open-ended questions."
-      : "Every expected answer must match one of the listed choices. Use Flash-Lite for open-ended answers.";
-  if (!decision && config.data.grader !== "json_valid" && missing)
-    return "Missing expected answers. Choose Valid JSON or upload expected answers.";
+  // Hosted launches validate and count in the admission transaction.
+  const local = db
+    ? null
+    : await runInputs(
+        owner,
+        config.data.datasetId,
+        null,
+        decision ? decisionLabels(decision) : undefined,
+      );
+  if (local) {
+    const invalid = inputProblem(local, decision, config.data.grader);
+    if (invalid) return invalid;
+  }
   const provider = providerFor(config.data.model);
   const choice = z
     .union([z.literal("workspace"), z.string().uuid()])
@@ -141,11 +135,11 @@ export async function launch(_: string, form: FormData) {
   };
   const problem = await admitRun(owner, r, db, access);
   if (problem) return problem;
-  if (!db)
+  if (local)
     after(() =>
       runLocal(
         r,
-        items,
+        local.items,
         modelRate(r.model, providerRates()),
         limit("WORKER_CONCURRENCY", 2),
       ),

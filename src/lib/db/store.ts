@@ -21,14 +21,17 @@ import {
   type Run,
 } from "./schema";
 import { demo, samples } from "../demo";
+import { decisionLabels, readDecision, type Decision } from "../decisions";
 import {
   completedStatuses,
   displayStatus,
+  runChannel,
   statusMode,
   queueStatus,
 } from "./queue-status";
 import {
   compare as compareRuns,
+  decisionModel,
   countChanges,
   providerFor,
   totalsFor,
@@ -36,6 +39,7 @@ import {
 } from "../eval";
 import {
   BATCH_SIZE,
+  CASE_RANGE,
   DEFAULT_DAILY_CASES,
   DEFAULT_RPM,
   MAX_CASES,
@@ -113,8 +117,35 @@ export async function getDataset(
       .limit(MAX_CASES + 1),
   };
 }
-// Validate the entire dataset at launch without transferring all the questions
-// from Postgres to the web server. The worker reads the inputs as it needs them.
+function summaryFields(labels?: string[]) {
+  return {
+    total: count(),
+    missing: sql<boolean>`bool_or(coalesce(${cases.expected}, '') ~ '^[[:space:]]*$')`,
+    incompatible: labels
+      ? sql<boolean>`bool_or(lower(trim(coalesce(${cases.expected},''))) not in (${sql.join(
+          labels.map((label) => sql`lower(${label}::text)`),
+          sql`,`,
+        )}))`
+      : sql<boolean>`false`,
+  };
+}
+
+export function inputProblem(
+  summary: { total: number; missing: boolean; incompatible: boolean },
+  decision: Decision | null,
+  grader: string,
+) {
+  if (!summary.total || summary.total > MAX_CASES)
+    return `Select a dataset with ${CASE_RANGE} cases.`;
+  if (summary.incompatible)
+    return decision?.type === "noul"
+      ? "Every expected answer must be Yes or No. Use Flash-Lite for mixed or open-ended questions."
+      : "Every expected answer must match one of the listed choices. Use Flash-Lite for open-ended answers.";
+  if (!decision && grader !== "json_valid" && summary.missing)
+    return "Missing expected answers. Choose Valid JSON or upload expected answers.";
+  return null;
+}
+
 export async function runInputs(
   owner: string,
   id: string,
@@ -139,16 +170,7 @@ export async function runInputs(
     };
   }
   const [summary] = await conn
-    .select({
-      total: count(),
-      missing: sql<boolean>`bool_or(coalesce(${cases.expected}, '') ~ '^[[:space:]]*$')`,
-      incompatible: labels
-        ? sql<boolean>`bool_or(lower(trim(coalesce(${cases.expected},''))) not in (${sql.join(
-            labels.map((label) => sql`lower(${label}::text)`),
-            sql`,`,
-          )}))`
-        : sql<boolean>`false`,
-    })
+    .select(summaryFields(labels))
     .from(datasets)
     .innerJoin(cases, eq(cases.datasetId, datasets.id))
     .where(and(eq(datasets.owner, owner), eq(datasets.id, id)));
@@ -550,6 +572,9 @@ export async function admitRun(
     save(r);
     return null;
   }
+  const decision = r.model === decisionModel ? readDecision(r.prompt) : null;
+  if (r.model === decisionModel && !decision)
+    return "Check your decision type and criteria.";
   try {
     return await conn.transaction(async (tx) => {
       if (r.datasetId === demo.id) {
@@ -559,12 +584,11 @@ export async function admitRun(
           .onConflictDoNothing();
         await tx.insert(cases).values(demo.cases).onConflictDoNothing();
       }
-      // Check ownership and size together. Hold the chosen key version
-      // through commit, without reading its encrypted value.
+      // One owner-scoped scan validates all labels and gives the exact
+      // reservation size. Lock the chosen key version through commit.
       const [dataset] = await tx
         .select({
-          n: sql<number>`(select count(*)::int from ${cases}
-            where ${cases.datasetId} = ${r.datasetId})`,
+          ...summaryFields(decision ? decisionLabels(decision) : undefined),
           keyAvailable:
             r.providerKeyId == null
               ? sql<boolean>`true`
@@ -575,23 +599,25 @@ export async function admitRun(
               for share)`,
         })
         .from(datasets)
+        .innerJoin(cases, eq(cases.datasetId, datasets.id))
         .where(
           and(
             eq(datasets.id, r.datasetId),
             eq(datasets.owner, r.datasetId === demo.id ? "demo" : owner),
           ),
         );
-      if (!dataset) return "This dataset is unavailable.";
+      if (!dataset?.total) return "This dataset is unavailable.";
       if (!dataset.keyAvailable)
         return "That personal key is unavailable. Refresh and choose a key again.";
-      if (!dataset.n || dataset.n > MAX_CASES)
-        return "Choose a valid, nonempty dataset.";
+      const problem = inputProblem(dataset, decision, r.grader);
+      if (problem) return problem;
       const runKey = "run:" + owner + ":" + day;
       const key = "cases:" + day;
       // One round trip for both counters, always in member/workspace order.
       // Don't insert a first reservation larger than the workspace limit.
       const reservations = [{ key: runKey, used: 1 }];
-      if (dataset.n <= max.cases) reservations.push({ key, used: dataset.n });
+      if (dataset.total <= max.cases)
+        reservations.push({ key, used: dataset.total });
       const reserved = await tx
         .insert(usage)
         .values(reservations)
@@ -607,12 +633,14 @@ export async function admitRun(
       if (!reserved.some((row) => row.key === key)) {
         const [row] = await tx.select().from(usage).where(eq(usage.key, key));
         throw new Capacity(
-          caseProblem(balance(max.cases, row?.used ?? 0), dataset.n),
+          caseProblem(balance(max.cases, row?.used ?? 0), dataset.total),
         );
       }
       await tx
         .insert(runs)
-        .values({ ...r, owner, status: queueStatus(r, "queued") });
+        .values({ ...r, owner, status: queueStatus(r, "queued") })
+        // Delivered only on commit. Send no user, run or dataset data.
+        .returning({ wake: sql`pg_notify(${runChannel}, '')` });
       return null;
     });
   } catch (e) {

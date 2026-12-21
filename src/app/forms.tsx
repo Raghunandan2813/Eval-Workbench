@@ -38,6 +38,7 @@ export function RunProgress({
   status,
   count,
   total,
+  perRequest,
   errors,
   children,
 }: {
@@ -45,14 +46,18 @@ export function RunProgress({
   status: string;
   count: number;
   total: number;
+  perRequest: number;
   errors: number;
   children: React.ReactNode;
 }) {
   const router = useRouter();
   const [label, setLabel] = useState(status);
+  const finalGroup = perRequest > 1 && total - count <= perRequest;
   useEffect(() => {
-    return watchRun(runId, { status, count }, setLabel, () => router.refresh());
-  }, [router, runId, status, count]);
+    return watchRun(runId, { status, count, finalGroup }, setLabel, () =>
+      router.refresh(),
+    );
+  }, [router, runId, status, count, finalGroup]);
   return (
     <>
       {label === "queued" && children}

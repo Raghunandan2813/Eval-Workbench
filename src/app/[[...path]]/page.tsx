@@ -514,6 +514,7 @@ export default async function Page({
               status={r.status}
               count={s.completed}
               total={total}
+              perRequest={perRequest}
               errors={s.errors}
             >
               <p className="mt-4">

@@ -124,7 +124,8 @@ The first target is 1,000 registered accounts. Actual capacity depends on simult
 | MODEL_CALLS_PER_MINUTE | 8 | Groq calls per minute including retries, also the default for Gemini |
 | GEMINI_CALLS_PER_MINUTE | inherits MODEL_CALLS_PER_MINUTE | Gemini Flash-Lite calls including retries |
 | GEMINI_DECISION_CALLS_PER_MINUTE | inherits GEMINI_CALLS_PER_MINUTE | Optional separate Decisions API request limit including retries |
-| WORKER_CONCURRENCY | 2 | Maximum concurrent model calls per process, up to 32 |
+| WORKER_CONCURRENCY | 2 | Maximum simultaneous model calls across all runs per worker process, up to 32 |
+| WORKER_LISTEN_URL | unset | Optional worker-only secret for a persistent PostgreSQL notification connection |
 
 At 20 cases per run the default global cap admits 500 runs per day. For 1,000 people running 20 cases twice daily, plan for 40,000 cases per day. Evenly spread over eight hours, independent mode requires at least 84 requests per minute plus headroom. Check [Groq limits](https://console.groq.com/settings/limits) and [Gemini limits](https://ai.google.dev/gemini-api/docs/rate-limits) including tokens, daily budgets and model-specific limits before raising caps. The case cap counts submissions. A restarted worker may repeat an interrupted provider call. These settings do not cap billed currency.
 
@@ -142,11 +143,20 @@ HTTP 429, 498 and 503 responses pause the affected model across workers for the 
 
 Overall pass rate counts every processed case. Answer accuracy counts only graded responses. A high accuracy with many request errors says little about the ungraded cases.
 
-The latency column measures the provider request. Time from **Start run** to visible results also includes accepting the run, waiting for a worker, saving answers and refreshing the page. An idle worker checks the database with one read and waits 650–900 ms between checks, or 250–450 ms for 20 seconds after activity. A visible run page starts checking for the first result after 650–850 ms and slows down when nothing changes. Hidden tabs pause checks and check immediately when reopened. Deploy the web app and worker together to pick up both changes. No new settings or migration are needed for this timing change.
+### Parallel runs and latency
+
+Each worker can evaluate several users at once. The scheduler selects one eligible batch per owner per process and divides available call slots across those batches. A job that needs fewer slots immediately releases the rest. If two users each submit one short grouped run, the default two slots can handle both together. A single independent run can use all available slots. Already running requests finish before their slots can be reassigned.
+
+When work is waiting, the scheduler adds five seconds to the ordering time for datasets over 50 rows. This lets short jobs go first when they arrive together while preserving the place of older large jobs. It never sleeps for that preference. Every claim rechecks the lease, provider cooldown and minute allowance. Increasing concurrency can increase burst traffic and token use. Check provider quotas before changing it, especially when several keys share one provider project.
+
+Use the existing `DATABASE_URL` for queries. To wake the worker when a run is accepted, set `WORKER_LISTEN_URL` on the worker to a [direct or session-mode connection](https://supabase.com/docs/guides/database/connecting-to-postgres) to the same database. The worker skips port 6543, the transaction pooler. Allow one additional persistent connection per worker. The web app issues an empty [PostgreSQL notification](https://www.postgresql.org/docs/current/sql-notify.html) on commit. Jobs stay in the runs table. Polling handles missing notifications, unavailable listeners and scheduled retries. Deploy the web app and worker together. No migration or new setting is required for parallel runs.
+
+The latency column measures the provider request. Time from **Start run** to visible results also includes accepting the run, waiting for a worker, saving answers and refreshing the page. An idle worker waits 650–900 ms between fallback checks, or 250–450 ms during activity and for 20 seconds afterward. A visible run page starts checking for the first result after 650–850 ms and slows down when nothing changes. When the remaining rows could fit in one group, the page resumes quick checks unless a retry is pending. Hidden tabs pause checks and check immediately when reopened.
 
 ## Checks
 
 - `npm test` runs parser, grading, comparison and embedded Postgres integration tests.
+- `node --import tsx tests/worker-scheduler.mjs` compares 1, 2 and 10 call slots for ten queued owners. It also tests a running worker with notifications and datasets of 1–2,000 rows. Each simulated provider request takes 485 ms. Times cover picking up queued work and saving all results. The mixed test also includes submitting the runs. These tests share the [local PostgreSQL fixture](docs/load-test.md), so run them one at a time.
 - `node --import tsx tests/queue-contention.mjs` submits 200 runs for 100 synthetic owners, checks daily and per-minute quotas across competing claims, and races two writes for each batch. It uses the [local PostgreSQL fixture](docs/load-test.md) and makes no model calls.
 - `npm run test:scale` creates a temporary in-memory PostgreSQL database with 1,000 owners, 2,000 runs and 40,000 results. It verifies 1,000 sequential dashboard queries. It does not simulate concurrent browsers, real auth or model requests.
 - `npm run test:activity` exercises sign-in, CSV upload and private dataset reads for 1,000 simultaneous synthetic users. `npm run test:activity:10k` runs a separate overload check. See the [local prerequisites, results and interpretation](docs/load-test.md) before running either command.
@@ -184,7 +194,7 @@ Under **New run → Evaluation mode**, **Independent** is the default. Each ques
 
 Choose **Grouped** for short, trusted lookups, calculations and labels. WorkBench sends up to 20 inputs from the same run in one request. A worker can send up to two of these requests concurrently.
 
-Choose **Large group** for up to 500 short, trusted questions in a single request. One worker sends one large request at a time. It splits encoded prompts above 128,000 bytes for Gemini or 90,000 bytes for Groq. These are WorkBench limits. Check the token allowance on the provider account before trying a large group. At 8,000 tokens per minute, start with the 20-question option. Requests of more than 20 questions have a 180-second timeout and allow up to 24,000 output tokens. All other requests keep the 20-second timeout. Fewer requests can still take longer or cost more, especially if the provider truncates a response.
+Choose **Large group** for up to 500 short, trusted text questions in a single request. Each run sends one large request at a time. It splits encoded prompts above 128,000 bytes for Gemini or 90,000 bytes for Groq. These are WorkBench limits. Check the token allowance on the provider account before trying a large group. At 8,000 tokens per minute, start with the 20-question option. Requests of more than 20 questions have a 180-second timeout and allow up to 24,000 output tokens. All other requests keep the 20-second timeout. Fewer requests can still take longer or cost more, especially if the provider truncates a response.
 
 In both grouped modes the model sees the questions together, which can change its answers. Compare prompts using the same mode. Expected answers stay in WorkBench. It matches replies by ID and grades each row separately. Missing or ambiguous answers from a large group get retried in groups of up to 20, then 5. A malformed response can require retrying the entire group. Each call consumes request quota. All rows count against the daily case budget. Each row shows the latency of its request and a share of its reported token counts.
 

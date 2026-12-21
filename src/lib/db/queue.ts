@@ -56,22 +56,47 @@ function eligibility() {
   return { ready, rpm };
 }
 
-// While idle, pay for one indexed read instead of opening and committing
-// an empty transaction. Only claim() can lock a run or spend a minute slot.
+// Readiness never locks a run or spends a minute slot.
 export async function hasReadyRun(conn: Database) {
+  return (await readyRuns(conn, 1, [])).length > 0;
+}
+
+export type Candidate = { id: string; owner: string };
+
+// Plan several claims with one read. A short upload can pass a large one
+// by at most five seconds of queue age. Probe the indexed 51st position
+// instead of counting every row or loading any question text.
+export async function readyRuns(conn: Database, free: number, busy: string[]) {
   const { ready } = eligibility();
-  const found = await rows(
+  const exclude = busy.length
+    ? sql`and ${runs.owner} not in (${sql.join(
+        busy.map((id) => sql`${id}`),
+        sql`,`,
+      )})`
+    : sql``;
+  return rows<Candidate>(
     conn,
-    sql`select 1 from ${runs}
-    left join ${usage} on ${usage.key} = ${minuteKey}
-    where ${ready} limit 1`,
+    sql`
+    with eligible as (
+      select ${runs.id} as id, ${runs.owner} as owner, ${runs.createdAt} as created,
+        ${runs.due} + case when exists (
+          select 1 from ${cases} where ${cases.datasetId} = ${runs.datasetId}
+            and ${cases.position} >= ${BATCH_SIZE}
+        ) then interval '5 seconds' else interval '0 seconds' end as priority
+      from ${runs} left join ${usage} on ${usage.key} = ${minuteKey}
+      where ${ready} ${exclude}
+    ), heads as (
+      select distinct on (owner) id, owner, priority, created
+      from eligible order by owner, priority, created, id
+    )
+    select id, owner from heads order by priority, created, id limit ${free}
+  `,
   );
-  return found.length > 0;
 }
 
 // One short transaction claims a bounded group. A shared lease keeps other
 // replicas out of the same run until completion or crash recovery.
-export async function claim(conn: Database, width = 1) {
+export async function claim(conn: Database, width = 1, target?: Candidate) {
   if (!Number.isInteger(width) || width < 1 || width > MAX_PARALLEL)
     throw Error("Invalid claim width");
   const { ready, rpm: maxRpm } = eligibility();
@@ -86,7 +111,15 @@ export async function claim(conn: Database, width = 1) {
       })
       .from(runs)
       .leftJoin(usage, eq(usage.key, minuteKey))
-      .where(ready)
+      // A plan is only a hint. Recheck eligibility and ownership under
+      // the same lock as a normal claim, including after a replica wins.
+      .where(
+        and(
+          ready,
+          target && eq(runs.id, target.id),
+          target && eq(runs.owner, target.owner),
+        ),
+      )
       .orderBy(asc(runs.due), asc(runs.createdAt))
       .limit(1)
       .for("update", { of: runs, skipLocked: true });
@@ -324,6 +357,10 @@ export async function finish(
 export async function step(conn: Database, infer = evaluate, width = 1) {
   const job = await claim(conn, width);
   if (!job) return false;
+  return processJob(conn, job, infer);
+}
+
+export async function processJob(conn: Database, job: Job, infer = evaluate) {
   // Resolve once per group outside the lease transaction. Never attach a
   // plaintext key to a run, job, result, or any object sent to the browser.
   const { owner, model, providerKeyId } = job.run;

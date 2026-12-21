@@ -4,7 +4,7 @@ type Progress = { status: string; count: number };
 // then back off while the worker is busy or the provider is throttling.
 export function watchRun(
   runId: string,
-  initial: Progress,
+  initial: Progress & { finalGroup?: boolean },
   onStatus: (status: string) => void,
   refresh: () => void,
 ) {
@@ -16,7 +16,10 @@ export function watchRun(
 
   function schedule(refreshing = false) {
     if (disposed || document.visibilityState !== "visible") return;
-    const quick = initial.count === 0 && status !== "retrying";
+    // A second batch can finish while the first page of answers renders.
+    // Keep the quick checks bounded for long-running or throttled requests.
+    const quick =
+      (initial.count === 0 || initial.finalGroup) && status !== "retrying";
     const delay = quick ? [650, 850, 1400, 2500, 4000][checks++] : undefined;
     // A slow or interrupted page refresh must not stop updates forever.
     const ms = refreshing
