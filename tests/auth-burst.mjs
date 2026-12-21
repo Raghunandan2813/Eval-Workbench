@@ -485,6 +485,36 @@ async function exercise({ apps, dispatch, sql, auth }) {
       phone = person(warmFirst + 3, "127.20.1.5"),
       stranger = person(0, "127.20.1.6");
     await ready([w1, w2, other, w4, phone, stranger]);
+    // Exercise the actual Supabase client, including errors without a code.
+    // Only the safe message should cross the server action boundary.
+    for (const [status, code, expected] of [
+      [401, undefined, "denied access"],
+      [500, "unexpected_failure", "service error"],
+      [422, "captcha_failed", "security check"],
+      [403, "email_address_not_authorized", "Email delivery is restricted"],
+      [429, "over_email_send_rate_limit", "email limit has been reached"],
+    ]) {
+      const email = `error-${status}@example.invalid`;
+      auth.signupFailures.set(email, [status, code, "private-provider-detail"]);
+      const res = await call(
+        stranger,
+        "/create-account",
+        register(email, "test-failure-password"),
+      );
+      assert.equal(res.status, 200);
+      assert.ok(
+        res.html.includes(expected),
+        `Missing sign-up guidance for ${status}`,
+      );
+      assert.doesNotMatch(
+        res.html,
+        /private-provider-detail|test-failure-password/,
+      );
+      assert.ok(
+        !stranger.jar.has("ew-session") && !stranger.jar.has("ew-pkce-signup"),
+      );
+      assert.ok(!auth.confirmations.has(email));
+    }
     // Follow the actual forms without relying on a clicked submit button.
     // A returning email gets a new identity after its previous user is removed.
     {

@@ -24,6 +24,9 @@ export function keysEnabled() {
 }
 
 export function workspaceKey(provider: Provider) {
+  // Keep the web form and server action in sync with personal-only workers.
+  const scope = process.env.WORKER_SCOPE?.trim();
+  if (scope && scope !== "all") return null;
   return (
     (provider === "groq"
       ? process.env.GROQ_API_KEY

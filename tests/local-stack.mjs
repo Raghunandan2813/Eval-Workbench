@@ -16,6 +16,7 @@ export async function withLocalStack(
   exercise,
   {
     allowQueue = false,
+    monitorToken = "",
     keySecret = "",
     // Web processes behind the proxy, on ports 3121, 3122 and up.
     instances = 2,
@@ -79,11 +80,13 @@ export async function withLocalStack(
         SUPABASE_SECRET_KEY: forwarding ? "sb_secret_local_fixture" : "",
         SITE_URL: "",
         DATABASE_URL: url,
+        WORKER_SCOPE: "all",
+        WORKER_MONITOR_TOKEN: monitorToken,
         LOCAL_DEMO: "",
         DAILY_UPLOAD_LIMIT: "20",
         NO_PROXY: host,
         // No inference worker is started. Only enable the web enqueue form
-        // when the caller supplies an in-process fake worker for its test.
+        // when the caller supplies a simulated provider for its test.
         GROQ_API_KEY: allowQueue ? "local-placeholder" : "",
         GEMINI_API_KEY: allowQueue ? "local-placeholder" : "",
         GEMINI_CALLS_PER_MINUTE: "8",
@@ -134,7 +137,7 @@ export async function withLocalStack(
       );
       await ready(proxy, address);
       const [a, b] = apps;
-      return await exercise({ a, b, apps, stop, dispatch, sql, auth });
+      return await exercise({ a, b, apps, stop, dispatch, sql, auth, url });
     } finally {
       for (const child of children.reverse()) await stop(child);
       for (const server of servers) {

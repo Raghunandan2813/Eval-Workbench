@@ -57,6 +57,30 @@ test("short jobs get a bounded head start, busy owners wait and stale plans cann
   assert.deepEqual(await readyRuns(conn, 10, []), []);
 });
 
+test("personal workers skip workspace jobs at both planning and claim time", async (t) => {
+  const { pg, conn } = await fixture();
+  t.after(() => pg.close());
+  assert.ok(await insertDataset("a", dataset("shared", 1), conn));
+  assert.equal(await admitRun("a", run("workspace", "shared"), conn), null);
+  assert.equal(await admitRun("a", run("personal", "shared"), conn), null);
+  // A removed key still leaves its immutable version on the run.
+  await pg.exec(`
+    update runs set due=now() - interval '5 seconds' where id='workspace';
+    update runs set provider_key_id='removed-key' where id='personal';
+  `);
+  const [workspace] = await readyRuns(conn, 2, []);
+  assert.equal(workspace.id, "workspace");
+  const [personal] = await readyRuns(conn, 2, [], "personal");
+  assert.equal(personal.id, "personal");
+  assert.equal(await claim(conn, 1, workspace, "personal"), null);
+  assert.equal(
+    (await claim(conn, 1, personal, "personal"))?.run.id,
+    "personal",
+  );
+  assert.deepEqual(await readyRuns(conn, 2, [], "personal"), []);
+  assert.equal((await claim(conn, 1, workspace))?.run.id, "workspace");
+});
+
 test("a slow call releases spare capacity, and shutdown drains only claimed work", async (t) => {
   const { pg, conn } = await fixture();
   t.after(() => pg.close());

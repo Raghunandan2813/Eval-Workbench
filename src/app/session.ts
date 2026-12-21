@@ -184,7 +184,25 @@ function signUpProblem(error: AuthError) {
     return "The email limit has been reached. Check your inbox for a recent confirmation link or try again later.";
   if (busy(error))
     return "Too many sign-ups right now. Try again in a few minutes.";
-  return "Unable to create the account right now. Try again later.";
+  if (error.code === "captcha_failed")
+    return "The sign-up security check failed. Contact the workspace administrator.";
+  // The gateway can reject a request before Auth assigns an error code.
+  // Never echo provider messages, which can include private information.
+  const status = error.status;
+  if (status === 401 || status === 403)
+    return `The sign-up service denied access (HTTP ${status}). Contact the workspace administrator.`;
+  if (status === 404)
+    return "The sign-up service could not be found (HTTP 404). Contact the workspace administrator.";
+  if (status === 0)
+    return "We lost contact with the sign-up service. Check your inbox before trying again.";
+  if (
+    typeof status === "number" &&
+    Number.isInteger(status) &&
+    status >= 500 &&
+    status <= 599
+  )
+    return `A service error interrupted sign-up (HTTP ${status}). Check your inbox before trying again. If this continues, contact the workspace administrator.`;
+  return "We could not confirm your sign-up. Check your inbox. If no email arrives, contact the workspace administrator.";
 }
 
 // Google decides whether this is a new account or a returning one.

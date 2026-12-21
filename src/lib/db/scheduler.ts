@@ -3,8 +3,16 @@ import { setTimeout as wait } from "node:timers/promises";
 import { MAX_PARALLEL } from "../limits";
 import type { evaluate } from "../runner";
 import type { Database } from "./store";
-import { claim, processJob, readyRuns, type Candidate } from "./queue";
+import {
+  claim,
+  processJob,
+  readyRuns,
+  type Candidate,
+  type WorkerScope,
+} from "./queue";
 import { runChannel } from "./queue-status";
+import { recordScan } from "./worker-health";
+import { createQuestionCache } from "./question-cache";
 
 // One waiter per process, even with many active calls. Keep a signal that
 // arrives between the queue read and sleep, and coalesce bursts of signals.
@@ -57,12 +65,13 @@ type Options = {
   width: number;
   signal: AbortSignal;
   listenUrl?: string;
+  scope?: WorkerScope;
   infer?: typeof evaluate;
 };
 
 export async function runWorker(
   conn: Database,
-  { width, signal, listenUrl, infer }: Options,
+  { width, signal, listenUrl, scope, infer }: Options,
 ) {
   if (!Number.isInteger(width) || width < 1 || width > MAX_PARALLEL)
     throw Error("Invalid worker concurrency");
@@ -71,12 +80,15 @@ export async function runWorker(
   const listener = listen(listenUrl, wake);
   signal.addEventListener("abort", wake);
   const active = new Map<string, Promise<void>>();
+  const cache = createQuestionCache();
   let occupied = 0;
   let activeUntil = 0;
+  let nextPulse = 0;
+  let pulse: Promise<void> | undefined;
 
   async function dispatch(target: Candidate, slots: number) {
     try {
-      const job = await claim(conn, slots, target);
+      const job = await claim(conn, slots, target, scope, cache);
       if (!job) {
         // Another replica claimed this run or spent the last minute slot.
         await wait(50 + Math.random() * 100);
@@ -89,7 +101,7 @@ export async function runWorker(
         slots = job.sizes.length;
         wake();
       }
-      await processJob(conn, job, infer);
+      await processJob(conn, job, infer, cache);
     } catch {
       // A failed lease can be recovered. Leave other batches running.
       await wait(1000);
@@ -110,13 +122,24 @@ export async function runWorker(
       }
       let plan: Candidate[];
       try {
-        plan = await readyRuns(conn, free, [...active.keys()]);
+        plan = await readyRuns(conn, free, [...active.keys()], scope);
       } catch {
         // A database outage must not create a hot retry loop.
         await wait(5000, undefined, { signal }).catch(() => {});
         continue;
       }
       if (signal.aborted) break;
+      // Only signal readiness after a successful queue scan. A slow or
+      // failed health write must never hold up claims or create a backlog.
+      if (!pulse && performance.now() >= nextPulse) {
+        cache?.expire();
+        nextPulse = performance.now() + 30_000;
+        pulse = recordScan(conn, scope ?? "all")
+          .catch(() => {})
+          .finally(() => {
+            pulse = undefined;
+          });
+      }
       if (!plan.length) {
         await sleep(
           active.size || Date.now() < activeUntil
@@ -137,6 +160,7 @@ export async function runWorker(
   } finally {
     signal.removeEventListener("abort", wake);
     await Promise.allSettled(active.values());
+    await pulse;
     await listener?.end({ timeout: 1 });
   }
 }

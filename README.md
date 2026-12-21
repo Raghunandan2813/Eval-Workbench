@@ -1,5 +1,7 @@
 # Eval Workbench
 
+For the 500-account launch, see the [V1.1 deployment guide](docs/v1.1-release.md) for the background worker, personal keys, question caching, local tests, monitoring and rollback.
+
 Compare prompts and models across the same dataset. The 20 built-in support tickets and three simulated runs are shared examples. Compare Sample 2 with Sample 3 to see four fixes, one regression and fifteen unchanged cases.
 
 ## Local demo

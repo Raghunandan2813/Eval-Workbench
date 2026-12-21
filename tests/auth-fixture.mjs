@@ -18,6 +18,7 @@ export function createAuthFixture(total, { providerLimits = false } = {}) {
   // The latest reset email for each address: the PKCE link and the token hash.
   const outbox = new Map();
   const confirmations = new Map();
+  const signupFailures = new Map();
   const stats = {
     passwordChecks: new Map(),
     logouts: [],
@@ -256,6 +257,8 @@ export function createAuthFixture(total, { providerLimits = false } = {}) {
       case "POST /auth/v1/signup": {
         if (limited(req, "email")) return tooMany();
         const input = await body(req);
+        const failure = signupFailures.get(input.email);
+        if (failure) return fail(...failure);
         const n = /^new-([1-9]\d*)@example\.invalid$/.exec(
           input.email ?? "",
         )?.[1];
@@ -385,5 +388,13 @@ export function createAuthFixture(total, { providerLimits = false } = {}) {
     }
     fail(404, "not_found", "Not found");
   }
-  return { handle, outbox, stats, find, confirmations, removeRegistration };
+  return {
+    handle,
+    outbox,
+    stats,
+    find,
+    confirmations,
+    removeRegistration,
+    signupFailures,
+  };
 }
