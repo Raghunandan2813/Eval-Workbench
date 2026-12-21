@@ -4,6 +4,7 @@ import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { type SQL, eq, sql, and, inArray, desc, count } from "drizzle-orm";
 import {
+  existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -21,14 +22,18 @@ import {
   type Run,
 } from "./schema";
 import { demo, samples } from "../demo";
+import { importStatement } from "./imports";
+import { decisionLabels, readDecision, type Decision } from "../decisions";
 import {
   completedStatuses,
   displayStatus,
+  runChannel,
   statusMode,
   queueStatus,
 } from "./queue-status";
 import {
   compare as compareRuns,
+  decisionModel,
   countChanges,
   providerFor,
   totalsFor,
@@ -36,6 +41,7 @@ import {
 } from "../eval";
 import {
   BATCH_SIZE,
+  CASE_RANGE,
   DEFAULT_DAILY_CASES,
   DEFAULT_RPM,
   MAX_CASES,
@@ -103,56 +109,84 @@ export async function getDataset(
     .from(datasets)
     .where(and(eq(datasets.id, id), eq(datasets.owner, owner)));
   if (!d) return;
+  const { pending, ...record } = d;
   return {
-    ...d,
-    cases: await conn
-      .select()
-      .from(cases)
-      .where(eq(cases.datasetId, d.id))
-      .orderBy(cases.position)
-      .limit(MAX_CASES + 1),
+    ...record,
+    cases: pending
+      ? pending.map(([input, expected], position) => ({
+          id: d.id + ":" + position,
+          datasetId: d.id,
+          input,
+          expected,
+          position,
+        }))
+      : await conn
+          .select()
+          .from(cases)
+          .where(eq(cases.datasetId, d.id))
+          .orderBy(cases.position)
+          .limit(MAX_CASES + 1),
   };
 }
-// Validate the entire dataset at launch without transferring all the questions
-// from Postgres to the web server. The worker reads the inputs as it needs them.
+function summaryFields(labels?: string[]) {
+  return {
+    total: count(),
+    missing: sql<boolean>`bool_or(coalesce(${cases.expected}, '') ~ '^[[:space:]]*$')`,
+    incompatible: labels
+      ? sql<boolean>`bool_or(lower(trim(coalesce(${cases.expected},''))) not in (${sql.join(
+          labels.map((label) => sql`lower(${label}::text)`),
+          sql`,`,
+        )}))`
+      : sql<boolean>`false`,
+  };
+}
+
+export function inputProblem(
+  summary: { total: number; missing: boolean; incompatible: boolean },
+  decision: Decision | null,
+  grader: string,
+) {
+  if (!summary.total || summary.total > MAX_CASES)
+    return `Select a dataset with ${CASE_RANGE} cases.`;
+  if (summary.incompatible)
+    return decision?.type === "noul"
+      ? "Every expected answer must be Yes or No. Use Flash-Lite for mixed or open-ended questions."
+      : "Every expected answer must match one of the listed choices. Use Flash-Lite for open-ended answers.";
+  if (!decision && grader !== "json_valid" && summary.missing)
+    return "Missing expected answers. Choose Valid JSON or upload expected answers.";
+  return null;
+}
+
 export async function runInputs(
   owner: string,
   id: string,
   conn = db,
   labels?: string[],
 ) {
-  if (!conn || id === demo.id) {
-    const dataset = await getDataset(owner, id, conn);
-    const items = dataset?.cases ?? [];
-    return {
-      total: items.length,
-      missing: items.some((c) => !c.expected?.trim()),
-      incompatible: labels
-        ? items.some(
-            (c) =>
-              !labels.some(
-                (l) => l.toLowerCase() === c.expected?.trim().toLowerCase(),
-              ),
-          )
-        : false,
-      items,
-    };
+  if (conn && id !== demo.id) {
+    const [summary] = await conn
+      .select(summaryFields(labels))
+      .from(datasets)
+      .innerJoin(cases, eq(cases.datasetId, datasets.id))
+      .where(and(eq(datasets.owner, owner), eq(datasets.id, id)));
+    if (summary.total) return { ...summary, items: [] };
   }
-  const [summary] = await conn
-    .select({
-      total: count(),
-      missing: sql<boolean>`bool_or(coalesce(${cases.expected}, '') ~ '^[[:space:]]*$')`,
-      incompatible: labels
-        ? sql<boolean>`bool_or(lower(trim(coalesce(${cases.expected},''))) not in (${sql.join(
-            labels.map((label) => sql`lower(${label}::text)`),
-            sql`,`,
-          )}))`
-        : sql<boolean>`false`,
-    })
-    .from(datasets)
-    .innerJoin(cases, eq(cases.datasetId, datasets.id))
-    .where(and(eq(datasets.owner, owner), eq(datasets.id, id)));
-  return { ...summary, items: [] };
+  // File-only data, samples and a just-accepted import.
+  const dataset = await getDataset(owner, id, conn);
+  const items = dataset?.cases ?? [];
+  return {
+    total: items.length,
+    missing: items.some((c) => !c.expected?.trim()),
+    incompatible: labels
+      ? items.some(
+          (c) =>
+            !labels.some(
+              (l) => l.toLowerCase() === c.expected?.trim().toLowerCase(),
+            ),
+        )
+      : false,
+    items: conn && id !== demo.id ? [] : items,
+  };
 }
 type View = {
   section: string;
@@ -218,14 +252,21 @@ export async function workspace(owner: string, v: View, conn = db) {
       conn,
       sql`
       select d.id, d.name, to_json(d.created_at) as "createdAt",
-        (select count(*)::int from cases where dataset_id = d.id) as "caseCount",
-        array_to_json(array(
+        coalesce(jsonb_array_length(d.pending_cases),
+          (select count(*)::int from cases where dataset_id = d.id)) as "caseCount",
+        case when d.pending_cases is not null then array_to_json(array(
+          select json_build_object(
+            'id', d.id || ':' || (ord - 1), 'datasetId', d.id, 'position', ord - 1,
+            'input', item->>0, 'expected', item->>1
+          ) from jsonb_array_elements(d.pending_cases) with ordinality as pending(item, ord)
+          order by ord limit ${BATCH_SIZE} offset ${caseOffset}
+        )) else array_to_json(array(
           select json_build_object(
             'id', id, 'datasetId', dataset_id, 'position', position,
             'input', input, 'expected', expected
           ) from cases where dataset_id = d.id
           order by position limit ${BATCH_SIZE} offset ${caseOffset}
-        )) as cases
+        )) end as cases
       from datasets d where d.id = ${id} and d.owner_id = ${owner}`,
     );
     return { ...empty, ds };
@@ -348,7 +389,7 @@ export async function workspace(owner: string, v: View, conn = db) {
       )
     ),
     selected_sets as (
-      select d.id, d.name, d.created_at from datasets d
+      select d.id, d.name, d.created_at, jsonb_array_length(d.pending_cases) as pending_count from datasets d
       where d.owner_id = ${owner} and d.id in (
         (select id from recent_sets order by created_at desc, id desc limit ${setLimit})
         union select dataset_id from selected_runs
@@ -384,7 +425,7 @@ export async function workspace(owner: string, v: View, conn = db) {
       array_to_json(array(
         select json_build_object(
           'id', d.id, 'name', d.name, 'createdAt', d.created_at,
-          'caseCount', (select count(*) from cases where dataset_id = d.id),
+          'caseCount', coalesce(d.pending_count, (select count(*) from cases where dataset_id = d.id)),
           'runCount', (select count(*) from runs where owner_id = ${owner} and dataset_id = d.id),
           'cases', array(
             select json_build_object(
@@ -486,6 +527,61 @@ export async function dailyQuota(
     uploads: balance(max.uploads, uploads),
   };
 }
+type UploadInfo = Pick<Dataset, "id" | "createdAt" | "name">;
+
+export async function storeUpload(
+  owner: string,
+  d: UploadInfo,
+  items: Pick<Dataset["cases"][number], "input" | "expected">[],
+  conn = db,
+  access?: Access,
+) {
+  if (
+    !items.length ||
+    items.length > MAX_CASES ||
+    (access && (access.role !== "member" || access.uploads === 0))
+  )
+    return false;
+  let saved: boolean;
+  try {
+    if (conn && items.length > 500) {
+      const data = JSON.stringify(
+        items.map(({ input, expected }) => [input, expected]),
+      );
+      saved = await persistDataset(owner, d, conn, access, data, true);
+    } else {
+      saved = await insertDataset(
+        owner,
+        {
+          ...d,
+          cases: items.map((item, position) => ({
+            ...item,
+            position,
+            datasetId: d.id,
+            id: d.id + ":" + position,
+          })),
+        },
+        conn,
+        access,
+      );
+    }
+  } catch (error) {
+    // The primary key protects simultaneous retries. A conflict rolls
+    // back this whole statement, including any upload allowance.
+    const e = error as { code?: string; cause?: { code?: string } };
+    if ((e.code ?? e.cause?.code) !== "23505") throw error;
+    saved = false;
+  }
+  if (saved || !conn) return saved;
+  // Another request may have committed after our snapshot or used the
+  // last daily slot. Only ever return an upload belonging to this owner.
+  const [existing] = await conn
+    .select({ id: datasets.id })
+    .from(datasets)
+    .where(and(eq(datasets.id, d.id), eq(datasets.owner, owner)));
+  return !!existing;
+}
+
 export async function insertDataset(
   owner: string,
   d: Dataset,
@@ -497,47 +593,69 @@ export async function insertDataset(
   if (!d.cases.length || d.cases.length > MAX_CASES) return false;
   if (!conn) {
     localOnly(owner);
+    if (existsSync(".local/" + d.id + ".json")) return true;
     save(d);
     return true;
   }
+  const data = JSON.stringify(d.cases, ["id", "position", "input", "expected"]);
+  return persistDataset(owner, d, conn, access, data, false);
+}
+
+async function persistDataset(
+  owner: string,
+  d: UploadInfo,
+  conn: Database,
+  access: Access | undefined,
+  data: string,
+  staged: boolean,
+) {
+  if (access && (access.role !== "member" || access.uploads === 0))
+    return false;
   const max = allowances(access).uploads;
   if (max < 1) return false;
   const key = "upload:" + owner + ":" + d.createdAt.slice(0, 10);
   // One statement is atomic. If the daily allowance is exhausted, allowed
   // returns no row and neither insert runs. A bad case rolls everything back.
   // Bind one JSON value instead of building thousands of SQL parameters.
-  const data = JSON.stringify(d.cases, ["id", "position", "input", "expected"]);
-  const saved = await rows<{ id: string }>(
-    conn,
-    sql`
-    with allowed as (
-      insert into usage_limits as u ("key", used) values (${key}, 1)
-      on conflict ("key") do update set used = u.used + 1
-        where u.used < ${max}
-      returning "key"
-    ), saved as (
-      insert into datasets (id, owner_id, name, created_at)
-      select ${d.id}, ${owner}, ${d.name}, ${d.createdAt}::timestamptz from allowed
-      returning id
-    ), added as (
+  const addCases = staged
+    ? sql``
+    : sql`, added as (
       insert into cases (id, dataset_id, position, input, expected)
       select c.id, saved.id, c.position, c.input, c.expected from saved
       cross join json_to_recordset(${data}::json)
         as c(id text, "position" integer, input text, expected text)
-    )
+    )`;
+  const saved = await rows<{ id: string }>(
+    conn,
+    sql`
+    with existing as (
+      select id from datasets where id = ${d.id} and owner_id = ${owner}
+    ), allowed as (
+      insert into usage_limits as u ("key", used)
+      select ${key}, 1 where not exists (select 1 from existing)
+      on conflict ("key") do update set used = u.used + 1
+        where u.used < ${max}
+      returning "key"
+    ), saved as (
+      insert into datasets (id, owner_id, name, created_at, pending_cases)
+      select ${d.id}, ${owner}, ${d.name}, ${d.createdAt}::timestamptz,
+        ${staged ? sql`${data}::jsonb` : sql`null`} from allowed
+      returning id
+    ) ${addCases}
     select id from saved`,
   );
   return saved.length === 1;
 }
 class Capacity extends Error {}
+export const replayed = Symbol("replayed");
 // A quota denial throws inside the transaction so previous reservations
 // roll back. Only the safe, actionable explanation leaves this function.
-export async function admitRun(
+export async function submitRun(
   owner: string,
   r: Run,
   conn = db,
   access?: Access,
-): Promise<string | null> {
+): Promise<string | null | typeof replayed> {
   if (access && (access.role !== "member" || access.runs === 0))
     return "This account cannot start runs.";
   const max = allowances(access),
@@ -546,79 +664,119 @@ export async function admitRun(
     localOnly(owner);
     if (r.providerKeyId != null)
       return "Personal keys require a private account.";
+    if (existsSync(".local/" + r.id + ".json")) return replayed;
     if (localRunCount(day) >= max.runs) return runProblem(0);
     save(r);
     return null;
   }
+  const decision = r.model === decisionModel ? readDecision(r.prompt) : null;
+  if (r.model === decisionModel && !decision)
+    return "Check your decision type and criteria.";
   try {
-    return await conn.transaction(async (tx) => {
-      if (r.datasetId === demo.id) {
-        await tx
-          .insert(datasets)
-          .values({ ...demo, owner: "demo" })
-          .onConflictDoNothing();
-        await tx.insert(cases).values(demo.cases).onConflictDoNothing();
-      }
-      // Check ownership and size together. Hold the chosen key version
-      // through commit, without reading its encrypted value.
-      const [dataset] = await tx
-        .select({
-          n: sql<number>`(select count(*)::int from ${cases}
-            where ${cases.datasetId} = ${r.datasetId})`,
-          keyAvailable:
-            r.providerKeyId == null
-              ? sql<boolean>`true`
-              : sql<boolean>`exists (select 1 from ${providerKeys}
+    return await conn.transaction<string | null | typeof replayed>(
+      async (tx) => {
+        if (r.datasetId === demo.id) {
+          await tx
+            .insert(datasets)
+            .values({ ...demo, owner: "demo" })
+            .onConflictDoNothing();
+          await tx.insert(cases).values(demo.cases).onConflictDoNothing();
+        }
+        // One owner-scoped scan validates all labels and gives the exact
+        // reservation size. Lock the chosen key version through commit.
+        const inspect = () =>
+          tx
+            .select({
+              ...summaryFields(decision ? decisionLabels(decision) : undefined),
+              keyAvailable:
+                r.providerKeyId == null
+                  ? sql<boolean>`true`
+                  : sql<boolean>`exists (select 1 from ${providerKeys}
               where ${providerKeys.id} = ${r.providerKeyId}
               and ${providerKeys.owner} = ${owner}
               and ${providerKeys.provider} = ${providerFor(r.model)}
               for share)`,
-        })
-        .from(datasets)
-        .where(
-          and(
-            eq(datasets.id, r.datasetId),
-            eq(datasets.owner, r.datasetId === demo.id ? "demo" : owner),
-          ),
-        );
-      if (!dataset) return "This dataset is unavailable.";
-      if (!dataset.keyAvailable)
-        return "That personal key is unavailable. Refresh and choose a key again.";
-      if (!dataset.n || dataset.n > MAX_CASES)
-        return "Choose a valid, nonempty dataset.";
-      const runKey = "run:" + owner + ":" + day;
-      const key = "cases:" + day;
-      // One round trip for both counters, always in member/workspace order.
-      // Don't insert a first reservation larger than the workspace limit.
-      const reservations = [{ key: runKey, used: 1 }];
-      if (dataset.n <= max.cases) reservations.push({ key, used: dataset.n });
-      const reserved = await tx
-        .insert(usage)
-        .values(reservations)
-        .onConflictDoUpdate({
-          target: usage.key,
-          set: { used: sql`${usage.used} + excluded.used` },
-          setWhere: sql`${usage.used} + excluded.used <=
+            })
+            .from(datasets)
+            .innerJoin(cases, eq(cases.datasetId, datasets.id))
+            .where(
+              and(
+                eq(datasets.id, r.datasetId),
+                eq(datasets.owner, r.datasetId === demo.id ? "demo" : owner),
+              ),
+            );
+        let [dataset] = await inspect();
+        if (!dataset?.total) {
+          // A recent upload is immediately runnable even if the background
+          // worker has not reached it yet. Re-read after any competing import.
+          await tx.execute(importStatement({ owner, id: r.datasetId }));
+          [dataset] = await inspect();
+        }
+        if (!dataset?.total) return "This dataset is unavailable.";
+        if (!dataset.keyAvailable)
+          return "That personal key is unavailable. Refresh and choose a key again.";
+        const problem = inputProblem(dataset, decision, r.grader);
+        if (problem) return problem;
+        // The primary key serializes identical requests before either
+        // allowance is touched. Quota denial rolls back the job and NOTIFY.
+        const [added] = await tx
+          .insert(runs)
+          .values({ ...r, owner, status: queueStatus(r, "queued") })
+          .onConflictDoNothing({ target: runs.id })
+          .returning({ wake: sql`pg_notify(${runChannel}, '')` });
+        if (!added) {
+          const [existing] = await tx
+            .select()
+            .from(runs)
+            .where(and(eq(runs.id, r.id), eq(runs.owner, owner)));
+          if (
+            existing &&
+            existing.datasetId === r.datasetId &&
+            existing.prompt === r.prompt &&
+            existing.model === r.model &&
+            existing.grader === r.grader &&
+            existing.providerKeyId === (r.providerKeyId ?? null) &&
+            statusMode(existing.status) === (r.mode ?? statusMode(r.status))
+          )
+            return replayed;
+          return "This submission is unavailable. Open a new run form.";
+        }
+        const runKey = "run:" + owner + ":" + day;
+        const key = "cases:" + day;
+        // One round trip for both counters, always in member/workspace order.
+        // Don't insert a first reservation larger than the workspace limit.
+        const reservations = [{ key: runKey, used: 1 }];
+        if (dataset.total <= max.cases)
+          reservations.push({ key, used: dataset.total });
+        const reserved = await tx
+          .insert(usage)
+          .values(reservations)
+          .onConflictDoUpdate({
+            target: usage.key,
+            set: { used: sql`${usage.used} + excluded.used` },
+            setWhere: sql`${usage.used} + excluded.used <=
           case when ${usage.key} = ${runKey} then ${max.runs}::int else ${max.cases}::int end`,
-        })
-        .returning({ key: usage.key });
-      if (!reserved.some((row) => row.key === runKey))
-        throw new Capacity(runProblem(0));
-      if (!reserved.some((row) => row.key === key)) {
-        const [row] = await tx.select().from(usage).where(eq(usage.key, key));
-        throw new Capacity(
-          caseProblem(balance(max.cases, row?.used ?? 0), dataset.n),
-        );
-      }
-      await tx
-        .insert(runs)
-        .values({ ...r, owner, status: queueStatus(r, "queued") });
-      return null;
-    });
+          })
+          .returning({ key: usage.key });
+        if (!reserved.some((row) => row.key === runKey))
+          throw new Capacity(runProblem(0));
+        if (!reserved.some((row) => row.key === key)) {
+          const [row] = await tx.select().from(usage).where(eq(usage.key, key));
+          throw new Capacity(
+            caseProblem(balance(max.cases, row?.used ?? 0), dataset.total),
+          );
+        }
+        return null;
+      },
+    );
   } catch (e) {
     if (e instanceof Capacity) return e.message;
     throw e;
   }
+}
+export async function admitRun(...args: Parameters<typeof submitRun>) {
+  const result = await submitRun(...args);
+  return result === replayed ? null : result;
 }
 export async function startRun(...args: Parameters<typeof admitRun>) {
   return (await admitRun(...args)) === null;

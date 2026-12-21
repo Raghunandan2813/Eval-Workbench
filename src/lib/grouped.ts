@@ -49,7 +49,7 @@ function requestWidth(
   width: number,
   attempt: number,
 ) {
-  // Allow just one large response in flight per worker. Once requests
+  // Allow just one large response in flight per run. Once requests
   // shrink on retry, use the same parallelism as ordinary grouped runs.
   if (mode === "large" && !attempt) return 1;
   return groupLimit(mode) > 1 ? Math.min(width, 2) : width;

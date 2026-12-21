@@ -5,11 +5,13 @@ import {
   asc,
   inArray,
   isNull,
+  isNotNull,
   getTableColumns,
 } from "drizzle-orm";
 import { runs, results, cases, usage } from "./schema";
 import { providerRates, rows, type Database } from "./store";
 import { personalKey } from "./provider-keys";
+import type { QuestionCache } from "./question-cache";
 import { claimableStatuses, statusMode, queueStatus } from "./queue-status";
 import {
   providerFor,
@@ -41,11 +43,16 @@ const cooldownKey = sql<string>`case when ${runs.model} in (${geminiModel},${dec
   || 'resume:' || ${personalScope} || ${runs.model}`;
 const retryPrefix = (id: string) => "retry:" + id + ":";
 
-function eligibility() {
+export type WorkerScope = "all" | "personal";
+
+function eligibility(scope: WorkerScope = "all") {
   const rates = providerRates();
   const rpm = sql<number>`case when ${runs.model}=${decisionModel} then ${rates.decision}::int when ${runs.model}=${geminiModel} then ${rates.gemini}::int else ${rates.groq}::int end`;
   const ready = and(
     inArray(runs.status, claimableStatuses),
+    // A personal-key worker has no workspace credentials. Leave those
+    // jobs queued for a configured worker, even under a stale plan.
+    scope === "personal" ? isNotNull(runs.providerKeyId) : undefined,
     sql`${runs.due} <= now()`,
     sql`coalesce(${usage.used}, 0) < ${rpm}`,
     sql`not exists (
@@ -56,29 +63,66 @@ function eligibility() {
   return { ready, rpm };
 }
 
-// While idle, pay for one indexed read instead of opening and committing
-// an empty transaction. Only claim() can lock a run or spend a minute slot.
+// Readiness never locks a run or spends a minute slot.
 export async function hasReadyRun(conn: Database) {
-  const { ready } = eligibility();
-  const found = await rows(
+  return (await readyRuns(conn, 1, [])).length > 0;
+}
+
+export type Candidate = { id: string; owner: string };
+
+// Plan several claims with one read. A short upload can pass a large one
+// by at most five seconds of queue age. Probe the indexed 51st position
+// instead of counting every row or loading any question text.
+export async function readyRuns(
+  conn: Database,
+  free: number,
+  busy: string[],
+  scope?: WorkerScope,
+) {
+  const { ready } = eligibility(scope);
+  const exclude = busy.length
+    ? sql`and ${runs.owner} not in (${sql.join(
+        busy.map((id) => sql`${id}`),
+        sql`,`,
+      )})`
+    : sql``;
+  return rows<Candidate>(
     conn,
-    sql`select 1 from ${runs}
-    left join ${usage} on ${usage.key} = ${minuteKey}
-    where ${ready} limit 1`,
+    sql`
+    with eligible as (
+      select ${runs.id} as id, ${runs.owner} as owner, ${runs.createdAt} as created,
+        ${runs.due} + case when exists (
+          select 1 from ${cases} where ${cases.datasetId} = ${runs.datasetId}
+            and ${cases.position} >= ${BATCH_SIZE}
+        ) then interval '5 seconds' else interval '0 seconds' end as priority
+      from ${runs} left join ${usage} on ${usage.key} = ${minuteKey}
+      where ${ready} ${exclude}
+    ), heads as (
+      select distinct on (owner) id, owner, priority, created
+      from eligible order by owner, priority, created, id
+    )
+    select id, owner from heads order by priority, created, id limit ${free}
+  `,
   );
-  return found.length > 0;
 }
 
 // One short transaction claims a bounded group. A shared lease keeps other
 // replicas out of the same run until completion or crash recovery.
-export async function claim(conn: Database, width = 1) {
+export async function claim(
+  conn: Database,
+  width = 1,
+  target?: Candidate,
+  scope?: WorkerScope,
+  cache?: QuestionCache,
+) {
   if (!Number.isInteger(width) || width < 1 || width > MAX_PARALLEL)
     throw Error("Invalid claim width");
-  const { ready, rpm: maxRpm } = eligibility();
+  const { ready, rpm: maxRpm } = eligibility(scope);
   return conn.transaction(async (tx) => {
     const [candidate] = await tx
       .select({
         ...getTableColumns(runs),
+        version: sql<string>`"runs".xmin::text`,
         minute: minuteKey,
         cooldownKey,
         rpm: maxRpm,
@@ -86,38 +130,70 @@ export async function claim(conn: Database, width = 1) {
       })
       .from(runs)
       .leftJoin(usage, eq(usage.key, minuteKey))
-      .where(ready)
+      // A plan is only a hint. Recheck eligibility and ownership under
+      // the same lock as a normal claim, including after a replica wins.
+      .where(
+        and(
+          ready,
+          target && eq(runs.id, target.id),
+          target && eq(runs.owner, target.owner),
+        ),
+      )
       .orderBy(asc(runs.due), asc(runs.createdAt))
       .limit(1)
       .for("update", { of: runs, skipLocked: true });
     if (!candidate) return null;
-    const { minute, rpm, used, cooldownKey: pauseKey, ...stored } = candidate;
+    const {
+      minute,
+      rpm,
+      used,
+      version,
+      cooldownKey: pauseKey,
+      ...stored
+    } = candidate;
     const run = { ...stored, mode: statusMode(stored.status) };
     const capacity = requestCapacity(run.mode, width, run.model);
     const retryKey = retryPrefix(run.id);
     // Only committed, contiguous positions can advance the checkpoint.
     // Look ahead one case to tell whether this group can finish the run.
-    const next = await tx
-      .select({
-        item: cases,
-        retries: sql<number>`coalesce((select ${usage.used} from ${usage}
+    const reusable =
+      cache &&
+      run.attempts === 0 &&
+      !run.lease &&
+      !run.status.endsWith("retrying");
+    const cached = reusable ? cache.read(run, version, capacity) : undefined;
+    // Read ahead only on the normal path. Retry state, expired leases and
+    // incomplete windows always fall back to committed rows in PostgreSQL.
+    const windowSize = !reusable
+      ? capacity
+      : run.mode === "large"
+        ? capacity * 2
+        : run.mode === "grouped"
+          ? 500
+          : 100;
+    const next =
+      cached ??
+      (await tx
+        .select({
+          item: cases,
+          retries: sql<number>`coalesce((select ${usage.used} from ${usage}
           where ${usage.key} = ${retryKey}::text || ${cases.id}),0)`,
-      })
-      .from(cases)
-      .leftJoin(
-        results,
-        and(eq(results.runId, run.id), eq(results.caseId, cases.id)),
-      )
-      .where(
-        and(
-          eq(cases.datasetId, run.datasetId),
-          sql`${cases.position} >= coalesce((select ${usage.used} from ${usage}
+        })
+        .from(cases)
+        .leftJoin(
+          results,
+          and(eq(results.runId, run.id), eq(results.caseId, cases.id)),
+        )
+        .where(
+          and(
+            eq(cases.datasetId, run.datasetId),
+            sql`${cases.position} >= coalesce((select ${usage.used} from ${usage}
           where ${usage.key} = ${batchKey(run.id)}), 0)`,
-          isNull(results.id),
-        ),
-      )
-      .orderBy(cases.position)
-      .limit(capacity + 1);
+            isNull(results.id),
+          ),
+        )
+        .orderBy(cases.position)
+        .limit(windowSize + 1));
     if (!next.length || run.attempts >= 3) {
       await tx
         .update(runs)
@@ -134,6 +210,20 @@ export async function claim(conn: Database, width = 1) {
       return null;
     }
 
+    const cacheable =
+      !!cached ||
+      (!!reusable &&
+        next.every(
+          (row, i) =>
+            !row.retries && row.item.position === next[0].item.position + i,
+        ));
+    if (cache && !cached && cacheable) {
+      cache.remember(
+        run,
+        next.map((row) => row.item),
+        next.length <= windowSize,
+      );
+    }
     const available = rpm - used;
     // Recover failed cases first, without spending fresh requests during
     // a provider outage. A smaller available budget may split a retry group.
@@ -141,7 +231,9 @@ export async function claim(conn: Database, width = 1) {
     const boundary = next.findIndex((c) => c.retries !== attempt);
     const sizes = requestSizes(
       run,
-      next.slice(0, boundary > 0 ? boundary : capacity).map(({ item }) => item),
+      next
+        .slice(0, boundary > 0 ? Math.min(boundary, capacity) : capacity)
+        .map(({ item }) => item),
       Math.min(available, width),
       attempt,
     );
@@ -180,6 +272,7 @@ export async function claim(conn: Database, width = 1) {
     if (!leased) return null;
     return {
       run: { ...run, results: [] },
+      cacheable,
       pauseKey,
       lease,
       leaseSeconds,
@@ -198,6 +291,7 @@ export async function finish(
   conn: Database,
   job: Job,
   answers: Evaluation | Evaluation[],
+  cache?: QuestionCache,
 ) {
   const { run, work, lease, following } = job;
   const rows = Array.isArray(answers) ? answers : [answers];
@@ -262,7 +356,10 @@ export async function finish(
           due: done ? sql`now()` : due,
         })
         .where(and(eq(runs.id, run.id), eq(runs.lease, lease)))
-        .returning({ id: runs.id }),
+        .returning({
+          id: runs.id,
+          version: sql<string>`xmin::text`.as("version"),
+        }),
     );
     const write = client.$with("saved", {}).as(sql`
         insert into results (id, run_id, case_id, output, passed, error, latency_ms, tokens_in, tokens_out)
@@ -273,8 +370,18 @@ export async function finish(
       `);
     const [row] = await client
       .with(owned, write)
-      .select({ id: owned.id })
+      .select({ id: owned.id, version: owned.version })
       .from(owned);
+    if (
+      row &&
+      cache &&
+      job.cacheable &&
+      !done &&
+      !delay &&
+      following !== null &&
+      !work.some((w) => w.retries)
+    )
+      cache.advance(run, row.version, following);
     return !!row;
   }
   if (!checkpoint && !cooldown && !stop && !retries.length && !cleared.length)
@@ -324,6 +431,15 @@ export async function finish(
 export async function step(conn: Database, infer = evaluate, width = 1) {
   const job = await claim(conn, width);
   if (!job) return false;
+  return processJob(conn, job, infer);
+}
+
+export async function processJob(
+  conn: Database,
+  job: Job,
+  infer = evaluate,
+  cache?: QuestionCache,
+) {
   // Resolve once per group outside the lease transaction. Never attach a
   // plaintext key to a run, job, result, or any object sent to the browser.
   const { owner, model, providerKeyId } = job.run;
@@ -338,5 +454,5 @@ export async function step(conn: Database, infer = evaluate, width = 1) {
     infer,
     key,
   );
-  return finish(conn, job, rows);
+  return finish(conn, job, rows, cache);
 }

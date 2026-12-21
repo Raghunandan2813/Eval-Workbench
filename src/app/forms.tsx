@@ -38,6 +38,7 @@ export function RunProgress({
   status,
   count,
   total,
+  perRequest,
   errors,
   children,
 }: {
@@ -45,14 +46,18 @@ export function RunProgress({
   status: string;
   count: number;
   total: number;
+  perRequest: number;
   errors: number;
   children: React.ReactNode;
 }) {
   const router = useRouter();
   const [label, setLabel] = useState(status);
+  const finalGroup = perRequest > 1 && total - count <= perRequest;
   useEffect(() => {
-    return watchRun(runId, { status, count }, setLabel, () => router.refresh());
-  }, [router, runId, status, count]);
+    return watchRun(runId, { status, count, finalGroup }, setLabel, () =>
+      router.refresh(),
+    );
+  }, [router, runId, status, count, finalGroup]);
   return (
     <>
       {label === "queued" && children}
@@ -129,11 +134,24 @@ function Quotas({
     </section>
   );
 }
-export function Upload({ quota }: { quota: DailyQuota }) {
+// Preserve the same submission across allowance refreshes and retries.
+// Opening a fresh form intentionally creates a new submission.
+function Submission({ initial }: { initial: string }) {
+  const [id] = useState(initial);
+  return <input type="hidden" name="submission" value={id} />;
+}
+export function Upload({
+  quota,
+  submission,
+}: {
+  quota: DailyQuota;
+  submission: string;
+}) {
   const [error, action, busy] = useActionState(upload, "");
   const [tooLarge, setTooLarge] = useState(false);
   return (
     <form action={action} className="panel form">
+      <Submission initial={submission} />
       <Quotas quota={quota} upload />
       <label>
         Dataset name
@@ -295,12 +313,14 @@ function DecisionFields({ support }: { support: boolean }) {
 }
 
 export function NewRun({
+  submission,
   options,
   initial,
   keys,
   quota,
   rates,
 }: {
+  submission: string;
   options: { name: string; id: string; count: number }[];
   initial: string;
   keys: KeyOptions;
@@ -341,6 +361,7 @@ export function NewRun({
     .join(" ");
   return (
     <form action={action} className="panel form">
+      <Submission initial={submission} />
       <Quotas quota={quota} />
       <label>
         Dataset

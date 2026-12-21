@@ -10,6 +10,7 @@ import type { Session } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import type { NextRequest } from "next/server";
+import { accountsFull } from "@/lib/db/accounts";
 export const dynamic = "force-dynamic";
 
 // Supabase returns here after Google sign-in, email confirmation or a reset.
@@ -46,6 +47,13 @@ export async function GET(request: NextRequest) {
     session = null;
   }
   if (!session && signup) redirect("/?auth=confirmation");
+  if (
+    !session &&
+    !recovery &&
+    query.get("error") === "server_error" &&
+    (await accountsFull())
+  )
+    redirect("/?auth=full");
   if (!session)
     redirect(
       recovery

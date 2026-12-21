@@ -65,8 +65,9 @@ export async function withPostgres(count, run) {
     try {
       await sql.unsafe(readFileSync("drizzle/0000_even_mauler.sql", "utf8"));
       await sql.unsafe(readFileSync("drizzle/0001_provider_keys.sql", "utf8"));
+      await sql.unsafe(readFileSync("drizzle/0002_dataset_imports.sql", "utf8"));
       await sql`insert into datasets(id,owner_id,name) select 'd-'||n,'user-'||n,'Private set ['||n||']' from generate_series(1,${count}::int)n`;
-      await sql`insert into cases(id,dataset_id,input,position) select id||'-'||c,id,'Question '||c,c from datasets cross join generate_series(1,20)c`;
+      await sql`insert into cases(id,dataset_id,input,expected,position) select id||'-'||c,id,'Question '||c,'demo',c from datasets cross join generate_series(1,20)c`;
       await sql`insert into runs(id,dataset_id,owner_id,model,grader,prompt,status) select 'r-'||id||'-'||i,id,owner_id,'mock','exact','{{input}}','completed' from datasets cross join generate_series(1,2)i`;
       await sql`insert into results(id,run_id,case_id,output,passed,latency_ms,tokens_in,tokens_out) select r.id||c.id,r.id,c.id,'demo',true,100,10,5 from runs r join cases c on c.dataset_id=r.dataset_id`;
       await sql`analyze`;

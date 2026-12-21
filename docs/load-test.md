@@ -1,6 +1,6 @@
-# Launch checks for 1,000 accounts
+# Historical load tests and local setup
 
-The first release targets 1,000 registered accounts. This is a sizing goal. Registration is not capped automatically. The larger test is a separate overload check and changes no production setting. A separate sign-in test has 2,000 people press the same button at once.
+The [current launch plan](launch-500.md) covers 500 accounts. This page preserves earlier measurements on different builds and larger test sizes. The current activity check defaults to 500 people. The collected timings below predate the background importer and the Supabase registration cap.
 
 ## Navigation and upload review
 

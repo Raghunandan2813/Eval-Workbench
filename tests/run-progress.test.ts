@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
 import { watchRun } from "../src/lib/run-progress";
 
-function tab(t: TestContext) {
+function tab(
+  t: TestContext,
+  initial: Parameters<typeof watchRun>[1] = { status: "queued", count: 0 },
+) {
   const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
   Object.defineProperty(globalThis, "document", {
     configurable: true,
@@ -13,12 +16,7 @@ function tab(t: TestContext) {
   t.mock.method(Math, "random", () => 0);
   const labels: string[] = [];
   const refresh = t.mock.fn();
-  const stop = watchRun(
-    "r-1",
-    { status: "queued", count: 0 },
-    (s) => labels.push(s),
-    refresh,
-  );
+  const stop = watchRun("r-1", initial, (s) => labels.push(s), refresh);
   t.after(() => {
     stop();
     Reflect.deleteProperty(globalThis, "document");
@@ -37,6 +35,27 @@ function tab(t: TestContext) {
     },
   };
 }
+
+test("the last grouped request can complete without waiting five more seconds", async (t) => {
+  const view = tab(t, { status: "running", count: 1000, finalGroup: true });
+  const get = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ status: "completed", count: 2000 }),
+  );
+  await view.tick(650);
+  assert.equal(get.mock.callCount(), 1);
+  assert.equal(view.refresh.mock.callCount(), 1);
+});
+
+test("a retry still backs off when the remaining rows fit one group", async (t) => {
+  const view = tab(t, { status: "retrying", count: 1000, finalGroup: true });
+  const get = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ status: "retrying", count: 1000 }),
+  );
+  await view.tick(4999);
+  assert.equal(get.mock.callCount(), 0);
+  await view.tick(1);
+  assert.equal(get.mock.callCount(), 1);
+});
 
 test("quick runs change the label locally and refresh results once", async (t) => {
   const view = tab(t);

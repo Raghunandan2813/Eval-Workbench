@@ -2,6 +2,8 @@ import { decisionModel, models } from "../eval";
 import type { EvaluationMode } from "../limits";
 import type { Run } from "./schema";
 
+export const runChannel = "workbench_runs";
+
 // The original worker claims only the three unprefixed states and always
 // uses workspace Groq. Keep newer jobs out of its reach even after a retry
 // or a worker restart. Grouped jobs must also exclude single-question

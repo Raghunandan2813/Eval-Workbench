@@ -5,10 +5,12 @@ import { runLocal } from "@/lib/local-evaluation";
 import { requiredAccount } from "@/lib/auth";
 import { z } from "zod";
 import {
-  insertDataset,
+  storeUpload,
+  inputProblem,
   runInputs,
   limit,
-  admitRun,
+  submitRun,
+  replayed,
   db,
   providerRates,
 } from "@/lib/db/store";
@@ -23,13 +25,8 @@ import {
 import { decisionForm, decisionLabels } from "@/lib/decisions";
 import { keysEnabled, workspaceKey } from "@/lib/db/provider-keys";
 import { parseUpload } from "@/lib/upload";
-import {
-  evaluationModes,
-  MAX_CASES,
-  CASE_RANGE,
-  MAX_UPLOAD_BYTES,
-  FILE_LIMIT,
-} from "@/lib/limits";
+import { submissionId } from "@/lib/submission";
+import { evaluationModes, MAX_UPLOAD_BYTES, FILE_LIMIT } from "@/lib/limits";
 export async function upload(_: string, form: FormData) {
   const { id: owner, access } = await requiredAccount();
   if (access.role !== "member" || access.uploads === 0)
@@ -44,30 +41,22 @@ export async function upload(_: string, form: FormData) {
     file.size > MAX_UPLOAD_BYTES
   )
     return `Enter a name and select a file up to ${FILE_LIMIT}.`;
-  const id = "d-" + crypto.randomUUID();
+  const nonce = z.uuid().safeParse(form.get("submission"));
+  if (!nonce.success) return "Refresh the page before uploading.";
   let rows;
   try {
     rows = parseUpload(file.name, await file.text());
   } catch (e) {
     return (e as Error).message;
   }
-  const saved = await insertDataset(
+  const id = submissionId("d", owner, nonce.data, [name, rows]);
+  const saved = await storeUpload(
     owner,
-    {
-      id,
-      name,
-      createdAt: new Date().toISOString(),
-      cases: rows.map((c, position) => ({
-        ...c,
-        position,
-        id: crypto.randomUUID(),
-        datasetId: id,
-      })),
-    },
+    { id, name, createdAt: new Date().toISOString() },
+    rows,
     db,
     access,
   ).catch(() => null);
-  // A lost connection can leave the outcome uncertain. Never replay a write.
   if (saved === null)
     return "Could not confirm the upload. Check Datasets before trying again.";
   if (!saved) return "Daily upload limit reached.";
@@ -77,6 +66,8 @@ export async function launch(_: string, form: FormData) {
   const { id: owner, access } = await requiredAccount();
   if (access.role !== "member" || access.runs === 0)
     return "This account cannot start runs.";
+  const nonce = z.uuid().safeParse(form.get("submission"));
+  if (!nonce.success) return "Refresh the page before starting a run.";
   const config = z
     .object({
       datasetId: z.string(),
@@ -95,20 +86,19 @@ export async function launch(_: string, form: FormData) {
   const decision = native ? decisionForm(form, config.data.prompt) : null;
   if (native && !decision)
     return "Check your decision type and criteria. Use distinct labels or 2–10 rubric levels with a passing score between 0 and the highest level.";
-  const { total, missing, items, incompatible } = await runInputs(
-    owner,
-    config.data.datasetId,
-    db,
-    decision ? decisionLabels(decision) : undefined,
-  );
-  if (!total || total > MAX_CASES)
-    return `Select a dataset with ${CASE_RANGE} cases.`;
-  if (incompatible)
-    return decision?.type === "noul"
-      ? "Every expected answer must be Yes or No. Use Flash-Lite for mixed or open-ended questions."
-      : "Every expected answer must match one of the listed choices. Use Flash-Lite for open-ended answers.";
-  if (!decision && config.data.grader !== "json_valid" && missing)
-    return "Missing expected answers. Choose Valid JSON or upload expected answers.";
+  // Hosted launches validate and count in the admission transaction.
+  const local = db
+    ? null
+    : await runInputs(
+        owner,
+        config.data.datasetId,
+        null,
+        decision ? decisionLabels(decision) : undefined,
+      );
+  if (local) {
+    const invalid = inputProblem(local, decision, config.data.grader);
+    if (invalid) return invalid;
+  }
   const provider = providerFor(config.data.model);
   const choice = z
     .union([z.literal("workspace"), z.string().uuid()])
@@ -124,7 +114,7 @@ export async function launch(_: string, form: FormData) {
       return "Personal keys are unavailable. Contact your workspace administrator.";
   } else if (!workspaceKey(provider))
     return `No workspace ${providerLabel[provider]} key is configured. Choose a personal key or a different provider.`;
-  const r: Run = {
+  const values = {
     ...config.data,
     prompt: decision ? JSON.stringify(decision) : config.data.prompt,
     grader: decision
@@ -134,18 +124,23 @@ export async function launch(_: string, form: FormData) {
       : config.data.grader,
     mode: mode.data,
     providerKeyId,
-    id: "r-" + crypto.randomUUID(),
+  };
+  const r: Run = {
+    ...values,
+    id: submissionId("r", owner, nonce.data, values),
     createdAt: new Date().toISOString(),
     status: "running",
     results: [],
   };
-  const problem = await admitRun(owner, r, db, access);
-  if (problem) return problem;
-  if (!db)
+  const problem = await submitRun(owner, r, db, access).catch(
+    () => "Could not confirm this run. Check Runs or retry this form.",
+  );
+  if (typeof problem === "string") return problem;
+  if (local && problem !== replayed)
     after(() =>
       runLocal(
         r,
-        items,
+        local.items,
         modelRate(r.model, providerRates()),
         limit("WORKER_CONCURRENCY", 2),
       ),
