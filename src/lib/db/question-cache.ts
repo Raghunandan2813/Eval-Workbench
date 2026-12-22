@@ -16,6 +16,17 @@ function key(source: Source) {
   return JSON.stringify([source.owner, source.datasetId]);
 }
 
+// The other input and answer cells of a multi-column row, counted the
+// same conservative way as the row's own strings. The worker never loads
+// uploaded outputs; they are counted only so no cell can go uncounted.
+function extraBytes(extra: Item["extra"]) {
+  if (!extra) return 0;
+  let bytes = 256;
+  for (const cells of [extra.inputs, extra.answers, extra.outputs])
+    for (const cell of cells ?? []) bytes += 64 + 2 * (cell?.length ?? 0);
+  return bytes;
+}
+
 // Uploads are immutable. Every new upload gets a new dataset ID. Each
 // scheduler owns its own bounded cache and never stores a key or a model output.
 export class QuestionCache {
@@ -52,7 +63,8 @@ export class QuestionCache {
           (row.id.length +
             row.datasetId.length +
             row.input.length +
-            (row.expected?.length ?? 0));
+            (row.expected?.length ?? 0)) +
+        extraBytes(row.extra);
       if (bytes > this.budget) return;
     }
     for (const oldest of this.windows.keys()) {

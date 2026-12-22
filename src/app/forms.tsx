@@ -28,6 +28,7 @@ import {
   type KeyOptions,
 } from "@/lib/eval";
 import { WorkspaceLink } from "./navigation";
+import { placeholderList, placeholderNames } from "@/lib/prompt";
 import {
   caseProblem,
   runProblem,
@@ -183,6 +184,19 @@ function ColumnRoles({
 }) {
   const { names, roles } = value;
   const primary = primaryInput(names, roles);
+  // With two or more inputs, each input column gets its own placeholder,
+  // named in the order the server stores them: the {{input}} column first.
+  const inputs =
+    primary < 0
+      ? []
+      : [
+          primary,
+          ...roles.flatMap((r, i) =>
+            r === "input" && i !== primary ? [i] : [],
+          ),
+        ];
+  const tags =
+    inputs.length > 1 ? placeholderNames(inputs.map((i) => names[i])) : [];
   return (
     <fieldset className="columns">
       <legend>Columns</legend>
@@ -192,8 +206,8 @@ function ColumnRoles({
           <label key={i}>
             <span>
               {name || `Column ${i + 1} (unnamed)`}
-              {i === primary && roles.filter((r) => r === "input").length > 1
-                ? " · used in {{input}}"
+              {tags.length > 0 && inputs.includes(i)
+                ? " · {{" + tags[inputs.indexOf(i)] + "}}"
                 : ""}
             </span>
             <select
@@ -415,20 +429,47 @@ export function GradeOutputs({
     </form>
   );
 }
-function DecisionFields({ support }: { support: boolean }) {
+// Where a row's values go in a default prompt: its one placeholder, or a
+// labelled line for each input column. Braces in a column name are left
+// out so a label can never read as a placeholder.
+function rowSlots(inputs: string[], placeholders: string[]) {
+  if (placeholders.length < 2)
+    return "{{" + (placeholders[0] ?? "input") + "}}";
+  return inputs
+    .map(
+      (column, i) =>
+        column.replace(/[{}]/g, "") + ": {{" + placeholders[i] + "}}",
+    )
+    .join("\n");
+}
+function slotHint(placeholders: string[], single: string) {
+  return placeholders.length > 1
+    ? `Use ${placeholderList(placeholders)} where each row's values go.`
+    : `Use {{${placeholders[0] ?? "input"}}} ${single}.`;
+}
+function DecisionFields({
+  support,
+  inputs,
+  placeholders,
+}: {
+  support: boolean;
+  inputs: string[];
+  placeholders: string[];
+}) {
   const [kind, setKind] = useState(support ? "choice" : "noul");
   const rubric = kind === "score";
   const [levels, setLevels] = useState(
     "Incorrect or unhelpful\nPartially correct\nCorrect and helpful",
   );
   const top = levels.split("\n").filter((l) => l.trim()).length - 1;
+  const slots = rowSlots(inputs, placeholders);
   const question = rubric
-    ? "Rate the quality of this response.\n{{input}}"
+    ? "Rate the quality of this response.\n" + slots
     : kind === "noul"
-      ? "{{input}}"
+      ? slots
       : support
-        ? "Which department should handle this ticket?\n{{input}}"
-        : "Select the best option.\n{{input}}";
+        ? "Which department should handle this ticket?\n" + slots
+        : "Select the best option.\n" + slots;
   return (
     <>
       <input type="hidden" name="grader" value="exact" />
@@ -456,7 +497,7 @@ function DecisionFields({ support }: { support: boolean }) {
         />
       </label>
       <p>
-        Use {"{{input}}"} once for each row. For open-ended answers or
+        {slotHint(placeholders, "once for each row")} For open-ended answers or
         calculations, choose Flash-Lite.
       </p>
       {kind === "choice" && (
@@ -540,7 +581,13 @@ export function NewRun({
   rates,
 }: {
   submission: string;
-  options: { name: string; id: string; count: number; note?: string }[];
+  options: {
+    name: string;
+    id: string;
+    count: number;
+    note?: string;
+    inputs?: string[];
+  }[];
   initial: string;
   keys: KeyOptions;
   quota: DailyQuota;
@@ -548,6 +595,8 @@ export function NewRun({
 }) {
   const [selected, set] = useState(initial);
   const note = options.find((d) => d.id === selected)?.note;
+  const inputs = options.find((d) => d.id === selected)?.inputs ?? [];
+  const placeholders = placeholderNames(inputs);
   function defaultKey(provider: Provider) {
     const own = keys.personal[provider];
     if (own && keys.enabled) return own.id;
@@ -656,7 +705,12 @@ export function NewRun({
         </p>
       </div>
       {native ? (
-        <DecisionFields key={selected} support={selected === "support"} />
+        <DecisionFields
+          key={selected}
+          support={selected === "support"}
+          inputs={inputs}
+          placeholders={placeholders}
+        />
       ) : (
         <>
           <label>
@@ -670,11 +724,12 @@ export function NewRun({
               defaultValue={
                 selected === "support"
                   ? "Classify this ticket as Billing, Shipping or Account. Return only the label.\n{{input}}"
-                  : "Answer with just the answer.\n{{input}}"
+                  : "Answer with just the answer.\n" +
+                    rowSlots(inputs, placeholders)
               }
             />
           </label>
-          <p>Use {"{{input}}"} where the test case should go.</p>
+          <p>{slotHint(placeholders, "where the test case should go")}</p>
           <label>
             Grader
             <select name="grader">

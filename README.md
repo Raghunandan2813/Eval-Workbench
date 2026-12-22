@@ -172,13 +172,13 @@ The latency column measures the provider request. Time from **Start run** to vis
 
 Upload one CSV with an `input` header or a JSON array of objects with an `input` property. A dataset can have 1–10,000 questions, up to 4 MiB per file and 4,000 characters per field. A CSV header does not count as a question. Oversized datasets are rejected in full. Each database upload reserves one upload slot and all rows commit in one transaction.
 
-Include exactly one `{{input}}` placeholder in the prompt. Exact and contains ignore case and surrounding whitespace and require `expected` on every row. Valid JSON checks syntax only. Pass rate includes errors in the denominator. Latency excludes errors. Comparisons separate request failures from regressions.
+Include exactly one `{{input}}` placeholder in the prompt. A multi-column dataset (below) names its input columns instead. Exact and contains ignore case and surrounding whitespace and require `expected` on every row. Valid JSON checks syntax only. Pass rate includes errors in the denominator. Latency excludes errors. Comparisons separate request failures from regressions.
 
 ### Multi-column CSVs and instant grading
 
 A CSV can also have more input columns, several correct-answer columns and output columns, up to 20 used columns. The upload form guesses each column's role from its name, and each role can be changed. Try the [sample with outputs](public/sample-outputs.csv).
 
-Open a dataset with output columns and use **Grade uploaded outputs** to grade them without a model. Each chosen column becomes a completed run that counts toward the daily run allowance. A row passes when its output matches any correct answer. Besides Exact, Contains and Valid JSON, uploaded outputs can use Number within a tolerance, a regular expression or fuzzy matching. Model runs put the main input column in `{{input}}` and check the first correct answer. Every run can be exported as CSV. See the [V1.2 guide](docs/v1.2-release.md) for the database migration and limits.
+Open a dataset with output columns and use **Grade uploaded outputs** to grade them without a model. Each chosen column becomes a completed run that counts toward the daily run allowance. A row passes when its output matches any correct answer. Besides Exact, Contains and Valid JSON, uploaded outputs can use Number within a tolerance, a regular expression or fuzzy matching. Model runs name each input column in the prompt: `question` and `context` columns give `{{question}}` and `{{context}}`, and `{{input}}` still means the first input column. Use each column at most once. The run form and the dataset page show each column's placeholder. Model runs also accept any correct answer. Every run can be exported as CSV. See the [V1.2 guide](docs/v1.2-release.md) for the database migration and limits.
 
 ### Gemini Decision 2
 
@@ -192,7 +192,7 @@ For a first run, choose **New run → Support ticket routing → Google · Gemin
 | Multiple choice or classification | Enter 2–255 distinct choices, one per line. Each `expected` value must match a choice. For different alternatives on each row, include the options in `input` with letters and use A, B, C, D as choices. |
 | Rubric score | Put the question and the chatbot reply in `input`. Enter 2–10 ordered levels from worst to best. The weighted score runs from 0 to the last level index. A score at or above your minimum passes. This mode ignores `expected`. |
 
-Write one question template with exactly one `{{input}}` placeholder. The optional shared context is sent once per request. Each row becomes a separate question with its own ID. WorkBench keeps expected values and the passing threshold local to the grader. It accepts only text inputs. Use Flash-Lite or Groq for open-ended answers or mixed free-text datasets.
+Write one question template with exactly one `{{input}}` placeholder, or with a multi-column dataset's column placeholders. The optional shared context is sent once per request. Each row becomes a separate question with its own ID. WorkBench keeps expected values and the passing threshold local to the grader. It accepts only text inputs. Use Flash-Lite or Groq for open-ended answers or mixed free-text datasets.
 
 The [Decisions API](https://aistudio.google.com/docs/decisions-api#limits) supports up to 1,000 questions per request. WorkBench defaults to **Large group** for this model and splits requests by encoded size, including repeated instructions and choices. Retries use smaller groups. Each request uses the model's separate minute counter, and each row still counts against the shared daily case budget. Check your project's token limits and key restrictions before running large datasets.
 

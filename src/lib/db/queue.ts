@@ -8,7 +8,17 @@ import {
   isNotNull,
   getTableColumns,
 } from "drizzle-orm";
-import { runs, results, cases, usage } from "./schema";
+import {
+  runs,
+  results,
+  cases,
+  usage,
+  datasets,
+  caseExtras,
+  type CaseExtra,
+  type Dataset,
+  type TableColumns,
+} from "./schema";
 import { providerRates, rows, type Database } from "./store";
 import { personalKey } from "./provider-keys";
 import type { QuestionCache } from "./question-cache";
@@ -20,6 +30,7 @@ import {
   supportsModel,
 } from "../eval";
 import { evaluate, retryPlan, type Evaluation } from "../runner";
+import { placeholderNames } from "../prompt";
 import { BATCH_SIZE, MAX_PARALLEL } from "../limits";
 import {
   evaluateRequests,
@@ -42,6 +53,7 @@ const minuteKey = sql<string>`'rpm:' || case when ${runs.model}=${decisionModel}
 const cooldownKey = sql<string>`case when ${runs.model} in (${geminiModel},${decisionModel}) then 'gemini:' else 'groq:' end
   || 'resume:' || ${personalScope} || ${runs.model}`;
 const retryPrefix = (id: string) => "retry:" + id + ":";
+type Claimed = { item: Dataset["cases"][number]; retries: number };
 
 export type WorkerScope = "all" | "personal";
 
@@ -127,6 +139,9 @@ export async function claim(
         cooldownKey,
         rpm: maxRpm,
         used: sql<number>`coalesce(${usage.used}, 0)`,
+        // Datasets are immutable, so these names match the submitted run.
+        columns: sql<TableColumns | null>`(select ${datasets.columns}
+          from ${datasets} where ${datasets.id} = ${runs.datasetId})`,
       })
       .from(runs)
       .leftJoin(usage, eq(usage.key, minuteKey))
@@ -149,9 +164,18 @@ export async function claim(
       used,
       version,
       cooldownKey: pauseKey,
+      columns,
       ...stored
     } = candidate;
-    const run = { ...stored, mode: statusMode(stored.status) };
+    const run = {
+      ...stored,
+      mode: statusMode(stored.status),
+      ...(columns ? { placeholders: placeholderNames(columns.inputs) } : {}),
+    };
+    // Other inputs fill placeholders and other answers count as correct.
+    // Uploaded outputs are never loaded. Other datasets skip the lookup.
+    const extended =
+      !!columns && (columns.inputs.length > 1 || columns.answers.length > 1);
     const capacity = requestCapacity(run.mode, width, run.model);
     const retryKey = retryPrefix(run.id);
     // Only committed, contiguous positions can advance the checkpoint.
@@ -173,27 +197,38 @@ export async function claim(
           : 100;
     const next =
       cached ??
-      (await tx
-        .select({
-          item: cases,
-          retries: sql<number>`coalesce((select ${usage.used} from ${usage}
+      (
+        await tx
+          .select({
+            item: cases,
+            retries: sql<number>`coalesce((select ${usage.used} from ${usage}
           where ${usage.key} = ${retryKey}::text || ${cases.id}),0)`,
-        })
-        .from(cases)
-        .leftJoin(
-          results,
-          and(eq(results.runId, run.id), eq(results.caseId, cases.id)),
-        )
-        .where(
-          and(
-            eq(cases.datasetId, run.datasetId),
-            sql`${cases.position} >= coalesce((select ${usage.used} from ${usage}
+            extra: extended
+              ? sql<CaseExtra | null>`(select ${caseExtras.data} - 'outputs'
+              from ${caseExtras} where ${caseExtras.caseId} = ${cases.id})`
+              : sql<CaseExtra | null>`null`,
+          })
+          .from(cases)
+          .leftJoin(
+            results,
+            and(eq(results.runId, run.id), eq(results.caseId, cases.id)),
+          )
+          .where(
+            and(
+              eq(cases.datasetId, run.datasetId),
+              sql`${cases.position} >= coalesce((select ${usage.used} from ${usage}
           where ${usage.key} = ${batchKey(run.id)}), 0)`,
-            isNull(results.id),
-          ),
-        )
-        .orderBy(cases.position)
-        .limit(windowSize + 1));
+              isNull(results.id),
+            ),
+          )
+          .orderBy(cases.position)
+          .limit(windowSize + 1)
+      ).map(
+        ({ item, retries, extra }): Claimed => ({
+          item: extra ? { ...item, extra } : item,
+          retries,
+        }),
+      );
     if (!next.length || run.attempts >= 3) {
       await tx
         .update(runs)

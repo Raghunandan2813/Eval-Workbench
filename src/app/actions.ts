@@ -24,6 +24,7 @@ import {
   providerLabel,
 } from "@/lib/eval";
 import { decisionForm, decisionLabels } from "@/lib/decisions";
+import { datasetPlaceholders, promptProblem } from "@/lib/prompt";
 import { keysEnabled, workspaceKey } from "@/lib/db/provider-keys";
 import { parseTable } from "@/lib/table";
 import { submissionId } from "@/lib/submission";
@@ -79,16 +80,13 @@ export async function launch(_: string, form: FormData) {
     .object({
       datasetId: z.string(),
       model: z.enum(models),
-      prompt: z.string().trim().min(1).max(4000).includes("{{input}}"),
+      prompt: z.string().trim().min(1).max(4000),
       grader: z.enum(["exact", "contains", "json_valid"]),
     })
     .safeParse(Object.fromEntries(form));
-  if (
-    !config.success ||
-    config.data.prompt.includes("\0") ||
-    config.data.prompt.split("{{input}}").length > 2
-  )
-    return "Choose a model and grader and include exactly one {{input}} in your prompt.";
+  // Placeholders depend on the dataset's columns. submitRun checks them.
+  if (!config.success || config.data.prompt.includes("\0"))
+    return "Choose a model and grader and enter a prompt up to 4,000 characters.";
   const native = config.data.model === decisionModel;
   const decision = native ? decisionForm(form, config.data.prompt) : null;
   if (native && !decision)
@@ -102,8 +100,13 @@ export async function launch(_: string, form: FormData) {
         null,
         decision ? decisionLabels(decision) : undefined,
       );
+  const placeholders = datasetPlaceholders(local?.columns);
   if (local) {
-    const invalid = inputProblem(local, decision, config.data.grader);
+    const invalid =
+      promptProblem(
+        decision ? decision.prompt : config.data.prompt,
+        placeholders,
+      ) ?? inputProblem(local, decision, config.data.grader);
     if (invalid) return invalid;
   }
   const provider = providerFor(config.data.model);
@@ -150,6 +153,7 @@ export async function launch(_: string, form: FormData) {
         local.items,
         modelRate(r.model, providerRates()),
         limit("WORKER_CONCURRENCY", 2),
+        placeholders,
       ),
     );
   redirect("/runs/" + r.id);

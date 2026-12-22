@@ -28,6 +28,7 @@ import { EXPORT_PAGE, type ExportInfo, type ExportRow } from "../export";
 import { demo, samples } from "../demo";
 import { importStatement } from "./imports";
 import { decisionLabels, readDecision, type Decision } from "../decisions";
+import { datasetPlaceholders, promptProblem } from "../prompt";
 import {
   completedStatuses,
   displayStatus,
@@ -180,6 +181,7 @@ export async function runInputs(
   const dataset = await getDataset(owner, id, conn);
   const items = dataset?.cases ?? [];
   return {
+    columns: dataset?.columns ?? null,
     total: items.length,
     missing: items.some((c) => !c.expected?.trim()),
     incompatible: labels
@@ -985,6 +987,7 @@ export async function submitRun(
   const decision = r.model === decisionModel ? readDecision(r.prompt) : null;
   if (r.model === decisionModel && !decision)
     return "Check your decision type and criteria.";
+  const datasetOwner = r.datasetId === demo.id ? "demo" : owner;
   try {
     return await conn.transaction<string | null | typeof replayed>(
       async (tx) => {
@@ -1009,13 +1012,16 @@ export async function submitRun(
               and ${providerKeys.owner} = ${owner}
               and ${providerKeys.provider} = ${providerFor(r.model)}
               for share)`,
+              // The column names decide which placeholders the prompt can use.
+              columns: sql<TableColumns | null>`(select d.columns from datasets d
+                where d.id = ${r.datasetId} and d.owner_id = ${datasetOwner})`,
             })
             .from(datasets)
             .innerJoin(cases, eq(cases.datasetId, datasets.id))
             .where(
               and(
                 eq(datasets.id, r.datasetId),
-                eq(datasets.owner, r.datasetId === demo.id ? "demo" : owner),
+                eq(datasets.owner, datasetOwner),
               ),
             );
         let [dataset] = await inspect();
@@ -1028,7 +1034,11 @@ export async function submitRun(
         if (!dataset?.total) return "This dataset is unavailable.";
         if (!dataset.keyAvailable)
           return "That personal key is unavailable. Refresh and choose a key again.";
-        const problem = inputProblem(dataset, decision, r.grader);
+        const problem =
+          promptProblem(
+            decision ? decision.prompt : r.prompt,
+            datasetPlaceholders(dataset.columns),
+          ) ?? inputProblem(dataset, decision, r.grader);
         if (problem) return problem;
         // The primary key serializes identical requests before either
         // allowance is touched. Quota denial rolls back the job and NOTIFY.

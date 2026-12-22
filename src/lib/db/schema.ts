@@ -149,6 +149,9 @@ export type Run = Omit<
 > & {
   providerKeyId?: string | null;
   mode?: EvaluationMode;
+  // Set only while a multi-column dataset is evaluated, never stored:
+  // the placeholder name of each input column, from placeholderNames.
+  placeholders?: string[];
   totals?: {
     completed: number;
     passed: number;

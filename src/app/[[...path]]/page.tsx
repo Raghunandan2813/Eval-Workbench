@@ -46,6 +46,7 @@ import {
   rowInputs,
   rowOutputs,
 } from "@/lib/columns";
+import { placeholderNames } from "@/lib/prompt";
 import { Upload, NewRun, RunProgress, GradeOutputs } from "../forms";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -88,10 +89,8 @@ function instantSetting(r: Run) {
 function modelNote(c: TableColumns) {
   return (
     [
-      c.inputs.length > 1 &&
-        `Model runs put the "${c.inputs[0]}" column in {{input}}.`,
       c.answers.length > 1 &&
-        "Model runs check the first correct answer in each row. Grading uploaded outputs accepts any of them.",
+        "Model runs and graded uploads accept any correct answer in each row.",
       c.outputs.length > 0 &&
         "To grade the uploaded outputs without a model, open the dataset.",
     ]
@@ -510,7 +509,9 @@ export default async function Page({
             <Table
               labels={[
                 "#",
-                ...cols.inputs.map((n) => head(n, "Input")),
+                ...placeholderNames(cols.inputs).map((tag, k) =>
+                  head(cols.inputs[k], "Input · {{" + tag + "}}"),
+                ),
                 ...cols.answers.map((n) => head(n, "Correct answer")),
                 ...cols.outputs.map((n) => head(n, "Output")),
               ]}
@@ -561,6 +562,7 @@ export default async function Page({
                 name: d.name,
                 count: d.caseCount ?? d.cases.length,
                 note: d.columns ? modelNote(d.columns) : undefined,
+                inputs: d.columns?.inputs,
               }))}
               initial={ds.find((d) => d.id === q.dataset)?.id || ds[0].id}
               keys={keys!}
