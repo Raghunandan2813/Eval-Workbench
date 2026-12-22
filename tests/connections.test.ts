@@ -31,6 +31,7 @@ import {
   settingsProblem,
   waitText,
   CHATBOT_GRADER,
+  PRICE_PATTERN,
   type ChatbotTarget,
 } from "../src/lib/connections";
 import { parseConnectionForm } from "../src/lib/connection-form";
@@ -1612,29 +1613,57 @@ test("prices are optional, never reach the chatbot and never stop a run", () => 
     priceIn: 0,
     priceOut: 1000,
   });
-  assert.equal(settings({ priceOut: "2.500000" }).priceOut, 2.5);
-  for (const bad of [
+  // The price boxes check the same spelling before sending, compiled the
+  // way browsers compile a pattern attribute.
+  const browser = new RegExp(`^(?:${PRICE_PATTERN})$`, "v");
+  for (const [typed, price] of [
+    ["2.500000", 2.5],
+    [".05", 0.05],
+    ["5.", 5],
+    ["0005", 5],
+    ["0.000001", 0.000001],
+    ["999.999999", 999.999999],
+    ["\u00a00.5\t", 0.5],
+  ] as const) {
+    assert.ok(browser.test(typed), typed);
+    assert.equal(settings({ priceOut: typed }).priceOut, price, typed);
+    // The edit form shows the saved price, and it can be saved again.
+    assert.ok(browser.test(String(price)), String(price));
+  }
+  // Only the top price is left to the server.
+  const tooHigh = ["1000.01", "1000.000001", "10000", "1".repeat(400)];
+  const badSpelling = [
     "-1",
+    "-0",
     "+1",
     "abc",
     "1e3",
+    "5e-2",
     "0x10",
     "Infinity",
     "NaN",
     "1,5",
-    ".5",
-    "5.",
-    "1000.01",
-    "10000",
+    "0,05",
+    ".",
+    "1..2",
+    "1.2.3",
     "0.1234567",
+    "0.0000005",
     "$1",
     "1 2",
-  ])
+    "\u0665",
+    // A long input is still checked at once.
+    "9".repeat(100_000) + "x",
+  ];
+  for (const bad of tooHigh) assert.ok(browser.test(bad), bad.slice(0, 20));
+  for (const bad of badSpelling)
+    assert.ok(!browser.test(bad), bad.slice(0, 20));
+  for (const bad of [...tooHigh, ...badSpelling])
     for (const field of ["priceIn", "priceOut"])
-      assert.match(
-        parseConnectionForm(form({ [field]: bad })).problem!,
-        /dollars per million tokens, from 0 to 1000/,
-        field + "=" + bad,
+      assert.equal(
+        parseConnectionForm(form({ [field]: bad })).problem,
+        "Enter each price in dollars per million tokens: a number from 0 to 1000 with up to 6 decimals, like 0.05.",
+        field + "=" + bad.slice(0, 20),
       );
   // Custom JSON replies report no tokens, so their prices are ignored.
   assert.deepEqual(

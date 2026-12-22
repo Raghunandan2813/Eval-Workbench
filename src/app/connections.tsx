@@ -18,9 +18,10 @@ import {
   CHATBOT_RPM,
   CHATBOT_TIMEOUT_SECONDS,
   MAX_CHATBOT_RPM,
-  MAX_PRICE,
   MAX_TIMEOUT_SECONDS,
   MIN_TIMEOUT_SECONDS,
+  PRICE_PATTERN,
+  PRICE_RULE,
   type ConnectionFormat,
   type ConnectionView,
 } from "@/lib/connections";
@@ -187,16 +188,19 @@ export function ConnectionForm({
             </p>
           </div>
           <div>
+            {/* Text boxes, not number boxes: a number box changes what was
+                typed (it drops a comma, so 0,05 becomes 5) and the mouse
+                wheel can change it by accident. */}
             <div className="pair">
               <label>
                 Input price (optional)
                 <input
-                  type="number"
                   name="priceIn"
-                  min={0}
-                  max={MAX_PRICE}
-                  step="any"
                   inputMode="decimal"
+                  pattern={PRICE_PATTERN}
+                  title={`Dollars per million tokens: ${PRICE_RULE}.`}
+                  autoComplete="off"
+                  spellCheck={false}
                   defaultValue={s.priceIn ?? ""}
                   placeholder="0.05"
                 />
@@ -204,12 +208,12 @@ export function ConnectionForm({
               <label>
                 Output price (optional)
                 <input
-                  type="number"
                   name="priceOut"
-                  min={0}
-                  max={MAX_PRICE}
-                  step="any"
                   inputMode="decimal"
+                  pattern={PRICE_PATTERN}
+                  title={`Dollars per million tokens: ${PRICE_RULE}.`}
+                  autoComplete="off"
+                  spellCheck={false}
                   defaultValue={s.priceOut ?? ""}
                   placeholder="0.08"
                 />

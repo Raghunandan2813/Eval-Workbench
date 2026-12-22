@@ -11,6 +11,8 @@ import {
   MAX_PRICE,
   MAX_TIMEOUT_SECONDS,
   MIN_TIMEOUT_SECONDS,
+  PRICE_PATTERN,
+  PRICE_RULE,
 } from "./connections";
 import type { ConnectionInput } from "./db/connections";
 
@@ -20,8 +22,8 @@ const text = (form: FormData, name: string) => {
 };
 // Control characters can't be stored in JSON or shown safely in a name.
 const control = /[\0-\x08\x0b\x0c\x0e-\x1f\x7f]/;
-// A price as a plain decimal, like 0.05: no signs, exponents or commas.
-const decimal = /^\d{1,4}(\.\d{1,6})?$/;
+// The same rule as the price boxes: no signs, exponents or commas.
+const decimal = new RegExp(`^(?:${PRICE_PATTERN})$`);
 // Blank gives undefined: no price. Null means the price can't be used.
 function readPrice(form: FormData, name: string) {
   const value = text(form, name).trim();
@@ -98,7 +100,7 @@ export function parseConnectionForm(form: FormData): Parsed {
       const price = readPrice(form, field);
       if (price === null)
         return {
-          problem: `Enter each price in dollars per million tokens, from 0 to ${MAX_PRICE}, like 0.05.`,
+          problem: `Enter each price in dollars per million tokens: ${PRICE_RULE}.`,
         };
       if (price !== undefined) settings[field] = price;
     }

@@ -27,6 +27,12 @@ export const CHATBOT_GRADER: keyof typeof graders = "contains";
 export const LONG_WAIT_SECONDS = 300;
 // The highest price per million tokens a connection accepts, in dollars.
 export const MAX_PRICE = 1000;
+// A price as people type it: 0.05, .05 or 5, with up to 6 decimals. The
+// browser checks it before sending and the server checks it again, so what
+// is saved is what was typed. One dot divides the digits, so even a very
+// long input is checked in linear time.
+export const PRICE_PATTERN = String.raw`\s*(\d+(\.\d{0,6})?|\.\d{1,6})\s*`;
+export const PRICE_RULE = `a number from 0 to ${MAX_PRICE} with up to 6 decimals, like 0.05`;
 // Settings that only feed cost estimates. They never reach the chatbot.
 export const priceSettings = ["priceIn", "priceOut"] as const;
 
