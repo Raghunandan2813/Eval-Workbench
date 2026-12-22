@@ -18,12 +18,18 @@ export function providerFor(model: string): Provider {
   if (model === models[0] || model === models[1]) return "groq";
   throw Error("Unsupported model.");
 }
+// A run that grades an uploaded output column stores "uploaded:<column>".
+// It is created completed, so no worker ever claims it.
+export const uploadedPrefix = "uploaded:";
+export const isUploaded = (model: string) => model.startsWith(uploadedPrefix);
 export const modelLabel = (model: string) =>
-  model === decisionModel
-    ? "Gemini Decision 2"
-    : model === geminiModel
-      ? "Gemini 3.5 Flash-Lite"
-      : model.replace("openai/gpt-oss-", "GPT-OSS ").toUpperCase();
+  isUploaded(model)
+    ? "Uploaded · " + model.slice(uploadedPrefix.length)
+    : model === decisionModel
+      ? "Gemini Decision 2"
+      : model === geminiModel
+        ? "Gemini 3.5 Flash-Lite"
+        : model.replace("openai/gpt-oss-", "GPT-OSS ").toUpperCase();
 export type KeyOptions = {
   enabled: boolean;
   workspace: Record<Provider, boolean>;
@@ -34,6 +40,19 @@ export const graders = {
   contains: "Contains",
   json_valid: "Valid JSON",
 };
+// Graders for uploaded outputs: the model graders plus three that need
+// no model. Kept here so forms don't load the grading code.
+export const instantGraders = {
+  ...graders,
+  number: "Number within a tolerance",
+  regex: "Regular expression",
+  fuzzy: "Fuzzy match",
+} as const;
+export type InstantGrader = keyof typeof instantGraders;
+export const instantGraderKinds = Object.keys(instantGraders) as [
+  InstantGrader,
+  ...InstantGrader[],
+];
 export type ModelRates = Record<Provider | "decision", number>;
 export function modelRate(model: string, rates: ModelRates) {
   return model === decisionModel

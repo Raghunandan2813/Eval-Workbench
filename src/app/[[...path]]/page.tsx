@@ -14,6 +14,7 @@ import {
   Clock3,
   Boxes,
   KeyRound,
+  Download,
 } from "lucide-react";
 import { account, googleEnabled } from "@/lib/auth";
 import { Login } from "../login";
@@ -25,19 +26,27 @@ import { KeySettings } from "../keys";
 import { BATCH_SIZE, groupLimit } from "@/lib/limits";
 import { describeDecision } from "@/lib/decisions";
 import { timeEstimate } from "@/lib/quota";
-import type { Run, Dataset } from "@/lib/db/schema";
+import type { Run, Dataset, TableColumns } from "@/lib/db/schema";
 import {
   compare,
   stats,
-  graders,
+  instantGraders,
+  isUploaded,
   modelLabel,
   geminiModel,
   decisionModel,
   modelRate,
   countChanges,
+  uploadedPrefix,
   type ChangeCounts,
 } from "@/lib/eval";
-import { Upload, NewRun, RunProgress } from "../forms";
+import {
+  correctAnswers,
+  rowAnswerCells,
+  rowInputs,
+  rowOutputs,
+} from "@/lib/columns";
+import { Upload, NewRun, RunProgress, GradeOutputs } from "../forms";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 const links = [
@@ -61,7 +70,45 @@ const name = (r: Run) =>
 const grader = (r: Run) =>
   r.grader === "score"
     ? "Rubric score"
-    : graders[r.grader as keyof typeof graders];
+    : (instantGraders[r.grader as keyof typeof instantGraders] ?? r.grader);
+// The grader setting saved with a graded upload, such as a tolerance.
+function instantSetting(r: Run) {
+  try {
+    const s = JSON.parse(r.prompt) as {
+      tolerance?: number;
+      threshold?: number;
+    };
+    if (r.grader === "number") return ` Tolerance ±${s.tolerance ?? 0}.`;
+    if (r.grader === "fuzzy")
+      return ` Minimum similarity ${Math.round((s.threshold ?? 0.8) * 100)}%.`;
+  } catch {}
+  return "";
+}
+// What a model run reads from a multi-column dataset.
+function modelNote(c: TableColumns) {
+  return (
+    [
+      c.inputs.length > 1 &&
+        `Model runs put the "${c.inputs[0]}" column in {{input}}.`,
+      c.answers.length > 1 &&
+        "Model runs check the first correct answer in each row. Grading uploaded outputs accepts any of them.",
+      c.outputs.length > 0 &&
+        "To grade the uploaded outputs without a model, open the dataset.",
+    ]
+      .filter(Boolean)
+      .join(" ") || undefined
+  );
+}
+function Answers({ list }: { list: string[] }) {
+  if (list.length < 2) return list[0] ?? null;
+  return (
+    <ul className="answers">
+      {list.map((answer, i) => (
+        <li key={i}>{answer}</li>
+      ))}
+    </ul>
+  );
+}
 function Heading({
   title,
   children,
@@ -80,7 +127,7 @@ function Table({
   labels,
   children,
 }: {
-  labels: string[];
+  labels: React.ReactNode[];
   children: React.ReactNode;
 }) {
   return (
@@ -88,8 +135,8 @@ function Table({
       <table>
         <thead>
           <tr>
-            {labels.map((l) => (
-              <th key={l}>{l}</th>
+            {labels.map((l, i) => (
+              <th key={i}>{l}</th>
             ))}
           </tr>
         </thead>
@@ -137,16 +184,25 @@ function CasePages({
 }
 function Metrics({ run }: { run: Run }) {
   const s = stats(run);
-  return (
-    <div className="metrics">
-      {[
+  // Graded uploads have no requests, latency or tokens.
+  const items = isUploaded(run.model)
+    ? [
+        ["Overall pass rate", s.completed ? s.rate + "%" : "—"],
+        ["Correct answers", s.passed + " / " + s.answered],
+        ["Failed", (s.answered - s.passed).toLocaleString("en-US")],
+        ["Rows graded", s.completed.toLocaleString("en-US")],
+      ]
+    : [
         ["Overall pass rate", s.completed ? s.rate + "%" : "—"],
         ["Correct answers", s.passed + " / " + s.answered],
         ["Answer accuracy", s.accuracy === null ? "—" : s.accuracy + "%"],
         ["Request errors", String(s.errors)],
         ["Avg. latency", s.answered ? s.latency + " ms" : "—"],
         ["Total tokens", s.tokens.toLocaleString("en-US")],
-      ].map(([label, v]) => (
+      ];
+  return (
+    <div className="metrics">
+      {items.map(([label, v]) => (
         <div key={label}>
           <small>{label}</small>
           <b>{v}</b>
@@ -203,10 +259,18 @@ function Comparison({
     first.datasetId === second.datasetId && first !== second
       ? compare(first, second)
       : null;
+  // Graded uploads accept any correct answer. Model runs use the first.
+  const instant = isUploaded(first.model) || isUploaded(second.model);
   function rows(items: ReturnType<typeof compare>) {
     return (
       <Table
-        labels={["Change", "Input", "Expected", name(first), name(second)]}
+        labels={[
+          "Change",
+          "Input",
+          instant ? "Correct answers" : "Expected",
+          name(first),
+          name(second),
+        ]}
       >
         {items.map(({ x, y, change }) => {
           const c = dataset.cases.find((c) => c.id === x.caseId)!;
@@ -216,7 +280,9 @@ function Comparison({
                 <span className={change}>{change}</span>
               </td>
               <td>{c.input}</td>
-              <td>{c.expected}</td>
+              <td>
+                {instant ? <Answers list={correctAnswers(c)} /> : c.expected}
+              </td>
               <td>{x.error || x.output}</td>
               <td>{y?.error || y?.output}</td>
             </tr>
@@ -349,6 +415,16 @@ export default async function Page({
   ]);
   const { ds, runs, more, changes } = view;
   const rates = providerRates();
+  // Only a dataset with output columns shows the grading form and its
+  // allowance, so other pages make no extra query.
+  const opened =
+    section === "datasets" && id && id !== "new"
+      ? ds.find((d) => d.id === id)
+      : undefined;
+  const gradeRuns =
+    canRun && opened?.columns?.outputs.length
+      ? (await dailyQuota(owner, access)).runs
+      : null;
   if (
     section === "compare" &&
     [q.a, q.b].some(
@@ -404,26 +480,72 @@ export default async function Page({
         );
       const d = ds.find((d) => d.id === id);
       if (!d) notFound();
+      const cols = d.columns;
+      const head = (name: string, role: string) => (
+        <>
+          {name}
+          <small>{role}</small>
+        </>
+      );
       return (
         <>
           <Heading title={d.name}>{runLink(id)}</Heading>
           <h2>
             {(d.caseCount ?? d.cases.length).toLocaleString("en-US")} test cases
           </h2>
+          {cols && gradeRuns && (
+            <GradeOutputs
+              datasetId={d.id}
+              outputs={cols.outputs}
+              runs={gradeRuns}
+              submission={crypto.randomUUID()}
+            />
+          )}
           <CasePages
             page={page}
             total={d.caseCount ?? d.cases.length}
             path={"/datasets/" + id}
           />
-          <Table labels={["#", "Input", "Expected"]}>
-            {d.cases.map((c, i) => (
-              <tr key={c.id}>
-                <td>{(page - 1) * BATCH_SIZE + i + 1}</td>
-                <td>{c.input}</td>
-                <td>{c.expected || "—"}</td>
-              </tr>
-            ))}
-          </Table>
+          {cols ? (
+            <Table
+              labels={[
+                "#",
+                ...cols.inputs.map((n) => head(n, "Input")),
+                ...cols.answers.map((n) => head(n, "Correct answer")),
+                ...cols.outputs.map((n) => head(n, "Output")),
+              ]}
+            >
+              {d.cases.map((c, i) => {
+                const inputs = rowInputs(c),
+                  answers = rowAnswerCells(c, cols),
+                  outputs = rowOutputs(c);
+                return (
+                  <tr key={c.id}>
+                    <td>{(page - 1) * BATCH_SIZE + i + 1}</td>
+                    {cols.inputs.map((_, k) => (
+                      <td key={"i" + k}>{inputs[k]}</td>
+                    ))}
+                    {cols.answers.map((_, k) => (
+                      <td key={"a" + k}>{answers[k] || "—"}</td>
+                    ))}
+                    {cols.outputs.map((_, k) => (
+                      <td key={"o" + k}>{outputs[k]}</td>
+                    ))}
+                  </tr>
+                );
+              })}
+            </Table>
+          ) : (
+            <Table labels={["#", "Input", "Expected"]}>
+              {d.cases.map((c, i) => (
+                <tr key={c.id}>
+                  <td>{(page - 1) * BATCH_SIZE + i + 1}</td>
+                  <td>{c.input}</td>
+                  <td>{c.expected || "—"}</td>
+                </tr>
+              ))}
+            </Table>
+          )}
         </>
       );
     }
@@ -438,6 +560,7 @@ export default async function Page({
                 id: d.id,
                 name: d.name,
                 count: d.caseCount ?? d.cases.length,
+                note: d.columns ? modelNote(d.columns) : undefined,
               }))}
               initial={ds.find((d) => d.id === q.dataset)?.id || ds[0].id}
               keys={keys!}
@@ -465,6 +588,8 @@ export default async function Page({
         (x) =>
           x.datasetId === r.datasetId && x !== r && x.status === "completed",
       );
+      const instant = isUploaded(r.model);
+      const cols = d.columns;
       return (
         <>
           <Heading title={name(r)}>
@@ -476,18 +601,34 @@ export default async function Page({
                 Compare
               </Link>
             )}
+            {!r.id.startsWith("sample") && (
+              <a
+                className="btn secondary"
+                href={"/api/runs/" + r.id + "/export"}
+                download
+              >
+                <Download />
+                Export CSV
+              </a>
+            )}
             {runLink(d.id)}
           </Heading>
           <div className="panel info">
             <b>
               {d.name} · {model(r)} · {grader(r)}
               {!r.id.startsWith("sample") &&
-                (r.providerKeyId ? " · Personal key" : " · Workspace key")}
+                (instant
+                  ? " · Instant"
+                  : r.providerKeyId
+                    ? " · Personal key"
+                    : " · Workspace key")}
             </b>
             <p className="whitespace-pre-wrap my-4">
-              {r.model === decisionModel
-                ? describeDecision(r.prompt)
-                : r.prompt}
+              {instant
+                ? `Graded the uploaded "${r.model.slice(uploadedPrefix.length)}" column with no model call.${instantSetting(r)}`
+                : r.model === decisionModel
+                  ? describeDecision(r.prompt)
+                  : r.prompt}
             </p>
             {grouped && (
               <p>
@@ -580,14 +721,18 @@ export default async function Page({
           )}
           <CasePages page={page} total={total} path={"/runs/" + id} />
           <Table
-            labels={[
-              "Input",
-              r.grader === "score" ? "Expected (unused)" : "Expected",
-              r.grader === "score" ? "Score" : "Output",
-              "Grade",
-              "Latency",
-              "Tokens in / out",
-            ]}
+            labels={
+              instant && cols
+                ? [...cols.inputs, "Correct answers", "Output", "Grade"]
+                : [
+                    "Input",
+                    r.grader === "score" ? "Expected (unused)" : "Expected",
+                    r.grader === "score" ? "Score" : "Output",
+                    "Grade",
+                    "Latency",
+                    "Tokens in / out",
+                  ]
+            }
           >
             {d.cases.map((c) => {
               const x = r.results.find((x) => x.caseId === c.id);
@@ -600,6 +745,23 @@ export default async function Page({
                     : r.status === "failed"
                       ? "Skipped"
                       : "Pending";
+              if (instant && cols) {
+                const inputs = rowInputs(c);
+                return (
+                  <tr key={c.id}>
+                    {cols.inputs.map((_, k) => (
+                      <td key={k}>{inputs[k]}</td>
+                    ))}
+                    <td>
+                      <Answers list={correctAnswers(c)} />
+                    </td>
+                    <td>{x?.output}</td>
+                    <td>
+                      <span className={state}>{state}</span>
+                    </td>
+                  </tr>
+                );
+              }
               return (
                 <tr key={c.id}>
                   <td>{c.input}</td>
@@ -689,8 +851,8 @@ export default async function Page({
                         {s.rate}%
                       </div>
                     </td>
-                    <td>{s.latency} ms</td>
-                    <td>{s.tokens}</td>
+                    <td>{isUploaded(r.model) ? "—" : s.latency + " ms"}</td>
+                    <td>{isUploaded(r.model) ? "—" : s.tokens}</td>
                     <td>
                       <span className={r.status}>{r.status}</span>
                     </td>

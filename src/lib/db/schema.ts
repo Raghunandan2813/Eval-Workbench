@@ -15,6 +15,20 @@ const createdAt = () =>
   timestamp("created_at", { withTimezone: true, mode: "string" })
     .defaultNow()
     .notNull();
+// Column names of a multi-column upload, in file order within each role.
+// inputs[0] is stored in cases.input, the text a model run receives.
+export type TableColumns = {
+  inputs: string[];
+  answers: string[];
+  outputs: string[];
+};
+// The other cells of one row. `answers` is aligned with every answer
+// column and is only stored when there are two or more of them.
+export type CaseExtra = {
+  inputs?: string[];
+  answers?: (string | null)[];
+  outputs?: string[];
+};
 export const datasets = pgTable(
   "datasets",
   {
@@ -24,6 +38,8 @@ export const datasets = pgTable(
     // Only the validated input and expected values. Cleared atomically
     // when the importer publishes the indexed case rows.
     pending: jsonb("pending_cases").$type<[string, string | null][]>(),
+    // Null for input/expected datasets, including every upload before V1.2.
+    columns: jsonb().$type<TableColumns>(),
     createdAt: createdAt(),
   },
   (t) => [
@@ -46,6 +62,14 @@ export const cases = pgTable(
   },
   (t) => [index("dataset_cases").on(t.datasetId, t.position)],
 ).enableRLS();
+// Extra cells of multi-column uploads, kept out of `cases` so the
+// evaluation worker never loads uploaded outputs or unused columns.
+export const caseExtras = pgTable("case_extras", {
+  caseId: text("case_id")
+    .primaryKey()
+    .references(() => cases.id),
+  data: jsonb().$type<CaseExtra>().notNull(),
+}).enableRLS();
 export const providerKeys = pgTable(
   "provider_keys",
   {
@@ -110,12 +134,14 @@ export const usage = pgTable("usage_limits", {
 }).enableRLS();
 export type Dataset = Omit<
   typeof datasets.$inferSelect,
-  "owner" | "pending"
+  "owner" | "pending" | "columns"
 > & {
   runCount?: number;
   caseCount?: number;
+  // Present only for multi-column uploads.
+  columns?: TableColumns | null;
 } & {
-  cases: (typeof cases.$inferSelect)[];
+  cases: (typeof cases.$inferSelect & { extra?: CaseExtra | null })[];
 };
 export type Run = Omit<
   typeof runs.$inferSelect,
