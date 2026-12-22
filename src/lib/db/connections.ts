@@ -8,6 +8,7 @@ import {
 import { and, asc, count, eq, sql } from "drizzle-orm";
 import {
   connections,
+  usage,
   type ConnectionSettings,
   type RunSettings,
 } from "./schema";
@@ -15,11 +16,19 @@ import { masterKey } from "./provider-keys";
 import { rows, type Database } from "./store";
 import {
   connectionFormats,
+  waitText,
+  LONG_WAIT_SECONDS,
   MAX_CONNECTIONS,
   type ChatbotTarget,
   type ConnectionFormat,
   type ConnectionView,
 } from "../connections";
+import { chatbotModel } from "../eval";
+
+// The worker's pause after this chatbot asked it to wait: the chatbot
+// branch of cooldownKey in queue.ts.
+export const chatbotPauseKey = (id: string) =>
+  "chatbot:resume:" + chatbotModel(id);
 
 // Bind each key to its owner, connection and address. A database change
 // can't move a key to another account or send it to another address.
@@ -229,6 +238,10 @@ export async function updateConnection(
           updatedAt: sql`now()`,
         })
         .where(and(eq(connections.id, id), eq(connections.owner, owner)));
+      // A pause came from the old requests, such as a model whose daily
+      // limit is used up. The next run tries the new ones right away.
+      if (changed)
+        await tx.delete(usage).where(eq(usage.key, chatbotPauseKey(id)));
       return null;
     });
   } catch (error) {
@@ -266,6 +279,21 @@ export async function connectionSnapshot(
     .from(connections)
     .where(and(eq(connections.id, id), eq(connections.owner, owner)));
   return row ?? null;
+}
+
+// A run started during a long pause would sit queued for hours with no
+// word, so it is refused with the time left. One primary-key read, on the
+// same database clock as clockSeconds in queue.ts.
+export async function pauseProblem(conn: Database, id: string) {
+  const [row] = await rows<{ wait: number }>(
+    conn,
+    sql`select ${usage.used} - floor(extract(epoch from now() - timestamptz '2025-01-01 00:00:00+00'))::int as wait
+      from ${usage} where ${usage.key} = ${chatbotPauseKey(id)}`,
+  );
+  const wait = Number(row?.wait ?? 0);
+  return wait > LONG_WAIT_SECONDS
+    ? `This chatbot asked WorkBench to wait ${waitText(wait)} before sending more messages. Start the run after that, or edit the connection, for example to use another model or key.`
+    : null;
 }
 
 // Everything needed to send messages, including the key. Never send the

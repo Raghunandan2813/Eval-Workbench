@@ -6,6 +6,8 @@ import {
   chatbotRequest,
   openaiAnswer,
   readReply,
+  waitText,
+  LONG_WAIT_SECONDS,
   MAX_ANSWER_CHARS,
   MAX_MESSAGE_BYTES,
   type ChatbotTarget,
@@ -49,14 +51,30 @@ function statusFailure(
   const http = `(HTTP ${status})`;
   if (status === 429 || status === 503) {
     const wait = waitSeconds(retryAfter, status === 429 ? 60 : 10);
-    const error =
+    const reason =
       status === 429
-        ? `The chatbot's rate limit was reached ${http}. Lower its messages per minute in Connections.`
+        ? `The chatbot's rate limit was reached ${http}.`
         : `The chatbot is temporarily unavailable ${http}.`;
-    // A long wait needs a person, not an unattended retry hours later.
-    return wait > 300
-      ? { error, stopRun: true, retryAfterSeconds: Math.min(wait, 86400) }
-      : { error, retryAfterSeconds: wait };
+    // A long wait needs a person, not an unattended retry hours later. Say
+    // how long, because a used-up daily limit is not fixed by a lower pace.
+    if (wait > LONG_WAIT_SECONDS)
+      return {
+        error: `${reason} It asked WorkBench to wait ${waitText(wait)}. ${
+          status === 429
+            ? "Try again after that, or raise the chatbot's limit."
+            : "Try again after that."
+        }`,
+        stopRun: true,
+        retryAfterSeconds: Math.min(wait, 86400),
+      };
+    // Saved only once retries run out, or when another row stops the run.
+    return {
+      error:
+        status === 429
+          ? `${reason} Lower its messages per minute in Connections, or check whether its daily limit is used up.`
+          : reason,
+      retryAfterSeconds: wait,
+    };
   }
   if (status === 408 || status === 425 || status >= 500)
     return { error: `The chatbot could not answer ${http}.`, transient: true };

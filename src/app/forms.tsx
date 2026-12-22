@@ -29,7 +29,7 @@ import {
   type Provider,
   type KeyOptions,
 } from "@/lib/eval";
-import type { ChatbotOption } from "@/lib/connections";
+import { CHATBOT_GRADER, type ChatbotOption } from "@/lib/connections";
 import { WorkspaceLink } from "./navigation";
 import { placeholderList, placeholderNames } from "@/lib/prompt";
 import {
@@ -793,7 +793,13 @@ export function NewRun({
           </p>
           <label>
             Grader
-            <select name="grader">
+            {/* A new default when switching between a model and a chatbot.
+                A choice made by hand survives a change of dataset. */}
+            <select
+              name="grader"
+              key={chatbot ? "chatbot" : "model"}
+              defaultValue={chatbot ? CHATBOT_GRADER : undefined}
+            >
               {Object.entries(graders).map(([k, v]) => (
                 <option value={k} key={k}>
                   {v}
@@ -801,6 +807,13 @@ export function NewRun({
               ))}
             </select>
           </label>
+          {chatbot && (
+            <p>
+              Chatbots usually answer in full sentences.{" "}
+              {graders[CHATBOT_GRADER]} passes a reply that includes a correct
+              answer.
+            </p>
+          )}
         </>
       )}
       {chatbot ? (

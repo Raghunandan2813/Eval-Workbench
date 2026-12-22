@@ -1,6 +1,7 @@
 // Chatbot connections: the rules shared by the form, the server and the
 // worker. No server-only imports, so client components can use it.
 import type { ConnectionSettings } from "./db/schema";
+import type { graders } from "./eval";
 
 export const connectionFormats = ["openai", "json"] as const;
 export type ConnectionFormat = (typeof connectionFormats)[number];
@@ -18,6 +19,24 @@ export const MAX_TIMEOUT_SECONDS = 60;
 export const MAX_ANSWER_CHARS = 16_000;
 export const MAX_MESSAGE_BYTES = 1024 * 1024;
 export const defaultBody = '{"message": "{{message}}"}';
+// Chatbots usually answer in full sentences, so a chatbot run starts with
+// the grader that passes a reply containing a correct answer.
+export const CHATBOT_GRADER: keyof typeof graders = "contains";
+// A chatbot that asks to wait longer than this needs a person: its run
+// stops, and new runs on the connection are refused until the time passes.
+export const LONG_WAIT_SECONDS = 300;
+
+// A rough, readable wait, such as "about 5 hours".
+export function waitText(seconds: number) {
+  const s = Math.max(1, Math.ceil(seconds));
+  if (s < 90) return s === 1 ? "1 second" : `${s} seconds`;
+  if (s < 3300) return `about ${Math.round(s / 60)} minutes`;
+  if (s <= 129_600) {
+    const hours = Math.round(s / 3600);
+    return `about ${hours} ${hours === 1 ? "hour" : "hours"}`;
+  }
+  return `about ${Math.round(s / 86_400)} days`;
+}
 
 // What a browser may see about a connection: never the key.
 export type ConnectionView = {

@@ -26,7 +26,7 @@ import {
   providerFor,
   providerLabel,
 } from "@/lib/eval";
-import { connectionSnapshot } from "@/lib/db/connections";
+import { connectionSnapshot, pauseProblem } from "@/lib/db/connections";
 import { decisionForm, decisionLabels } from "@/lib/decisions";
 import { datasetPlaceholders, promptProblem } from "@/lib/prompt";
 import { keysEnabled, workspaceKey } from "@/lib/db/provider-keys";
@@ -183,6 +183,9 @@ async function launchChatbot(
     return "Could not load this connection. Try again.";
   if (!connection)
     return "That chatbot connection was deleted. Choose another one.";
+  // If the check itself fails, the run can still queue normally.
+  const paused = await pauseProblem(db, connection.id).catch(() => null);
+  if (paused) return paused;
   const values = {
     ...data,
     mode: "independent" as const,

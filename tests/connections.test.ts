@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { fixture } from "./database";
 import { demo, samples } from "../src/lib/demo";
-import { chatbotModel, stats } from "../src/lib/eval";
+import { chatbotModel, graders, stats } from "../src/lib/eval";
 import {
   addressProblem,
   guardedLookup,
@@ -22,16 +22,20 @@ import {
   keyProblem,
   readReply,
   settingsProblem,
+  waitText,
+  CHATBOT_GRADER,
   type ChatbotTarget,
 } from "../src/lib/connections";
 import { parseConnectionForm } from "../src/lib/connection-form";
 import { transport, probeChatbot } from "../src/lib/chatbot";
 import {
+  chatbotPauseKey,
   chatbotTarget,
   connectionList,
   connectionSnapshot,
   createConnection,
   deleteConnection,
+  pauseProblem,
   testAllowed,
   updateConnection,
   type ConnectionInput,
@@ -1376,4 +1380,188 @@ test("the Test button sends one message with the saved settings and is rate limi
   for (let i = 0; i < 10; i++) assert.equal(await testAllowed(conn, "a"), true);
   assert.equal(await testAllowed(conn, "a"), false);
   assert.equal(await testAllowed(conn, "b"), true);
+});
+
+test("a wait is described in plain words", () => {
+  for (const [seconds, text] of [
+    [0, "1 second"],
+    [1, "1 second"],
+    [45, "45 seconds"],
+    [301, "about 5 minutes"],
+    [3299, "about 55 minutes"],
+    [3300, "about 1 hour"],
+    [18_000, "about 5 hours"],
+    [129_600, "about 36 hours"],
+    [129_601, "about 2 days"],
+    [30 * 86_400, "about 30 days"],
+  ] as const)
+    assert.equal(waitText(seconds), text, String(seconds));
+});
+
+test("a rate limit reply says how long the chatbot asked to wait", async (t) => {
+  const reply: { current: () => HttpReply } = {
+    current: () => ({ status: 429, retryAfter: "17", body: "" }),
+  };
+  t.mock.method(transport, "post", async () => reply.current());
+  const target: ChatbotTarget = {
+    format: "openai",
+    url: groq.url,
+    settings: { model: "openai/gpt-oss-20b" },
+    key: groqKey,
+    timeoutMs: 30000,
+  };
+  async function refusal() {
+    const sent = await probeChatbot(target, "Hi");
+    assert.ok("failure" in sent);
+    return sent.failure;
+  }
+  // A short wait is retried. Its message is saved only if retries run out.
+  assert.deepEqual(await refusal(), {
+    error:
+      "The chatbot's rate limit was reached (HTTP 429). Lower its messages per minute in Connections, or check whether its daily limit is used up.",
+    retryAfterSeconds: 17,
+  });
+  // A used-up daily limit asks for hours: the run stops and says how long.
+  reply.current = () => ({ status: 429, retryAfter: "18000", body: "" });
+  assert.deepEqual(await refusal(), {
+    error:
+      "The chatbot's rate limit was reached (HTTP 429). It asked WorkBench to wait about 5 hours. Try again after that, or raise the chatbot's limit.",
+    stopRun: true,
+    retryAfterSeconds: 18000,
+  });
+  // An HTTP date works too.
+  reply.current = () => ({
+    status: 503,
+    retryAfter: new Date(Date.now() + 2 * 3_600_000).toUTCString(),
+    body: "",
+  });
+  const unavailable = await refusal();
+  assert.equal(
+    unavailable.error,
+    "The chatbot is temporarily unavailable (HTTP 503). It asked WorkBench to wait about 2 hours. Try again after that.",
+  );
+  assert.equal(unavailable.stopRun, true);
+  // The message keeps the chatbot's wait; the pause lasts at most a day.
+  reply.current = () => ({
+    status: 429,
+    retryAfter: String(3 * 86_400),
+    body: "",
+  });
+  const days = await refusal();
+  assert.match(days.error!, / wait about 3 days\. /);
+  assert.equal(days.retryAfterSeconds, 86_400);
+  // Without the header: a short default wait, retried.
+  reply.current = () => ({ status: 503, retryAfter: null, body: "" });
+  assert.deepEqual(await refusal(), {
+    error: "The chatbot is temporarily unavailable (HTTP 503).",
+    retryAfterSeconds: 10,
+  });
+});
+
+test("a chatbot that asks to wait for hours stops the run and refuses new runs until the connection changes", async (t) => {
+  const { conn, pg } = await database(t);
+  const id = await connection(conn, "a", { ...groq, rpm: 600 });
+  const reply: { current: () => HttpReply } = {
+    current: () => ({ status: 429, retryAfter: "18000", body: "" }),
+  };
+  t.mock.method(transport, "post", async () => reply.current());
+  assert.equal(await pauseProblem(conn, id), null);
+  assert.equal(
+    await admitRun("a", await chatbotRun(conn, "r-daily", id), conn),
+    null,
+  );
+  const job = await claim(conn, 4);
+  assert.equal(job?.run.id, "r-daily");
+  assert.ok(await processJob(conn, job!));
+  // The run stops at once instead of retrying for hours.
+  const stopped = await savedRun(conn, "r-daily");
+  assert.equal(stopped.status, "failed");
+  assert.deepEqual(
+    stopped.results.map((r) => r.error),
+    Array(4).fill(
+      "The chatbot's rate limit was reached (HTTP 429). It asked WorkBench to wait about 5 hours. Try again after that, or raise the chatbot's limit.",
+    ),
+  );
+  // The worker's pause and the launch check use the same key and clock.
+  const [pause] = (
+    await pg.query<{ key: string }>(
+      "select key from usage_limits where key like '%resume%'",
+    )
+  ).rows;
+  assert.equal(pause.key, chatbotPauseKey(id));
+  assert.equal(
+    await pauseProblem(conn, id),
+    "This chatbot asked WorkBench to wait about 5 hours before sending more messages. Start the run after that, or edit the connection, for example to use another model or key.",
+  );
+  // A new name changes no request, so the pause stays.
+  const renamed = { ...groq, rpm: 600, name: "Renamed bot", key: undefined };
+  assert.equal(await updateConnection(conn, "a", id, 1, renamed), null);
+  assert.match((await pauseProblem(conn, id))!, /about 5 hours/);
+  // Another model is a new request: the pause ends, and a run starts at once.
+  assert.equal(
+    await updateConnection(conn, "a", id, 1, {
+      ...renamed,
+      settings: { ...groq.settings, model: "openai/gpt-oss-120b" },
+    }),
+    null,
+  );
+  assert.equal(await pauseProblem(conn, id), null);
+  reply.current = () => openaiReply("Billing");
+  assert.equal(
+    await admitRun("a", await chatbotRun(conn, "r-next", id), conn),
+    null,
+  );
+  assert.equal((await claim(conn, 4))?.run.id, "r-next");
+  // A short pause from a per-minute limit never blocks a launch.
+  await pg.exec(
+    "update runs set status = 'failed', lease = null where id = 'r-next'; delete from usage_limits",
+  );
+  reply.current = () => ({ status: 429, retryAfter: "40", body: "" });
+  assert.equal(
+    await admitRun("a", await chatbotRun(conn, "r-minute", id), conn),
+    null,
+  );
+  const minute = await claim(conn, 4);
+  assert.equal(minute?.run.id, "r-minute");
+  assert.ok(await processJob(conn, minute!));
+  const [{ status }] = (
+    await pg.query<{ status: string }>(
+      "select status from runs where id = 'r-minute'",
+    )
+  ).rows;
+  assert.equal(status, "chatbot:retrying");
+  assert.equal(await pauseProblem(conn, id), null);
+});
+
+test("chatbot runs start with Contains, which passes answers given as sentences", async (t) => {
+  const { conn, pg } = await database(t);
+  assert.equal(CHATBOT_GRADER, "contains");
+  assert.ok(CHATBOT_GRADER in graders);
+  const id = await connection(conn, "a", { ...groq, rpm: 600 });
+  // Right answers written as sentences with markdown, as chatbots often do.
+  t.mock.method(
+    transport,
+    "post",
+    async (_: string, _h: Record<string, string>, body: string) => {
+      const ticket: string = JSON.parse(body).messages.at(-1).content;
+      return openaiReply(`This ticket is about **${labels.get(ticket)}**.`);
+    },
+  );
+  for (const [runId, grader] of [
+    ["r-contains", CHATBOT_GRADER],
+    ["r-exact", "exact"],
+  ] as const) {
+    assert.equal(
+      await admitRun("a", await chatbotRun(conn, runId, id, { grader }), conn),
+      null,
+    );
+    await drain(conn, pg);
+  }
+  const contains = stats(await savedRun(conn, "r-contains"));
+  const exact = stats(await savedRun(conn, "r-exact"));
+  assert.ok(contains.completed > 0);
+  assert.equal(contains.errors, 0);
+  assert.equal(contains.passed, contains.completed);
+  assert.equal(exact.completed, contains.completed);
+  assert.equal(exact.passed, 0);
 });
