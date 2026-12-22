@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   apiCaller,
+  DATASET_GONE,
   failJson,
   isFailure,
   json,
@@ -78,7 +79,7 @@ export async function POST(request: Request) {
     );
     if (columns === false)
       return fail(503, "Could not read the dataset. Try again.");
-    if (columns === undefined) return fail(404, "Dataset not found.");
+    if (columns === undefined) return fail(404, DATASET_GONE);
     prompt = rowSlots(columns?.inputs ?? [], datasetPlaceholders(columns));
   }
   const started = await startChatbotRun(

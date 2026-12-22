@@ -226,8 +226,11 @@ th,
 td {
   padding: 16px 20px;
   min-width: 90px;
-  max-width: 380px;
-  overflow-wrap: anywhere;
+  /* A column is at least as wide as its longest word, so words aren't
+     split. The limit is lower on small screens: a long link wraps there
+     instead of making the table very wide. */
+  max-width: clamp(160px, 30vw, 380px);
+  overflow-wrap: break-word;
 }
 th {
   background: #fafbfe;

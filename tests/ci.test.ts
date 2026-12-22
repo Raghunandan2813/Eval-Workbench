@@ -1,8 +1,18 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fixture } from "./database";
 import { createAuthFixture } from "./auth-fixture.mjs";
 import {
@@ -27,7 +37,7 @@ import {
 } from "../src/lib/db/tokens";
 import { ciChoices, datasetColumns, runReport } from "../src/lib/db/ci";
 import { startChatbotRun } from "../src/lib/chatbot-runs";
-import { startFailure } from "../src/lib/api";
+import { CONNECTION_GONE, DATASET_GONE, startFailure } from "../src/lib/api";
 import { ownerAccess } from "../src/lib/owner-access";
 import {
   chatbotPauseKey,
@@ -681,7 +691,7 @@ test("CI starts a chatbot run like the run form, with the same ID, checks and al
   };
   assert.deepEqual(await refused({ model: chatbotModel(randomUUID()) }), {
     status: 404,
-    message: "Connection not found.",
+    message: CONNECTION_GONE,
     kind: "missing",
   });
   assert.equal((await refused({ model: chatbotModel(theirs) })).status, 404);
@@ -692,12 +702,12 @@ test("CI starts a chatbot run like the run form, with the same ID, checks and al
   });
   assert.deepEqual(await refused({ datasetId: "d-theirs" }), {
     status: 404,
-    message: "Dataset not found.",
+    message: DATASET_GONE,
     kind: "rejected",
   });
   assert.deepEqual(await refused({ datasetId: "d-missing" }), {
     status: 404,
-    message: "Dataset not found.",
+    message: DATASET_GONE,
     kind: "rejected",
   });
   assert.deepEqual(await refused({ prompt: "Hello" }), {
@@ -936,6 +946,65 @@ test("a token's owner is read with the secret key, kept for a minute, and never 
   });
 });
 
+test("the workflow script stops with its reason in the log, on the summary page and as an annotation", (t) => {
+  const bash = [
+    process.env.BASH_BIN,
+    "C:/Program Files/Git/bin/bash.exe",
+    "/usr/bin/bash",
+    "/bin/bash",
+  ].find((path) => path && existsSync(path));
+  if (!bash) return t.skip("bash not found");
+  // The script up to the end of stop(), then one call to it.
+  const end = workflowScript.indexOf("}", workflowScript.indexOf("stop() {"));
+  const dir = mkdtempSync(join(tmpdir(), "workbench-stop-"));
+  const stop = (call: string) => {
+    const summary = join(dir, "summary.md");
+    rmSync(summary, { force: true });
+    const run = spawnSync(
+      bash,
+      ["-c", [...workflowScript.slice(0, end + 1), call].join("\n")],
+      {
+        cwd: dir,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          WORKBENCH_URL: "https://workbench.example",
+          WORKBENCH_TOKEN: "",
+          GITHUB_STEP_SUMMARY: summary,
+        },
+      },
+    );
+    assert.equal(run.status, 1, run.stderr);
+    return { log: run.stdout, summary: readFileSync(summary, "utf8") };
+  };
+  try {
+    // A failed check: the log and the summary keep the text as it is. The
+    // annotation is one line: GitHub reads %0A as a new line and %25 as a
+    // percent sign.
+    const reason = [
+      "Failed: abc1234 on Set [1]",
+      "Pass rate 50% (1 of 2 rows) is below the minimum of 80%.",
+      "https://workbench.example/runs/r-1?a=1&b=2",
+    ].join("\n");
+    writeFileSync(join(dir, "reason.txt"), reason + "\n");
+    const failed = stop('stop "$(cat reason.txt)"');
+    assert.equal(
+      failed.log,
+      reason +
+        "\n::error title=WorkBench::Failed: abc1234 on Set [1]%0APass rate 50%25 (1 of 2 rows) is below the minimum of 80%25.%0Ahttps://workbench.example/runs/r-1?a=1&b=2\n",
+    );
+    assert.equal(failed.summary, reason + "\n");
+    // A carriage return never reaches the annotation.
+    const windows = stop("stop $'one\\r\\ntwo'");
+    assert.equal(
+      windows.log,
+      "one\r\ntwo\n::error title=WorkBench::one%0Atwo\n",
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("the workflow file has the choices as quoted values, the token only as a secret, and a safe script", () => {
   const yaml = workflowYaml({
     site: "https://workbench.example",
@@ -975,6 +1044,11 @@ test("the workflow file has the choices as quoted values, the token only as a se
   );
   assert.ok(text.includes('"${LABEL:0:7}"'));
   assert.ok(text.includes("  sleep 20"));
+  // Every way the job fails goes through stop(), which shows the reason on
+  // the summary page and as an annotation, not only in the log.
+  assert.equal(text.match(/exit 1/g)?.length, 1);
+  assert.ok(text.includes('    422) stop "$(cat check.txt)" ;;'));
+  assert.ok(text.includes('  echo "::error title=WorkBench::$note"'));
   // A quote in a value can't end the YAML string.
   assert.ok(
     workflowYaml({

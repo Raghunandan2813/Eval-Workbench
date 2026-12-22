@@ -44,6 +44,13 @@ export const failText = (f: Failure) => text(f.status, f.message, f.headers);
 export const isFailure = (value: Caller | Failure): value is Failure =>
   "status" in value;
 
+// A deleted or remade dataset or chatbot has a new ID, so an old workflow
+// file stops working. Say how to fix it, not only what's missing.
+export const DATASET_GONE =
+  "Dataset not found. If you deleted it or uploaded it again, copy a new workflow file from the CI/CD page.";
+export const CONNECTION_GONE =
+  "Connection not found. If you deleted it or made it again, copy a new workflow file from the CI/CD page.";
+
 // Who is calling, from the Authorization header, or why the request
 // can't go ahead. Starting runs needs a member who may start runs;
 // reading needs any account that isn't paused, like the app's pages.
@@ -135,10 +142,7 @@ const startProblems = new Map<string, Failure>([
     "This account cannot start runs.",
     { status: 403, message: "This account cannot start runs." },
   ],
-  [
-    "This dataset is unavailable.",
-    { status: 404, message: "Dataset not found." },
-  ],
+  ["This dataset is unavailable.", { status: 404, message: DATASET_GONE }],
   [
     "That chatbot connection changed or was deleted. Refresh and choose it again.",
     {
@@ -165,8 +169,7 @@ export function startFailure(p: StartProblem): Failure {
         "Could not confirm the run. Retry with the same Idempotency-Key.",
       headers: { "Retry-After": "5" },
     };
-  if (p.kind === "missing")
-    return { status: 404, message: "Connection not found." };
+  if (p.kind === "missing") return { status: 404, message: CONNECTION_GONE };
   if (p.kind === "paused") return { status: 409, message: p.problem };
   const known = startProblems.get(p.problem);
   if (known) return known;

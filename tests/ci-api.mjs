@@ -61,6 +61,16 @@ async function finish(sql, run, pass, errors = 0) {
   await sql`update runs set status = 'completed' where id = ${run}`;
 }
 
+// A deleted or remade dataset or chatbot gets a new ID. The answer says how
+// to fix the workflow file.
+const datasetGone =
+  /^Dataset not found\. If you deleted it or uploaded it again, copy a new workflow file from the CI\/CD page\.$/;
+const connectionGone =
+  /^Connection not found\. If you deleted it or made it again, copy a new workflow file from the CI\/CD page\.$/;
+// GitHub shows these lines in the run's Annotations box.
+const annotation = (text) =>
+  new RegExp("^::error title=WorkBench::" + text, "m");
+
 const bashPath =
   process.env.BASH_BIN ||
   ["C:/Program Files/Git/bin/bash.exe", "/usr/bin/bash", "/bin/bash"].find(
@@ -175,9 +185,9 @@ await withLocalStack(
       [{ ...body, prompt: "Hi\u0000{{input}}" }, 400, /^prompt must be/],
       [{ ...body, prompt: "No placeholder" }, 400, /exactly one \{\{input\}\}/],
       [{ ...body, grader: "fuzzy" }, 400, /^grader must be/],
-      [{ ...body, dataset: "d-2" }, 404, /^Dataset not found\.$/],
-      [{ ...body, dataset: "d-missing" }, 404, /^Dataset not found\.$/],
-      [{ ...body, connection: randomUUID() }, 404, /^Connection not found\.$/],
+      [{ ...body, dataset: "d-2" }, 404, datasetGone],
+      [{ ...body, dataset: "d-missing" }, 404, datasetGone],
+      [{ ...body, connection: randomUUID() }, 404, connectionGone],
       [{ ...body, prompt: "x".repeat(17000) }, 413, /over 16 KB/],
     ]) {
       res = await start(request);
@@ -294,12 +304,13 @@ await withLocalStack(
     assert.equal(res.json.failed, 3);
     assert.equal(res.json.passRate, 85);
 
+    // Read-only and paused accounts. Each server keeps an account's role
+    // for a minute, so set the roles before the accounts' first requests.
+    auth.find("user-2@example.invalid").workbench = { role: "viewer" };
+    auth.find("user-3@example.invalid").workbench = { role: "disabled" };
     // Another account's token sees nothing of user 1.
     const two = await token(sql, "user-2", "Theirs");
     assert.equal((await call("/api/v1/runs/" + id, { auth: two })).status, 404);
-    // Read-only and paused accounts.
-    auth.find("user-2@example.invalid").workbench = { role: "viewer" };
-    auth.find("user-3@example.invalid").workbench = { role: "disabled" };
     res = await call("/api/v1/runs", {
       auth: two,
       method: "POST",
@@ -403,6 +414,16 @@ await withLocalStack(
         done.output,
         /1 answer that passed in v1 got a request error/,
       );
+      assert.match(
+        done.output,
+        annotation(
+          "Failed: fedcba9 on Private set \\[1\\]%0APass rate 75%25 \\(15 of 20 rows\\) is below the minimum of 95%25\\.%0A",
+        ),
+      );
+      assert.match(
+        readFileSync(join(dir, "summary.md"), "utf8"),
+        /Failed: fedcba9 on Private set \[1\]\nPass rate 75%/,
+      );
       // A start that's refused stops at once with the reason.
       done = await workflow(dir, {
         ...base,
@@ -410,15 +431,58 @@ await withLocalStack(
         GITHUB_RUN_ID: "103",
       });
       assert.equal(done.code, 1, done.output);
-      assert.match(done.output, /Could not start the run \(HTTP 404\)\./);
-      assert.match(done.output, /Connection not found\./);
+      assert.match(
+        done.output,
+        annotation(
+          "Could not start the run \\(HTTP 404\\)\\. Connection not found\\. If you deleted it or made it again, copy a new workflow file from the CI/CD page\\.$",
+        ),
+      );
+      assert.match(
+        readFileSync(join(dir, "summary.md"), "utf8"),
+        /Could not start the run \(HTTP 404\)\. Connection not found\./,
+      );
       done = await workflow(dir, {
         ...base,
         WORKBENCH_TOKEN: "wbk_wrong",
         GITHUB_RUN_ID: "104",
       });
       assert.equal(done.code, 1, done.output);
-      assert.match(done.output, /HTTP 401/);
+      assert.match(
+        done.output,
+        annotation(
+          "Could not start the run \\(HTTP 401\\)\\. This access token isn't valid\\. Make a new one on the CI/CD page\\.$",
+        ),
+      );
+      // An address that answers with a web page, not WorkBench's API. The
+      // log shows the start of the page, to help find the right address.
+      done = await workflow(dir, {
+        ...base,
+        WORKBENCH_URL: address + "/not-workbench",
+        GITHUB_RUN_ID: "105",
+      });
+      assert.equal(done.code, 1, done.output);
+      assert.match(done.output, /<html|<!DOCTYPE/i);
+      assert.match(
+        done.output,
+        annotation(
+          "Could not start the run \\(HTTP 404\\)\\. Check that WORKBENCH_URL is the address shown on the CI/CD page\\.$",
+        ),
+      );
+      // An address where nothing answers. The web page saved by the last
+      // job is gone, so it can't be shown as this job's reason.
+      done = await workflow(dir, {
+        ...base,
+        WORKBENCH_URL: "http://127.0.0.1:9",
+        GITHUB_RUN_ID: "106",
+      });
+      assert.equal(done.code, 1, done.output);
+      assert.doesNotMatch(done.output, /<html|<!DOCTYPE/i);
+      assert.match(
+        done.output,
+        annotation(
+          "Could not start the run \\(HTTP 000\\)\\. Check that WORKBENCH_URL is the address shown on the CI/CD page\\.$",
+        ),
+      );
       console.log("Workflow script checks passed");
     } finally {
       rmSync(dir, { recursive: true, force: true });
