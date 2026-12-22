@@ -25,6 +25,10 @@ export const CHATBOT_GRADER: keyof typeof graders = "contains";
 // A chatbot that asks to wait longer than this needs a person: its run
 // stops, and new runs on the connection are refused until the time passes.
 export const LONG_WAIT_SECONDS = 300;
+// The highest price per million tokens a connection accepts, in dollars.
+export const MAX_PRICE = 1000;
+// Settings that only feed cost estimates. They never reach the chatbot.
+export const priceSettings = ["priceIn", "priceOut"] as const;
 
 // A rough, readable wait, such as "about 5 hours".
 export function waitText(seconds: number) {

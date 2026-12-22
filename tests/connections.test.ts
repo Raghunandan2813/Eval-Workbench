@@ -6,7 +6,14 @@ import type { AddressInfo } from "node:net";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { fixture } from "./database";
 import { demo, samples } from "../src/lib/demo";
-import { chatbotModel, graders, stats } from "../src/lib/eval";
+import {
+  chatbotModel,
+  formatCost,
+  graders,
+  measures,
+  runCost,
+  stats,
+} from "../src/lib/eval";
 import {
   addressProblem,
   guardedLookup,
@@ -1564,4 +1571,184 @@ test("chatbot runs start with Contains, which passes answers given as sentences"
   assert.equal(contains.passed, contains.completed);
   assert.equal(exact.completed, contains.completed);
   assert.equal(exact.passed, 0);
+});
+
+test("prices are optional, never reach the chatbot and never stop a run", () => {
+  const form = (fields: Record<string, string>) => {
+    const data = new FormData();
+    const all = {
+      id: "",
+      version: "",
+      name: "Test bot",
+      format: "openai",
+      url: "https://api.groq.com/openai/v1/chat/completions",
+      model: "llama-3.1-8b-instant",
+      rpm: "30",
+      timeout: "30",
+      ...fields,
+    };
+    for (const [k, v] of Object.entries(all)) data.set(k, v);
+    return data;
+  };
+  const settings = (fields: Record<string, string>) => {
+    const parsed = parseConnectionForm(form(fields));
+    assert.equal(parsed.problem, undefined, JSON.stringify(fields));
+    return parsed.input!.settings;
+  };
+  assert.deepEqual(settings({ priceIn: "0.05", priceOut: " 0.08 " }), {
+    model: "llama-3.1-8b-instant",
+    system: undefined,
+    priceIn: 0.05,
+    priceOut: 0.08,
+  });
+  // Blank prices aren't saved, so older connections keep their shape.
+  assert.deepEqual(settings({ priceIn: "", priceOut: "  " }), {
+    model: "llama-3.1-8b-instant",
+    system: undefined,
+  });
+  assert.deepEqual(settings({ priceIn: "0", priceOut: "1000" }), {
+    model: "llama-3.1-8b-instant",
+    system: undefined,
+    priceIn: 0,
+    priceOut: 1000,
+  });
+  assert.equal(settings({ priceOut: "2.500000" }).priceOut, 2.5);
+  for (const bad of [
+    "-1",
+    "+1",
+    "abc",
+    "1e3",
+    "0x10",
+    "Infinity",
+    "NaN",
+    "1,5",
+    ".5",
+    "5.",
+    "1000.01",
+    "10000",
+    "0.1234567",
+    "$1",
+    "1 2",
+  ])
+    for (const field of ["priceIn", "priceOut"])
+      assert.match(
+        parseConnectionForm(form({ [field]: bad })).problem!,
+        /dollars per million tokens, from 0 to 1000/,
+        field + "=" + bad,
+      );
+  // Custom JSON replies report no tokens, so their prices are ignored.
+  assert.deepEqual(
+    settings({
+      format: "json",
+      url: "https://bot.example.com/chat",
+      body: '{"q": "{{message}}"}',
+      priceIn: "abc",
+      priceOut: "2",
+    }),
+    { body: '{"q": "{{message}}"}', header: undefined, answer: undefined },
+  );
+  // The control-character check reads text fields only.
+  assert.match(
+    parseConnectionForm(form({ system: "a\0b", priceIn: "1" })).problem!,
+    /control characters/,
+  );
+  const { body } = chatbotRequest({
+    format: "openai",
+    settings: { model: "m", system: "Be brief.", priceIn: 1, priceOut: 2 },
+    key: null,
+    timeoutMs: 1000,
+  });
+  assert.deepEqual(JSON.parse(body("Where is my order?")), {
+    model: "m",
+    messages: [
+      { role: "system", content: "Be brief." },
+      { role: "user", content: "Where is my order?" },
+    ],
+  });
+});
+
+test("a chatbot run keeps the prices it started with and shows its cost", async (t) => {
+  const { conn, pg } = await database(t);
+  const priced = { ...groq.settings, priceIn: 2, priceOut: 6 };
+  const id = await connection(conn, "a", {
+    ...groq,
+    rpm: 600,
+    settings: priced,
+  });
+  const snapshot = (await connectionSnapshot(conn, "a", id))!;
+  assert.deepEqual(snapshot, {
+    id,
+    version: 1,
+    name: "Test bot",
+    rpm: 600,
+    timeoutMs: 30000,
+    priceIn: 2,
+    priceOut: 6,
+  });
+  const run = await chatbotRun(conn, "r-priced", id);
+  assert.equal(await admitRun("a", run, conn), null);
+  // A pause from the chatbot, as after a rate limit reply.
+  await pg.exec(
+    `insert into usage_limits(key, used) values ('${chatbotPauseKey(id)}', 1)`,
+  );
+  // New prices, or none, keep the version, the pause and the queued run.
+  for (const settings of [
+    { ...groq.settings, priceIn: 3, priceOut: 9 },
+    { ...groq.settings },
+    { ...groq.settings, priceOut: 1 },
+  ]) {
+    assert.equal(
+      await updateConnection(conn, "a", id, 1, {
+        ...groq,
+        rpm: 600,
+        settings,
+        key: undefined,
+      }),
+      null,
+    );
+    assert.equal((await connectionSnapshot(conn, "a", id))!.version, 1);
+  }
+  assert.equal(
+    (
+      await pg.query("select key from usage_limits where key = $1", [
+        chatbotPauseKey(id),
+      ])
+    ).rows.length,
+    1,
+  );
+  // New runs get the new prices. Prices that were removed are left out.
+  const latest = (await connectionSnapshot(conn, "a", id))!;
+  assert.equal(latest.priceOut, 1);
+  assert.equal("priceIn" in latest, false);
+  await pg.exec(
+    `delete from usage_limits where key = '${chatbotPauseKey(id)}'`,
+  );
+  t.mock.method(
+    transport,
+    "post",
+    async (_: string, _h: Record<string, string>, body: string) =>
+      openaiReply(labels.get(JSON.parse(body).messages.at(-1).content)),
+  );
+  await drain(conn, pg);
+  const saved = await savedRun(conn, "r-priced");
+  assert.equal(saved.status, "completed");
+  assert.deepEqual(saved.settings?.connection, snapshot);
+  const m = measures(saved)!;
+  // 20 replies of 7 input and 2 output tokens, at the prices of the start.
+  assert.deepEqual([m.tokensIn, m.tokensOut], [140, 40]);
+  assert.equal(runCost(saved, m), (140 * 2 + 40 * 6) / 1e6);
+  assert.equal(formatCost(runCost(saved, m)!), "$0.00052");
+  assert.deepEqual(m.errors, []);
+  assert.equal(typeof m.median, "number");
+  // A change to the requests still makes a new version.
+  assert.equal(
+    await updateConnection(conn, "a", id, 1, {
+      ...groq,
+      rpm: 600,
+      settings: { model: "other", priceOut: 1 },
+      key: undefined,
+    }),
+    null,
+  );
+  assert.equal((await connectionSnapshot(conn, "a", id))!.version, 2);
 });

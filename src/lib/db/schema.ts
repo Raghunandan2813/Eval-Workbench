@@ -91,6 +91,11 @@ export type ConnectionSettings = {
   body?: string;
   answer?: string;
   header?: string;
+  // OpenAI-compatible only: US dollars per million input and output
+  // tokens, for cost estimates. Never sent to the chatbot, so changing
+  // them doesn't change requests or stop runs.
+  priceIn?: number;
+  priceOut?: number;
 };
 export const connections = pgTable(
   "connections",
@@ -117,16 +122,31 @@ export const connections = pgTable(
   },
   (t) => [unique().on(t.owner, t.name)],
 ).enableRLS();
-// Fixed when a chatbot run starts: the connection version it uses and the
-// name its pages show. Null for model runs.
+// Fixed when a run starts. Null for a model run without a version label.
 export type RunSettings = {
+  // Chatbot runs: the connection version the run uses, the name its pages
+  // show, and the prices for its cost estimate, if any were entered.
   connection?: {
     id: string;
     version: number;
     name: string;
     rpm: number;
     timeoutMs: number;
+    priceIn?: number;
+    priceOut?: number;
   };
+  // A version label such as "v2", shown instead of the run ID.
+  label?: string;
+};
+// Response times, token counts and the most common request errors of one
+// run. Loaded only for the run a page is about, never for whole lists.
+export type Measures = {
+  // Milliseconds, over rows that got an answer. Null when none did.
+  median: number | null;
+  p95: number | null;
+  tokensIn: number;
+  tokensOut: number;
+  errors: { message: string; count: number }[];
 };
 export const runs = pgTable(
   "runs",
@@ -208,5 +228,6 @@ export type Run = Omit<
     totalLatency: number;
     tokens: number;
   };
+  measures?: Measures;
   results: (typeof results.$inferSelect)[];
 };

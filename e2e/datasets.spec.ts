@@ -64,6 +64,15 @@ test("a CSV with outputs is graded instantly, compared and exported", async ({
   ).toBeVisible();
   for (const count of ["1 Fixed", "2 Broken", "2 Unchanged", "0 Error"])
     await expect(page.getByText(count, { exact: true })).toBeVisible();
+  // Two answers that were right in version 1 are wrong in version 2.
+  await expect(page.getByText("Regression", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(
+      /^2 answers that passed in Run [0-9a-f]{7} fail in Run [0-9a-f]{7}\. 1 answer was fixed\.$/,
+    ),
+  ).toBeVisible();
+  // Graded uploads have no response times or cost to compare.
+  await expect(page.getByRole("rowheader")).toHaveCount(0);
 
   // The first run's page shows its score and exports every row.
   const first = new URL(page.url()).searchParams.get("a");

@@ -44,8 +44,10 @@ import {
   connectionOf,
   countChanges,
   isChatbot,
+  measuresFor,
   providerFor,
   totalsFor,
+  ERROR_GROUPS,
   type ChangeCounts,
 } from "../eval";
 import {
@@ -238,6 +240,7 @@ export async function workspace(owner: string, v: View, conn = db) {
     const history: Run[] = full.map((r) => ({
       ...r,
       totals: totalsFor(r.results),
+      measures: measuresFor(r.results),
       results: r.results.filter((row) => visible.has(row.caseId)),
     }));
     const done = full.filter((r) => r.status === "completed");
@@ -381,6 +384,8 @@ export async function workspace(owner: string, v: View, conn = db) {
     : sql`null`;
   // History cards use totals. Only load answers for the current page of
   // the requested run(s), even when the comparison picker lists 30 runs.
+  // Measures (response times and errors) read and sort every result of a
+  // run, so only those detailed runs get them. Lists show the average.
   const pageResults =
     runDetail || compare
       ? sql`
@@ -439,6 +444,22 @@ export async function workspace(owner: string, v: View, conn = db) {
               'tokens', coalesce(sum(tokens_in::bigint + tokens_out),0)
             ) from results where run_id = r.id
           ),
+          'measures', case when r.detailed then (
+            select json_build_object(
+              'median', percentile_disc(0.5) within group (order by latency_ms)
+                filter (where error is null),
+              'p95', percentile_disc(0.95) within group (order by latency_ms)
+                filter (where error is null),
+              'tokensIn', coalesce(sum(tokens_in),0),
+              'tokensOut', coalesce(sum(tokens_out),0),
+              'errors', array(
+                select json_build_object('message', error, 'count', count(*))
+                from results where run_id = r.id and error is not null
+                group by error order by count(*) desc, error collate "C"
+                limit ${ERROR_GROUPS}
+              )
+            ) from results where run_id = r.id
+          ) end,
           'results', ${pageResults}
         ) from selected_runs r order by r.created_at desc, r.id desc
       )) as history,
@@ -465,8 +486,10 @@ export async function workspace(owner: string, v: View, conn = db) {
   for (const run of history) {
     run.mode = statusMode(run.status);
     run.status = displayStatus(run.status);
-    // Only chatbot runs have settings. Other runs keep their shape.
+    // Only chatbot and labeled runs have settings, and only the runs a page
+    // is about have measures. Other runs keep their shape.
     if (run.settings == null) delete run.settings;
+    if (run.measures == null) delete run.measures;
   }
   tidy(ds).push({ ...demo, runCount: samples.length + demoCount });
   return { ds, runs: [...history, ...samples], more, changes };
@@ -1084,6 +1107,7 @@ export async function submitRun(
             existing.providerKeyId === (r.providerKeyId ?? null) &&
             existing.settings?.connection?.version ===
               r.settings?.connection?.version &&
+            existing.settings?.label === r.settings?.label &&
             statusMode(existing.status) === (r.mode ?? statusMode(r.status))
           )
             return replayed;

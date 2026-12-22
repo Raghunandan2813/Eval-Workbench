@@ -6,7 +6,9 @@ import {
   connectionFormats,
   keyProblem,
   settingsProblem,
+  priceSettings,
   MAX_CHATBOT_RPM,
+  MAX_PRICE,
   MAX_TIMEOUT_SECONDS,
   MIN_TIMEOUT_SECONDS,
 } from "./connections";
@@ -18,6 +20,15 @@ const text = (form: FormData, name: string) => {
 };
 // Control characters can't be stored in JSON or shown safely in a name.
 const control = /[\0-\x08\x0b\x0c\x0e-\x1f\x7f]/;
+// A price as a plain decimal, like 0.05: no signs, exponents or commas.
+const decimal = /^\d{1,4}(\.\d{1,6})?$/;
+// Blank gives undefined: no price. Null means the price can't be used.
+function readPrice(form: FormData, name: string) {
+  const value = text(form, name).trim();
+  if (!value) return undefined;
+  const price = Number(value);
+  return decimal.test(value) && price <= MAX_PRICE ? price : null;
+}
 
 // One spelling per address, so a key stays bound to it. A fragment is
 // never sent, so it is dropped.
@@ -71,7 +82,9 @@ export function parseConnectionForm(form: FormData): Parsed {
   const remove = text(form, "removeKey") === "on";
   if (
     control.test(name) ||
-    Object.values(settings).some((value) => value?.includes("\0"))
+    Object.values(settings).some(
+      (value) => typeof value === "string" && value.includes("\0"),
+    )
   )
     return { problem: "Remove control characters from the form." };
   const invalid =
@@ -79,6 +92,16 @@ export function parseConnectionForm(form: FormData): Parsed {
     settingsProblem(format, settings) ??
     (typed ? keyProblem(typed) : null);
   if (invalid) return { problem: invalid };
+  // Only OpenAI-compatible replies report tokens, so only they have prices.
+  if (format === "openai")
+    for (const field of priceSettings) {
+      const price = readPrice(form, field);
+      if (price === null)
+        return {
+          problem: `Enter each price in dollars per million tokens, from 0 to ${MAX_PRICE}, like 0.05.`,
+        };
+      if (price !== undefined) settings[field] = price;
+    }
   return {
     id,
     version,

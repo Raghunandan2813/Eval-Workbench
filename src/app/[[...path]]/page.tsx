@@ -16,6 +16,10 @@ import {
   KeyRound,
   Download,
   Bot,
+  TriangleAlert,
+  CircleAlert,
+  CircleCheck,
+  Equal,
 } from "lucide-react";
 import { account, googleEnabled } from "@/lib/auth";
 import { Login } from "../login";
@@ -34,10 +38,14 @@ import {
 import { BATCH_SIZE, groupLimit } from "@/lib/limits";
 import { describeDecision } from "@/lib/decisions";
 import { timeEstimate } from "@/lib/quota";
-import type { Run, Dataset, TableColumns } from "@/lib/db/schema";
+import type { Run, Dataset, Measures, TableColumns } from "@/lib/db/schema";
 import {
   compare,
   stats,
+  measures,
+  runCost,
+  formatCost,
+  verdict,
   instantGraders,
   isUploaded,
   isChatbot,
@@ -49,6 +57,7 @@ import {
   countChanges,
   uploadedPrefix,
   type ChangeCounts,
+  type Verdict,
 } from "@/lib/eval";
 import {
   correctAnswers,
@@ -78,10 +87,14 @@ const model = (r: Run) =>
     : r.mode === "grouped"
       ? " · Grouped"
       : "");
-const name = (r: Run) =>
+const runId = (r: Run) =>
   r.id.startsWith("sample")
     ? "Sample " + r.id.slice(-1)
     : "Run " + r.id.slice(2, 9);
+// The version label given when the run started, or else its ID.
+const name = (r: Run) => r.settings?.label || runId(r);
+const ms = (value: number | null) =>
+  value === null ? "—" : value.toLocaleString("en-US") + " ms";
 const grader = (r: Run) =>
   r.grader === "score"
     ? "Rubric score"
@@ -195,8 +208,12 @@ function CasePages({
     </div>
   );
 }
-function Metrics({ run }: { run: Run }) {
+// The run page adds response times and the cost. The overview card keeps
+// the shorter list, with the average latency.
+function Metrics({ run, detail = false }: { run: Run; detail?: boolean }) {
   const s = stats(run);
+  const m = detail ? measures(run) : null;
+  const cost = runCost(run, m);
   // Graded uploads have no requests, latency or tokens.
   const items = isUploaded(run.model)
     ? [
@@ -210,17 +227,163 @@ function Metrics({ run }: { run: Run }) {
         ["Correct answers", s.passed + " / " + s.answered],
         ["Answer accuracy", s.accuracy === null ? "—" : s.accuracy + "%"],
         ["Request errors", String(s.errors)],
-        ["Avg. latency", s.answered ? s.latency + " ms" : "—"],
+        // The typical answer time, and the time 95% of answers beat.
+        ...(m
+          ? [
+              ["Median latency", ms(m.median)],
+              ["P95 latency", ms(m.p95)],
+            ]
+          : [["Avg. latency", s.answered ? s.latency + " ms" : "—"]]),
         ["Total tokens", s.tokens.toLocaleString("en-US")],
+        ...(cost === null ? [] : [["Estimated cost", formatCost(cost)]]),
       ];
   return (
-    <div className="metrics">
+    // Eight numbers still fit on one line of a laptop screen.
+    <div className={items.length > 7 ? "metrics dense" : "metrics"}>
       {items.map(([label, v]) => (
         <div key={label}>
           <small>{label}</small>
           <b>{v}</b>
         </div>
       ))}
+    </div>
+  );
+}
+// The most common request errors, so a person sees why rows failed
+// without paging through every result.
+function Failures({
+  list,
+  total,
+}: {
+  list: Measures["errors"];
+  total: number;
+}) {
+  const others = total - list.reduce((sum, e) => sum + e.count, 0);
+  return (
+    <div className="panel failures">
+      <b>Most common errors</b>
+      <ul>
+        {list.map((e) => (
+          <li key={e.message}>
+            <b>{e.count.toLocaleString("en-US")}</b>
+            <span>{e.message}</span>
+          </li>
+        ))}
+      </ul>
+      {others > 0 && (
+        <p>
+          {others.toLocaleString("en-US")} more{" "}
+          {others === 1
+            ? "error has another message"
+            : "errors have other messages"}
+          .
+        </p>
+      )}
+    </div>
+  );
+}
+const verdictIcons = {
+  bad: TriangleAlert,
+  warn: CircleAlert,
+  good: CircleCheck,
+  same: Equal,
+};
+function VerdictBox({ tone, title, text }: Verdict) {
+  const Icon = verdictIcons[tone];
+  return (
+    <div className={"verdict " + tone}>
+      <Icon aria-hidden />
+      <div>
+        <b>{title}</b>
+        <p>{text}</p>
+      </div>
+    </div>
+  );
+}
+// A and B side by side. A change is green when it is better and red when
+// it is worse, with the same words for screen readers.
+function CompareMetrics({ first, second }: { first: Run; second: Run }) {
+  const runs = [first, second].map((r) => {
+    const s = stats(r),
+      m = measures(r),
+      timed = !isUploaded(r.model);
+    return {
+      rate: s.completed ? s.rate : null,
+      errors: s.errors,
+      median: timed ? (m?.median ?? null) : null,
+      p95: timed ? (m?.p95 ?? null) : null,
+      tokens: timed ? s.tokens : null,
+      cost: runCost(r, m),
+    };
+  });
+  const count = (v: number) => v.toLocaleString("en-US");
+  const rows: {
+    label: string;
+    key: keyof (typeof runs)[number];
+    show: (v: number) => string;
+    better?: "higher" | "lower";
+  }[] = [
+    {
+      label: "Overall pass rate",
+      key: "rate",
+      show: (v) => v + "%",
+      better: "higher",
+    },
+    { label: "Request errors", key: "errors", show: count, better: "lower" },
+    { label: "Median latency", key: "median", show: ms, better: "lower" },
+    { label: "P95 latency", key: "p95", show: ms, better: "lower" },
+    { label: "Total tokens", key: "tokens", show: count },
+    { label: "Estimated cost", key: "cost", show: formatCost, better: "lower" },
+  ];
+  const [a, b] = runs;
+  return (
+    <div className="compare-metrics">
+      <Table
+        labels={[
+          "Metric",
+          "A · " + name(first),
+          "B · " + name(second),
+          "Change",
+        ]}
+      >
+        {rows
+          .filter(
+            (row) => row.key !== "cost" || a.cost !== null || b.cost !== null,
+          )
+          .map(({ label, key, show, better }) => {
+            const x = a[key],
+              y = b[key];
+            let change = "—",
+              tone = "";
+            if (x !== null && y !== null) {
+              const diff = y - x;
+              if (show(x) === show(y)) change = "No change";
+              else {
+                // Points for a pass rate: both numbers are percentages.
+                const size =
+                  key === "rate"
+                    ? Math.abs(diff) +
+                      (Math.abs(diff) === 1 ? " point" : " points")
+                    : show(Math.abs(diff));
+                change = (diff > 0 ? "+" : "−") + size;
+                if (better)
+                  tone =
+                    (better === "higher") === diff > 0 ? "better" : "worse";
+              }
+            }
+            return (
+              <tr key={key}>
+                <th scope="row">{label}</th>
+                <td>{x === null ? "—" : show(x)}</td>
+                <td>{y === null ? "—" : show(y)}</td>
+                <td>
+                  <span className={tone || undefined}>{change}</span>
+                  {tone && <span className="sr-only"> ({tone})</span>}
+                </td>
+              </tr>
+            );
+          })}
+      </Table>
     </div>
   );
 }
@@ -261,7 +424,8 @@ function Comparison({
   const options = available.map((x) => ({
     id: x.id,
     label: [
-      name(x),
+      // Two runs can share a label, so labeled runs also show their ID.
+      x.settings?.label ? `${x.settings.label} (${runId(x)})` : runId(x),
       ds.find((d) => d.id === x.datasetId)?.name,
       model(x),
       stats(x).rate + "%",
@@ -322,6 +486,7 @@ function Comparison({
           <h2>
             {dataset.name} · {stats(first).rate}% → {stats(second).rate}%
           </h2>
+          <VerdictBox {...verdict(counts, name(first), name(second))} />
           {(stats(first).errors > 0 || stats(second).errors > 0) && (
             <p className="mb-4">
               Overall pass rates include request errors. Review the Error rows
@@ -335,6 +500,8 @@ function Comparison({
               </span>
             ))}
           </div>
+          {/* Graded uploads have no latency, tokens or cost to compare. */}
+          {!instant && <CompareMetrics first={first} second={second} />}
           {first.grader !== second.grader && (
             <p>These runs use different graders.</p>
           )}
@@ -710,6 +877,7 @@ export default async function Page({
       const d = dataset(r);
       const total = d.caseCount ?? d.cases.length;
       const s = stats(r);
+      const m = measures(r);
       const perRequest = groupLimit(r.mode, r.model);
       const grouped = perRequest > 1;
       const wrongProvider =
@@ -751,6 +919,8 @@ export default async function Page({
           </Heading>
           <div className="panel info">
             <b>
+              {/* The title shows the label, so the ID goes here. */}
+              {r.settings?.label && runId(r) + " · "}
               {d.name} · {model(r)} · {grader(r)}
               {!r.id.startsWith("sample") &&
                 (instant
@@ -775,7 +945,7 @@ export default async function Page({
                 split of its token usage.
               </p>
             )}
-            <Metrics run={r} />
+            <Metrics run={r} detail />
           </div>
           {stats(r).errors > 0 && (
             <p className="mt-4">
@@ -783,6 +953,7 @@ export default async function Page({
               only responses that could be graded.
             </p>
           )}
+          {!!m?.errors.length && <Failures list={m.errors} total={s.errors} />}
           {r.status === "failed" && (
             <p className="mt-4">
               {wrongProvider
@@ -976,6 +1147,9 @@ export default async function Page({
                       <Link className="accent" href={"/runs/" + r.id}>
                         {name(r)}
                       </Link>
+                      {r.settings?.label && (
+                        <small className="run-id">{runId(r)}</small>
+                      )}
                     </td>
                     <td>
                       <Link href={"/datasets/" + r.datasetId}>

@@ -25,6 +25,7 @@ import {
   instantGraders,
   isChatbot,
   chatbotModel,
+  MAX_LABEL_LENGTH,
   type InstantGrader,
   type Provider,
   type KeyOptions,
@@ -759,6 +760,22 @@ export function NewRun({
           </p>
         </div>
       )}
+      <div>
+        <label>
+          Version label (optional)
+          <input
+            name="label"
+            maxLength={MAX_LABEL_LENGTH}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="v2 · shorter prompt"
+          />
+        </label>
+        <p className="mt-2">
+          Shown instead of the run ID, so you can tell versions apart when you
+          compare runs.
+        </p>
+      </div>
       {native ? (
         <DecisionFields
           key={selected}

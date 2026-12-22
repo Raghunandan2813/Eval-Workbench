@@ -38,6 +38,10 @@ test("the run form fills in the dataset's columns and needs a key to start", asy
       "Use {{question}} and {{context}} where each row's values go.",
     ),
   ).toBeVisible();
+  // A version label is optional and short, like v2 or new-prompt.
+  const label = page.getByRole("textbox", { name: "Version label (optional)" });
+  await expect(label).toHaveValue("");
+  await expect(label).toHaveAttribute("maxlength", "40");
   // Model runs start with Exact match. Chatbot runs start with Contains.
   await expect(field("Grader")).toHaveValue("exact");
 

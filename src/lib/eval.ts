@@ -1,4 +1,4 @@
-import type { Run } from "./db/schema";
+import type { Measures, Run } from "./db/schema";
 export const geminiModel = "gemini-3.5-flash-lite";
 export const decisionModel = "gemini-decision-2";
 export const models = [
@@ -110,10 +110,135 @@ export function stats(run: Run) {
     latency: Math.round(totalLatency / (answered || 1)),
   };
 }
+// The value that a share p of the sorted values are at or below. Matches
+// PostgreSQL's percentile_disc, which workspace() uses, so a page shows the
+// same number with or without a database.
+function percentile(sorted: number[], p: number) {
+  if (!sorted.length) return null;
+  return sorted[Math.max(1, Math.ceil(p * sorted.length)) - 1];
+}
+// The run page lists this many of the most common request errors.
+export const ERROR_GROUPS = 5;
+export function measuresFor(rows: Run["results"]): Measures {
+  const latencies: number[] = [];
+  const counts = new Map<string, number>();
+  let tokensIn = 0,
+    tokensOut = 0;
+  for (const row of rows) {
+    tokensIn += row.tokensIn;
+    tokensOut += row.tokensOut;
+    if (row.error) counts.set(row.error, (counts.get(row.error) ?? 0) + 1);
+    else latencies.push(row.latency);
+  }
+  latencies.sort((a, b) => a - b);
+  return {
+    median: percentile(latencies, 0.5),
+    p95: percentile(latencies, 0.95),
+    tokensIn,
+    tokensOut,
+    // Most frequent first. Ties in code point order, like collate "C".
+    errors: [...counts]
+      .sort(([a, x], [b, y]) => y - x || (a < b ? -1 : a > b ? 1 : 0))
+      .slice(0, ERROR_GROUPS)
+      .map(([message, count]) => ({ message, count })),
+  };
+}
+// Loaded with the run, or worked out from its results when it carries all
+// of them, like the samples. Null where a page didn't load them: lists.
+export function measures(run: Run): Measures | null {
+  return run.measures ?? (run.totals ? null : measuresFor(run.results));
+}
+const price = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : null;
+// The estimated cost in US dollars, from the token counts and the prices
+// saved with a chatbot run. Null without a price or token counts.
+export function runCost(run: Run, m: Measures | null) {
+  const c = run.settings?.connection;
+  const input = price(c?.priceIn),
+    output = price(c?.priceOut);
+  if (!m || (input === null && output === null)) return null;
+  if (!m.tokensIn && !m.tokensOut) return null;
+  return (m.tokensIn * (input ?? 0) + m.tokensOut * (output ?? 0)) / 1e6;
+}
+// Cents, or two significant digits below one cent: $1.25, $0.0042.
+export function formatCost(usd: number) {
+  return usd.toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    ...(usd > 0 && usd < 0.01
+      ? { maximumSignificantDigits: 2 }
+      : { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+  });
+}
+// A version label, such as "v2" or "new-prompt", shown instead of the run
+// ID. Control and text direction characters could disguise a label, so
+// they're refused. The trimmed label, "" for none, or null if unusable.
+export const MAX_LABEL_LENGTH = 40;
+const disguise = /[\0-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+export function cleanLabel(value: unknown): string | null {
+  if (value === null || value === undefined) return "";
+  if (typeof value !== "string") return null;
+  const label = value.trim();
+  return label.length <= MAX_LABEL_LENGTH && !disguise.test(label)
+    ? label
+    : null;
+}
 export type ChangeCounts = Record<
   "Fixed" | "Broken" | "Unchanged" | "Error",
   number
 >;
+export type Verdict = {
+  tone: "bad" | "warn" | "good" | "same";
+  title: string;
+  text: string;
+};
+// What a comparison found, in plain words. A broken answer passed in the
+// run before and fails in the run after: a regression.
+export function verdict(
+  c: ChangeCounts,
+  before: string,
+  after: string,
+): Verdict {
+  const n = (k: number) => k.toLocaleString("en-US");
+  const fixed =
+    c.Fixed === 1 ? "1 answer was fixed" : `${n(c.Fixed)} answers were fixed`;
+  const errors =
+    c.Error === 1
+      ? "1 row has a request error"
+      : `${n(c.Error)} rows have request errors`;
+  if (c.Broken)
+    return {
+      tone: "bad",
+      title: "Regression",
+      text:
+        (c.Broken === 1
+          ? `1 answer that passed in ${before} fails in ${after}.`
+          : `${n(c.Broken)} answers that passed in ${before} fail in ${after}.`) +
+        (c.Fixed ? ` ${fixed}.` : "") +
+        (c.Error
+          ? ` ${errors} and ${c.Error === 1 ? "is" : "are"} not counted.`
+          : ""),
+    };
+  if (c.Error)
+    return {
+      tone: "warn",
+      title: "Check the errors",
+      text: `${c.Fixed ? fixed + " and none broke" : "No answer broke"}, but ${errors} and could not be compared.`,
+    };
+  if (c.Fixed)
+    return {
+      tone: "good",
+      title: "No regressions",
+      text: `${fixed} in ${after}, and none broke.`,
+    };
+  return {
+    tone: "same",
+    title: "No changes",
+    text: "Every answer has the same result in both runs.",
+  };
+}
 export function countChanges(rows: ReturnType<typeof compare>): ChangeCounts {
   const totals = { Fixed: 0, Broken: 0, Unchanged: 0, Error: 0 };
   for (const { change } of rows) totals[change]++;

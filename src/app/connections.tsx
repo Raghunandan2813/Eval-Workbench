@@ -18,6 +18,7 @@ import {
   CHATBOT_RPM,
   CHATBOT_TIMEOUT_SECONDS,
   MAX_CHATBOT_RPM,
+  MAX_PRICE,
   MAX_TIMEOUT_SECONDS,
   MIN_TIMEOUT_SECONDS,
   type ConnectionFormat,
@@ -185,6 +186,40 @@ export function ConnectionForm({
               Sent as the system message before every test message.
             </p>
           </div>
+          <div>
+            <div className="pair">
+              <label>
+                Input price (optional)
+                <input
+                  type="number"
+                  name="priceIn"
+                  min={0}
+                  max={MAX_PRICE}
+                  step="any"
+                  inputMode="decimal"
+                  defaultValue={s.priceIn ?? ""}
+                  placeholder="0.05"
+                />
+              </label>
+              <label>
+                Output price (optional)
+                <input
+                  type="number"
+                  name="priceOut"
+                  min={0}
+                  max={MAX_PRICE}
+                  step="any"
+                  inputMode="decimal"
+                  defaultValue={s.priceOut ?? ""}
+                  placeholder="0.08"
+                />
+              </label>
+            </div>
+            <p className="mt-2">
+              Dollars per million tokens, from your provider’s price list. Runs
+              started afterwards show their estimated cost.
+            </p>
+          </div>
         </>
       ) : (
         <>
@@ -272,8 +307,8 @@ export function ConnectionForm({
       </div>
       {initial && (
         <p>
-          Saving changes, except a new name, stops unfinished runs that use this
-          connection.
+          Saving changes, except a new name or prices, stops unfinished runs
+          that use this connection.
         </p>
       )}
       <Outcome busy={busy} result={result} pending="Saving…" />

@@ -18,6 +18,7 @@ import {
 import type { Run } from "@/lib/db/schema";
 import {
   chatbotPattern,
+  cleanLabel,
   connectionOf,
   decisionModel,
   isChatbot,
@@ -25,6 +26,7 @@ import {
   models,
   providerFor,
   providerLabel,
+  MAX_LABEL_LENGTH,
 } from "@/lib/eval";
 import { connectionSnapshot, pauseProblem } from "@/lib/db/connections";
 import { decisionForm, decisionLabels } from "@/lib/decisions";
@@ -91,8 +93,11 @@ export async function launch(_: string, form: FormData) {
   // Placeholders depend on the dataset's columns. submitRun checks them.
   if (!config.success || config.data.prompt.includes("\0"))
     return "Choose a model and grader and enter a prompt up to 4,000 characters.";
+  const label = cleanLabel(form.get("label"));
+  if (label === null)
+    return `Use a version label up to ${MAX_LABEL_LENGTH} characters, on one line.`;
   if (isChatbot(config.data.model))
-    return launchChatbot(owner, access, nonce.data, config.data);
+    return launchChatbot(owner, access, nonce.data, config.data, label);
   const native = config.data.model === decisionModel;
   const decision = native ? decisionForm(form, config.data.prompt) : null;
   if (native && !decision)
@@ -140,6 +145,8 @@ export async function launch(_: string, form: FormData) {
       : config.data.grader,
     mode: mode.data,
     providerKeyId,
+    // Unlabeled runs keep the shape and ID they had before labels existed.
+    ...(label ? { settings: { label } } : {}),
   };
   const r: Run = {
     ...values,
@@ -172,6 +179,7 @@ async function launchChatbot(
   access: Awaited<ReturnType<typeof requiredAccount>>["access"],
   nonce: string,
   data: { datasetId: string; model: string; prompt: string; grader: string },
+  label: string,
 ) {
   if (!db) return "Chatbot connections require a private account.";
   const connection = await connectionSnapshot(
@@ -190,7 +198,7 @@ async function launchChatbot(
     ...data,
     mode: "independent" as const,
     providerKeyId: null,
-    settings: { connection },
+    settings: label ? { connection, label } : { connection },
   };
   const r: Run = {
     ...values,

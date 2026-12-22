@@ -16,6 +16,7 @@ import { masterKey } from "./provider-keys";
 import { rows, type Database } from "./store";
 import {
   connectionFormats,
+  priceSettings,
   waitText,
   LONG_WAIT_SECONDS,
   MAX_CONNECTIONS,
@@ -98,15 +99,31 @@ function duplicate(error: unknown) {
 const nameTaken = (name: string) =>
   `You already have a connection named "${name}". Choose another name.`;
 
-// Compare settings whatever order the database returns their keys in.
+// Compare the settings that shape requests, whatever order the database
+// returns their keys in. Prices only change cost estimates, so they're
+// left out: a new price keeps unfinished runs going.
+const notSent = new Set<string>(priceSettings);
 function sameSettings(a: ConnectionSettings, b: ConnectionSettings) {
   const canonical = (s: ConnectionSettings) =>
     JSON.stringify(
       Object.entries(s)
-        .filter(([, value]) => value !== undefined && value !== null)
+        .filter(
+          ([key, value]) =>
+            value !== undefined && value !== null && !notSent.has(key),
+        )
         .sort(([x], [y]) => x.localeCompare(y)),
     );
   return canonical(a) === canonical(b);
+}
+// The prices a run saves for its cost estimate, only those that are set.
+function prices(s: ConnectionSettings) {
+  const saved: Pick<ConnectionSettings, (typeof priceSettings)[number]> = {};
+  for (const field of priceSettings) {
+    const value = s[field];
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0)
+      saved[field] = value;
+  }
+  return saved;
 }
 
 export async function connectionList(
@@ -262,7 +279,9 @@ export async function deleteConnection(
   return removed.length === 1;
 }
 
-// Saved with a new run: the version it must use and what its pages show.
+// Saved with a new run: the version it must use, what its pages show and
+// the prices its cost is estimated with. A later price change only
+// affects new runs.
 export async function connectionSnapshot(
   conn: Database,
   owner: string,
@@ -275,10 +294,13 @@ export async function connectionSnapshot(
       name: connections.name,
       rpm: connections.rpm,
       timeoutMs: connections.timeoutMs,
+      settings: connections.settings,
     })
     .from(connections)
     .where(and(eq(connections.id, id), eq(connections.owner, owner)));
-  return row ?? null;
+  if (!row) return null;
+  const { settings, ...snapshot } = row;
+  return { ...snapshot, ...prices(settings) };
 }
 
 // A run started during a long pause would sit queued for hours with no
