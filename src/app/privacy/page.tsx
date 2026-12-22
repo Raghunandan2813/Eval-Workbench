@@ -16,7 +16,7 @@ export default function Privacy() {
       </Link>
       <article className="panel mx-auto max-w-[720px] space-y-4 p-6 sm:p-8">
         <h1>Privacy policy</h1>
-        <p className="text-[#666c82]">Last updated 22 December 2026</p>
+        <p>Last updated 22 December 2026</p>
         <p>
           Eval Workbench lets you test AI prompts and models against your own
           datasets. This page explains what the site collects, why, and who it

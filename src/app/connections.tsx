@@ -213,7 +213,7 @@ export function ConnectionForm({
               maxLength={200}
               spellCheck={false}
               defaultValue={s.model ?? ""}
-              placeholder="llama-3.1-8b-instant"
+              placeholder="openai/gpt-oss-20b"
             />
           </label>
           <div>
