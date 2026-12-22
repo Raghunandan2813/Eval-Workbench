@@ -11,6 +11,7 @@ import {
   writeFileSync,
   renameSync,
 } from "node:fs";
+import { join } from "node:path";
 import {
   connections,
   datasets,
@@ -65,22 +66,26 @@ export const db = connection
       }),
     )
   : null;
+// Local mode keeps each record in one JSON file. The browser tests point
+// this at a throwaway folder, so they never touch a person's own files.
+const localDir = process.env.WORKBENCH_LOCAL_DIR || ".local";
+const localPath = (id: string) => join(localDir, id + ".json");
 function localFiles() {
   if (process.env.VERCEL)
     throw Error("Configure DATABASE_URL before deploying.");
-  mkdirSync(".local", { recursive: true });
-  return readdirSync(".local").filter((f) => f.endsWith(".json"));
+  mkdirSync(localDir, { recursive: true });
+  return readdirSync(localDir).filter((f) => f.endsWith(".json"));
 }
 function save(record: Dataset | Run) {
   localFiles();
-  const path = ".local/" + record.id + ".json";
+  const path = localPath(record.id);
   writeFileSync(path + ".tmp", JSON.stringify(record));
   renameSync(path + ".tmp", path);
 }
 function read<T>(prefix: string): T[] {
   return localFiles()
     .filter((f) => f.startsWith(prefix))
-    .map((f) => JSON.parse(readFileSync(".local/" + f, "utf8")));
+    .map((f) => JSON.parse(readFileSync(join(localDir, f), "utf8")));
 }
 export type Database = NonNullable<typeof db>;
 export function limit(name: string, fallback: number) {
@@ -621,7 +626,7 @@ export async function insertDataset(
   if (!d.cases.length || d.cases.length > MAX_CASES) return false;
   if (!conn) {
     localOnly(owner);
-    if (existsSync(".local/" + d.id + ".json")) return true;
+    if (existsSync(localPath(d.id))) return true;
     save(d);
     return true;
   }
@@ -694,7 +699,7 @@ export async function storeTable(
     return false;
   if (!conn) {
     localOnly(owner);
-    if (existsSync(".local/" + d.id + ".json")) return true;
+    if (existsSync(localPath(d.id))) return true;
     save({
       ...d,
       columns,
@@ -853,8 +858,7 @@ export async function saveInstantRuns(
     const d = read<Dataset>("d-").find((x) => x.id === plan.datasetId);
     if (!d?.columns || d.cases.length !== plan.total)
       return "This dataset is unavailable.";
-    if (plan.runs.every((r) => existsSync(".local/" + r.id + ".json")))
-      return replayed;
+    if (plan.runs.every((r) => existsSync(localPath(r.id)))) return replayed;
     const used = localRunCount(day);
     if (used + n > max) return shortfall(Math.max(0, max - used));
     for (const r of plan.runs)
@@ -987,7 +991,7 @@ export async function submitRun(
       return "Personal keys require a private account.";
     if (isChatbot(r.model))
       return "Chatbot connections require a private account.";
-    if (existsSync(".local/" + r.id + ".json")) return replayed;
+    if (existsSync(localPath(r.id))) return replayed;
     if (localRunCount(day) >= max.runs) return runProblem(0);
     save(r);
     return null;
