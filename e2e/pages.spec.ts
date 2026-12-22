@@ -8,6 +8,7 @@ const sections = [
   ["Compare", "/compare", "Compare runs"],
   ["Connections", "/connections", "Connections"],
   ["API keys", "/keys", "API keys"],
+  ["CI/CD", "/ci", "CI/CD"],
 ] as const;
 
 test("every main page opens and fits the screen @mobile", async ({ page }) => {
@@ -57,6 +58,14 @@ test("connections explain that they need an account", async ({ page }) => {
   );
 });
 
+test("CI/CD explains that it needs an account", async ({ page }) => {
+  await page.goto("/ci");
+  await expect(
+    page.getByText("CI/CD requires a signed-in account."),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Make token" })).toHaveCount(0);
+});
+
 test("missing pages, and pages that need an account, return 404", async ({
   page,
   errors,
@@ -66,6 +75,7 @@ test("missing pages, and pages that need an account, return 404", async ({
     "/runs/r-00000000-0000-0000-0000-000000000000",
     "/datasets/missing",
     "/runs/new/extra",
+    "/ci/extra",
   ]) {
     const response = await page.goto(path);
     expect(response?.status(), path).toBe(404);

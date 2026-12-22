@@ -20,8 +20,9 @@ import {
   CircleAlert,
   CircleCheck,
   Equal,
+  Workflow,
 } from "lucide-react";
-import { account, googleEnabled } from "@/lib/auth";
+import { account, googleEnabled, siteOrigin } from "@/lib/auth";
 import { Login } from "../login";
 import { signOut } from "../session";
 import { workspace, dailyQuota, providerRates, db } from "@/lib/db/store";
@@ -29,6 +30,10 @@ import { accountsFullMessage } from "@/lib/db/accounts";
 import { keyOptions, keysEnabled } from "@/lib/db/provider-keys";
 import { KeySettings } from "../keys";
 import { connectionList } from "@/lib/db/connections";
+import { listTokens } from "@/lib/db/tokens";
+import { ciChoices } from "@/lib/db/ci";
+import { TokenForm, TokenList, WorkflowBuilder } from "../ci";
+import { API_RPM, MAX_TOKENS } from "@/lib/ci";
 import { connectionHost, formatLabels, CHATBOT_RPM } from "@/lib/connections";
 import {
   ConnectionForm,
@@ -76,6 +81,7 @@ const links = [
   ["compare", "Compare", GitCompareArrows],
   ["connections", "Connections", Bot],
   ["keys", "API keys", KeyRound],
+  ["ci", "CI/CD", Workflow],
 ] as const;
 // A chatbot run shows the connection name saved when it started.
 const model = (r: Run) =>
@@ -133,6 +139,55 @@ function Answers({ list }: { list: string[] }) {
         <li key={i}>{answer}</li>
       ))}
     </ul>
+  );
+}
+// A date and time from the database, the same for every visitor.
+const utc = (iso: string) =>
+  new Date(iso).toLocaleString("en-US", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "UTC",
+  }) + " UTC";
+// How other tools use the CI/CD API.
+function ApiHelp({ site }: { site: string }) {
+  const api = site + "/api/v1/runs";
+  return (
+    <>
+      <p>
+        Send every request with the header{" "}
+        <code>Authorization: Bearer &lt;token&gt;</code>. An account can make{" "}
+        {API_RPM} requests a minute. The IDs are in the address of each dataset,
+        connection and run page, and in the workflow file.
+      </p>
+      <dl className="api-list">
+        <dt>
+          <code>POST {api}</code>
+        </dt>
+        <dd>
+          Starts a chatbot run. Send JSON like{" "}
+          <code>{'{"dataset": "d-…", "connection": "…", "label": "v2"}'}</code>.
+          Add <code>&quot;prompt&quot;</code> to change the message, which is
+          each row’s input by default, and <code>&quot;grader&quot;</code>:
+          exact, contains (the default) or json_valid. With an{" "}
+          <code>Idempotency-Key</code> header, a retry returns the same run.
+          Answers 201 with the run’s <code>id</code> and <code>url</code>.
+        </dd>
+        <dt>
+          <code>GET {api}/&lt;id&gt;</code>
+        </dt>
+        <dd>The run’s progress and pass rate, as JSON.</dd>
+        <dt>
+          <code>
+            GET {api}/&lt;id&gt;/check?min_pass_rate=80&amp;baseline=&lt;run
+            id&gt;
+          </code>
+        </dt>
+        <dd>
+          Answers 200 when the run passed, 202 while it’s still going and 422
+          when it failed, with the reasons as text. Both settings are optional.
+        </dd>
+      </dl>
+    </>
   );
 }
 function Heading({
@@ -575,6 +630,8 @@ export default async function Page({
   const canRun = access.role === "member" && access.runs !== 0;
   // Connections need a database. Members can add and test them.
   const canConnect = !!db && owner !== "local" && access.role === "member";
+  // Access tokens too. Members make them; any account can delete its own.
+  const ci = section === "ci" && !id && !!db && owner !== "local";
   if (
     id === "new" &&
     ((section === "datasets" && !canUpload) ||
@@ -583,7 +640,7 @@ export default async function Page({
   )
     notFound();
   const page = Math.max(1, Math.min(100000, Math.floor(Number(q.page) || 1)));
-  const [view, quota, keys, chatbots] = await Promise.all([
+  const [view, quota, keys, chatbots, tokens, choices] = await Promise.all([
     workspace(user.id, {
       section,
       id,
@@ -598,11 +655,15 @@ export default async function Page({
     section === "keys" || (section === "runs" && id === "new")
       ? keyOptions(db, owner)
       : null,
-    section === "connections" || (section === "runs" && id === "new")
+    section === "connections" || (section === "runs" && id === "new") || ci
       ? connectionList(owner === "local" ? null : db, owner)
       : null,
+    ci ? listTokens(db!, owner) : null,
+    ci ? ciChoices(db!, owner) : null,
   ]);
   const { ds, runs, more, changes } = view;
+  // The address GitHub calls. Only the CI/CD page needs it.
+  const site = ci ? await siteOrigin() : "";
   const rates = providerRates();
   // Only a dataset with output columns shows the grading form and its
   // allowance, so other pages make no extra query.
@@ -737,6 +798,73 @@ export default async function Page({
         </>
       );
     }
+    if (section === "ci" && !id)
+      return (
+        <>
+          <Heading title="CI/CD" />
+          <div className="key-intro">
+            <Workflow aria-hidden size={22} />
+            <p>
+              Test your chatbot on every pull request. GitHub starts a run,
+              waits for the result and fails the check when answers get worse.
+            </p>
+          </div>
+          {!tokens || !choices ? (
+            <p>CI/CD requires a signed-in account.</p>
+          ) : (
+            <div className="ci-grid">
+              <section className="panel key-card">
+                <div className="key-title">
+                  <h2>Access tokens</h2>
+                  <small>
+                    {tokens.length} of {MAX_TOKENS}
+                  </small>
+                </div>
+                <p>
+                  GitHub uses a token to start runs on your account. Keep it in
+                  GitHub’s encrypted secrets, never in your code. Delete a token
+                  to stop it at once.
+                </p>
+                {access.role === "member" ? (
+                  <TokenForm count={tokens.length} />
+                ) : (
+                  <p>Read-only accounts can’t make tokens.</p>
+                )}
+                <TokenList
+                  tokens={tokens.map((t) => ({
+                    id: t.id,
+                    name: t.name,
+                    hint: t.hint,
+                    made: utc(t.createdAt),
+                    used: t.lastUsedAt && utc(t.lastUsedAt),
+                  }))}
+                />
+              </section>
+              <section className="panel key-card">
+                <h2>GitHub Actions</h2>
+                <p>
+                  Choose what to test. WorkBench writes the workflow file for
+                  you.
+                </p>
+                <WorkflowBuilder
+                  site={site}
+                  datasets={choices.datasets}
+                  chatbots={(chatbots ?? []).map(({ id, name, rpm }) => ({
+                    id,
+                    name,
+                    rpm,
+                  }))}
+                  runs={choices.runs}
+                />
+              </section>
+              <details className="panel key-card api-help">
+                <summary>Use the API from other tools</summary>
+                <ApiHelp site={site} />
+              </details>
+            </div>
+          )}
+        </>
+      );
     if (section === "keys" && !id)
       return (
         <>

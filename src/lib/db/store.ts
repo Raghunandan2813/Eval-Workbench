@@ -225,7 +225,8 @@ type View = {
   b?: string;
 };
 export async function workspace(owner: string, v: View, conn = db) {
-  if (v.section === "keys" || v.section === "connections")
+  // These pages load their own data.
+  if (["keys", "connections", "ci"].includes(v.section))
     return { ds: [], runs: [], more: false, changes: null };
   const caseOffset = (v.page - 1) * BATCH_SIZE;
   if (!conn) {

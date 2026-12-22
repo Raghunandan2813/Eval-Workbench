@@ -898,3 +898,157 @@ th small {
 .failures li span {
   overflow-wrap: anywhere;
 }
+/* V1.3 CI/CD: access tokens and the GitHub Actions file. One column, so
+   the workflow file has room. minmax(0, 1fr) keeps a long line inside the
+   page on a phone: the file scrolls instead. */
+.ci-grid,
+.ci-grid .key-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.ci-grid {
+  gap: 20px;
+  max-width: 900px;
+}
+.ci-grid .key-card h2 {
+  margin: 0;
+}
+/* A row: the name and its button. Panels stack their other forms. */
+.key-card .token-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+.token-form label {
+  min-width: min(100%, 220px);
+}
+.new-token {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid #b9e8d4;
+  border-radius: 10px;
+  background: #e9f9f2;
+  color: #075f46;
+}
+.copy-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.copy-row input {
+  flex: 1;
+  min-width: min(100%, 240px);
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+}
+.copy {
+  white-space: nowrap;
+}
+.token-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.token-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px 16px;
+  padding: 12px 0;
+  border-top: 1px solid #eceef4;
+}
+.token-list li > div:first-child {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.token-delete form {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.steps {
+  margin: 0;
+  padding-left: 20px;
+  list-style: decimal;
+  display: grid;
+  gap: 8px;
+  color: #666c82;
+  font-size: 13px;
+}
+.ci-grid code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.ci-grid p code,
+.steps code,
+.api-list code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: #f1f2f8;
+  color: var(--ink);
+}
+.code-box {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  min-width: 0;
+}
+.code-box pre {
+  width: 100%;
+  max-height: 440px;
+  overflow: auto;
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: #181b32;
+  color: #e8e9f5;
+  line-height: 1.5;
+}
+.code-box pre code {
+  overflow-wrap: normal;
+  white-space: pre;
+}
+.api-help summary {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+.api-help[open] summary {
+  margin-bottom: 4px;
+}
+.api-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+}
+.api-list dt {
+  margin-top: 8px;
+}
+.api-list dd {
+  margin: 0;
+  color: #666c82;
+}
+/* Seven sections in the top bar: closer tabs on laptop screens, and words
+   without icons where both wouldn't fit. Phones keep their scrolling row. */
+@media (min-width: 1081px) {
+  nav {
+    gap: 3%;
+  }
+  .tabs a {
+    padding-inline: 10px;
+  }
+}
+@media (min-width: 1081px) and (max-width: 1199px) {
+  .tabs svg {
+    display: none;
+  }
+}

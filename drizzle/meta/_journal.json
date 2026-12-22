@@ -36,6 +36,13 @@
       "when": 1797925716863,
       "tag": "0004_chatbot_connections",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797953760184,
+      "tag": "0005_api_tokens",
+      "breakpoints": true
     }
   ]
 }
