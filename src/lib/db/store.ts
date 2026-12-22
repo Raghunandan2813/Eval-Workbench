@@ -57,16 +57,27 @@ import {
   DEFAULT_RPM,
   MAX_CASES,
 } from "../limits";
+// Supabase's transaction pooler (port 6543) gives the database connection
+// to another client as soon as one query is answered. A second query sent
+// on the same connection before that answer never gets its own, and the
+// request hangs until the host stops it. Postgres.js sends one that way
+// whenever more queries run at once than it has connections (New run reads
+// four things at once), so max_pipeline: 1 makes an extra query wait for a
+// free connection instead. query_timeout is the backstop if the database
+// ever goes silent: the query fails and its connection is replaced. Two
+// minutes is far above the slowest real statement (grading 10 columns of
+// 10,000 rows takes seconds) and below the host's 5-minute limit.
+export const poolOptions = {
+  prepare: false,
+  max: 3,
+  idle_timeout: 60,
+  connect_timeout: 10,
+  max_pipeline: 1,
+  query_timeout: 120,
+} satisfies postgres.Options<Record<string, never>>;
 const connection = process.env.DATABASE_URL;
 export const db = connection
-  ? drizzle(
-      postgres(connection, {
-        prepare: false,
-        max: 3,
-        idle_timeout: 60,
-        connect_timeout: 10,
-      }),
-    )
+  ? drizzle(postgres(connection, poolOptions))
   : null;
 // Local mode keeps each record in one JSON file. The browser tests point
 // this at a throwaway folder, so they never touch a person's own files.
