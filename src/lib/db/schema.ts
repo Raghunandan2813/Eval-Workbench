@@ -246,6 +246,9 @@ export type Run = Omit<
     answered: number;
     totalLatency: number;
     tokens: number;
+    // Only on the overview, for its latency chart: the median response
+    // time over answered rows, or null when no row got an answer.
+    median?: number | null;
   };
   measures?: Measures;
   results: (typeof results.$inferSelect)[];

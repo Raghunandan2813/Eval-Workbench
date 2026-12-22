@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
+import Form from "next/form";
 import { WorkspaceLink as Link, CompareForm, PageJump } from "../navigation";
 import { Shell } from "../shell";
 import { MENU_COOKIE } from "../menu";
@@ -26,11 +27,19 @@ import {
   Workflow,
   LockKeyhole,
   HardDrive,
+  Search,
+  X,
 } from "lucide-react";
 import { account, googleEnabled, siteOrigin } from "@/lib/auth";
 import { Login } from "../login";
 import { signOut } from "../session";
-import { workspace, dailyQuota, providerRates, db } from "@/lib/db/store";
+import {
+  workspace,
+  dailyQuota,
+  providerRates,
+  db,
+  CHART_RUNS,
+} from "@/lib/db/store";
 import { accountsFullMessage } from "@/lib/db/accounts";
 import { keyOptions, keysEnabled } from "@/lib/db/provider-keys";
 import { KeySettings } from "../keys";
@@ -61,6 +70,7 @@ import {
   isChatbot,
   chatbotModel,
   modelLabel,
+  runModelName,
   geminiModel,
   decisionModel,
   modelRate,
@@ -76,7 +86,23 @@ import {
   rowOutputs,
 } from "@/lib/columns";
 import { placeholderNames } from "@/lib/prompt";
+import {
+  MAX_FILTER_TEXT,
+  filterParams,
+  isFiltered,
+  readFilter,
+  statusChoices,
+  type RunFilter,
+} from "@/lib/run-filter";
+import { rowReason, type RowState } from "@/lib/why";
 import { Upload, NewRun, RunProgress, GradeOutputs } from "../forms";
+import { RowDialogs } from "../row-dialogs";
+import {
+  LatencyChart,
+  PassRateChart,
+  Tiles,
+  type ModelLatency,
+} from "../dashboard";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 // The side menu: evaluation pages first, then the pages that connect
@@ -102,22 +128,25 @@ const menu = [
 ] as const;
 // A chatbot run shows the connection name saved when it started.
 const model = (r: Run) =>
-  (isChatbot(r.model)
-    ? "Chatbot · " + (r.settings?.connection?.name ?? "Deleted connection")
-    : modelLabel(r.model)) +
+  runModelName(r) +
   (r.mode === "large"
     ? " · Large group"
     : r.mode === "grouped"
       ? " · Grouped"
       : "");
+const isSample = (r: Run) => r.id.startsWith("sample");
 const runId = (r: Run) =>
-  r.id.startsWith("sample")
-    ? "Sample " + r.id.slice(-1)
-    : "Run " + r.id.slice(2, 9);
+  isSample(r) ? "Sample " + r.id.slice(-1) : "Run " + r.id.slice(2, 9);
 // The version label given when the run started, or else its ID.
 const name = (r: Run) => r.settings?.label || runId(r);
+// The Runs page, keeping a filter.
+const runsHref = (f: RunFilter) => {
+  const query = new URLSearchParams(filterParams(f)).toString();
+  return "/runs" + (query ? "?" + query : "");
+};
 const ms = (value: number | null) =>
   value === null ? "—" : value.toLocaleString("en-US") + " ms";
+const num = (n: number) => n.toLocaleString("en-US");
 const grader = (r: Run) =>
   r.grader === "score"
     ? "Rubric score"
@@ -319,6 +348,94 @@ function Metrics({ run, detail = false }: { run: Run; detail?: boolean }) {
         </div>
       ))}
     </div>
+  );
+}
+// One row in a side panel: the whole question, the answers and why it
+// passed or failed. RowDialogs opens it as a modal dialog.
+function RowPanel({
+  id,
+  run,
+  row,
+  result,
+  state,
+  columns,
+}: {
+  id: string;
+  run: Run;
+  row: Dataset["cases"][number];
+  result: Run["results"][number] | undefined;
+  state: RowState;
+  // A multi-column dataset's columns, so every input is shown.
+  columns?: TableColumns | null;
+}) {
+  const accepted = correctAnswers(row);
+  const inputs = rowInputs(row);
+  const score = run.grader === "score";
+  const field = (
+    key: string,
+    label: string,
+    value: React.ReactNode,
+    className?: string,
+  ) => (
+    <div key={key}>
+      <dt>{label}</dt>
+      <dd className={className}>{value}</dd>
+    </div>
+  );
+  return (
+    <dialog id={id} aria-labelledby={id + "-title"} className="row-panel">
+      <div className="row-panel-body">
+        <div className="row-panel-head">
+          <h2 id={id + "-title"}>
+            Row {(row.position + 1).toLocaleString("en-US")}
+          </h2>
+          <form method="dialog">
+            <button className="icon-button" aria-label="Close" title="Close">
+              <X aria-hidden />
+            </button>
+          </form>
+        </div>
+        <div className="row-panel-status">
+          <span className={state}>{state}</span>
+          <small>
+            {[result && !isUploaded(run.model) && ms(result.latency), name(run)]
+              .filter(Boolean)
+              .join(" · ")}
+          </small>
+        </div>
+        <dl>
+          {columns
+            ? columns.inputs.map((label, k) =>
+                field("input" + k, label, inputs[k] || "—"),
+              )
+            : field("input", "Question", row.input || "—")}
+          {field(
+            "expected",
+            score
+              ? "Expected (unused)"
+              : accepted.length > 1
+                ? "Correct answers"
+                : "Expected",
+            accepted.length > 1 ? (
+              <Answers list={accepted} />
+            ) : (
+              accepted[0] || "—"
+            ),
+          )}
+          {field(
+            "answer",
+            score ? "Score" : "Answer",
+            result ? result.error || result.output || "(empty)" : "—",
+            state === "Error"
+              ? "answer-error"
+              : state === "Failed"
+                ? "answer-failed"
+                : undefined,
+          )}
+          {field("why", "Why", rowReason(run, state, accepted.length), "why")}
+        </dl>
+      </div>
+    </dialog>
   );
 }
 // The most common request errors, so a person sees why rows failed
@@ -591,6 +708,8 @@ export default async function Page({
     auth?: string;
     model?: string;
     saved?: string;
+    status?: string;
+    q?: string;
   }>;
 }) {
   const [section = "", id, extra] = (await params).path || [];
@@ -641,6 +760,8 @@ export default async function Page({
   )
     notFound();
   const page = Math.max(1, Math.min(100000, Math.floor(Number(q.page) || 1)));
+  // Only the Runs list is filtered.
+  const filter: RunFilter = section === "runs" && !id ? readFilter(q) : {};
   const [view, quota, keys, chatbots, tokens, choices] = await Promise.all([
     workspace(user.id, {
       section,
@@ -649,6 +770,7 @@ export default async function Page({
       dataset: q.dataset,
       a: q.a,
       b: q.b,
+      filter,
     }),
     id === "new" && (section === "runs" || section === "datasets")
       ? dailyQuota(owner, access)
@@ -662,7 +784,7 @@ export default async function Page({
     ci ? listTokens(db!, owner) : null,
     ci ? ciChoices(db!, owner) : null,
   ]);
-  const { ds, runs, more, changes } = view;
+  const { ds, runs, more, changes, overview } = view;
   // The address GitHub calls. Only the CI/CD page needs it.
   const site = ci ? await siteOrigin() : "";
   const rates = providerRates();
@@ -702,6 +824,185 @@ export default async function Page({
         New run
       </Link>
     );
+  // The overview's tiles and charts. The charts read the account's latest
+  // finished runs, never the samples.
+  function dashboard(o: NonNullable<typeof overview>) {
+    const finished = runs
+      .filter((r) => r.status === "completed" && !isSample(r))
+      .slice(0, CHART_RUNS);
+    const recent = finished.slice(0, 5);
+    const average = recent.length
+      ? Math.round(
+          recent.reduce((sum, r) => sum + stats(r).rate, 0) / recent.length,
+        )
+      : null;
+    const active = o.runs - o.completed - o.failed;
+    // Graded uploads make no requests, and a run without one answered row
+    // has no median, so neither has a latency bar.
+    const groups = new Map<
+      string,
+      { model: string; href: string; medians: number[] }
+    >();
+    for (const r of finished) {
+      const median = r.totals?.median ?? measures(r)?.median ?? null;
+      if (isUploaded(r.model) || median === null) continue;
+      // A grouped run times shared requests, so it gets its own bar.
+      const key = r.model + "|" + (r.mode ?? "independent");
+      const group = groups.get(key) ?? {
+        model: model(r),
+        href: runsHref({ model: r.model }),
+        medians: [],
+      };
+      group.medians.push(median);
+      groups.set(key, group);
+    }
+    const latency: ModelLatency[] = [...groups]
+      .map(([key, g]) => ({
+        key,
+        model: g.model,
+        href: g.href,
+        median: Math.round(
+          g.medians.reduce((sum, m) => sum + m, 0) / g.medians.length,
+        ),
+        low: Math.min(...g.medians),
+        high: Math.max(...g.medians),
+        runs: g.medians.length,
+      }))
+      .sort((a, b) => b.median - a.median || a.model.localeCompare(b.model));
+    return (
+      <>
+        <Tiles
+          items={[
+            {
+              label: "Runs",
+              value: num(o.runs),
+              note: o.runs
+                ? [
+                    num(o.completed) + " completed",
+                    o.failed && num(o.failed) + " failed",
+                    active && num(active) + " in progress",
+                  ]
+                    .filter(Boolean)
+                    .join(", ")
+                : "None yet · samples are listed below",
+            },
+            {
+              label: "Datasets",
+              value: num(o.datasets),
+              note: o.datasets
+                ? "Newest: " + ds[0].name
+                : "None yet · a sample is ready to use",
+            },
+            {
+              label: "Chatbot connections",
+              value: o.connections === null ? "—" : num(o.connections),
+              note:
+                o.connections === null
+                  ? "Needs a private account"
+                  : o.connection
+                    ? "Newest: " + o.connection
+                    : "None yet",
+            },
+            {
+              label: "Average pass rate",
+              value: average === null ? "—" : average + "%",
+              note:
+                average === null
+                  ? "No finished runs yet"
+                  : recent.length === 1
+                    ? "Last finished run"
+                    : "Last " + recent.length + " finished runs",
+            },
+          ]}
+        />
+        <div className="charts">
+          <PassRateChart
+            runs={finished
+              .map((r) => {
+                const s = stats(r);
+                return {
+                  id: r.id,
+                  name: name(r),
+                  short: r.settings?.label || r.id.slice(2, 9),
+                  rate: s.rate,
+                  passed: s.passed,
+                  completed: s.completed,
+                  dataset: dataset(r).name,
+                  model: model(r),
+                };
+              })
+              .reverse()}
+          />
+          <LatencyChart rows={latency} />
+        </div>
+      </>
+    );
+  }
+  // The Runs page's filter: text, a status and, from the latency chart,
+  // one model. Without JavaScript the form and links still work.
+  function filterBar() {
+    const named = runs.find((r) => r.model === filter.model);
+    return (
+      <div className="filter-bar">
+        <Form
+          action="/runs"
+          prefetch={false}
+          className="filter-search"
+          role="search"
+        >
+          <Search aria-hidden />
+          <input
+            key={filter.text ?? ""}
+            type="search"
+            name="q"
+            defaultValue={filter.text}
+            placeholder="Filter by run, dataset or model"
+            aria-label="Filter by run, dataset or model"
+            maxLength={MAX_FILTER_TEXT}
+            enterKeyHint="search"
+            autoComplete="off"
+          />
+          {filter.status && (
+            <input type="hidden" name="status" value={filter.status} />
+          )}
+          {filter.model && (
+            <input type="hidden" name="model" value={filter.model} />
+          )}
+          <button
+            type="submit"
+            className="icon-button"
+            aria-label="Apply the filter"
+            title="Apply the filter"
+          >
+            <ArrowRight aria-hidden />
+          </button>
+        </Form>
+        <nav className="status-pills" aria-label="Status">
+          {statusChoices.map(([key, label]) => (
+            <Link
+              key={label}
+              href={runsHref({ ...filter, status: key || undefined })}
+              aria-current={(filter.status ?? "") === key ? "true" : undefined}
+            >
+              {label}
+            </Link>
+          ))}
+        </nav>
+        {filter.model && (
+          <span className="filter-chip">
+            Model: {named ? runModelName(named) : modelLabel(filter.model)}
+            <Link
+              href={runsHref({ ...filter, model: undefined })}
+              aria-label="Remove the model filter"
+              title="Remove the model filter"
+            >
+              <X aria-hidden />
+            </Link>
+          </span>
+        )}
+      </div>
+    );
+  }
   function content() {
     if (section === "connections") {
       const list = chatbots ?? [];
@@ -1023,6 +1324,19 @@ export default async function Page({
       );
       const instant = isUploaded(r.model);
       const cols = d.columns;
+      const rows = d.cases.map((c) => {
+        const x = r.results.find((x) => x.caseId === c.id);
+        const state: RowState = x?.error
+          ? "Error"
+          : x?.passed
+            ? "Passed"
+            : x
+              ? "Failed"
+              : r.status === "failed"
+                ? "Skipped"
+                : "Pending";
+        return { c, x, state };
+      });
       return (
         <>
           <Heading title={name(r)}>
@@ -1160,6 +1474,11 @@ export default async function Page({
             </div>
           )}
           <CasePages page={page} total={total} path={"/runs/" + id} />
+          {rows.length > 0 && (
+            <p className="table-hint">
+              Click a question to see why it passed or failed.
+            </p>
+          )}
           <Table
             labels={
               instant && cols
@@ -1174,23 +1493,24 @@ export default async function Page({
                   ]
             }
           >
-            {d.cases.map((c) => {
-              const x = r.results.find((x) => x.caseId === c.id);
-              const state = x?.error
-                ? "Error"
-                : x?.passed
-                  ? "Passed"
-                  : x
-                    ? "Failed"
-                    : r.status === "failed"
-                      ? "Skipped"
-                      : "Pending";
+            {rows.map(({ c, x, state }, i) => {
+              // The question opens the row's side panel.
+              const open = (text: string) => (
+                <button
+                  type="button"
+                  className="cell-button"
+                  data-row={"row-" + i}
+                  aria-haspopup="dialog"
+                >
+                  {text || <span className="muted">(empty)</span>}
+                </button>
+              );
               if (instant && cols) {
                 const inputs = rowInputs(c);
                 return (
                   <tr key={c.id}>
                     {cols.inputs.map((_, k) => (
-                      <td key={k}>{inputs[k]}</td>
+                      <td key={k}>{k ? inputs[k] : open(inputs[0])}</td>
                     ))}
                     <td>
                       <Answers list={correctAnswers(c)} />
@@ -1204,7 +1524,7 @@ export default async function Page({
               }
               return (
                 <tr key={c.id}>
-                  <td>{c.input}</td>
+                  <td>{open(c.input)}</td>
                   <td>{c.expected}</td>
                   <td>{x?.error || x?.output}</td>
                   <td>
@@ -1216,11 +1536,24 @@ export default async function Page({
               );
             })}
           </Table>
+          {rows.length > 0 && <RowDialogs />}
+          {rows.map(({ c, x, state }, i) => (
+            <RowPanel
+              key={c.id}
+              id={"row-" + i}
+              run={r}
+              row={c}
+              result={x}
+              state={state}
+              columns={cols}
+            />
+          ))}
         </>
       );
     }
     if (id || !["", "datasets", "runs"].includes(section)) notFound();
     const home = !section;
+    const listed = runs.slice(0, home ? 5 : undefined);
     return (
       <>
         <Heading
@@ -1229,6 +1562,7 @@ export default async function Page({
           {section !== "runs" && create}
           {section !== "datasets" && runLink()}
         </Heading>
+        {home && overview && dashboard(overview)}
         {home && (
           <Link className="hero" href={"/runs/" + last.id}>
             <div className="relative">
@@ -1255,61 +1589,73 @@ export default async function Page({
                 </Link>
               </h2>
             )}
-            <Table
-              labels={[
-                "Run",
-                "Dataset",
-                "Model",
-                "Pass rate",
-                "Avg. latency",
-                "Tokens",
-                "Status",
-                "",
-              ]}
-            >
-              {runs.slice(0, home ? 5 : undefined).map((r) => {
-                const s = stats(r);
-                return (
-                  <tr key={r.id}>
-                    <td>
-                      <Link className="accent" href={"/runs/" + r.id}>
-                        {name(r)}
-                      </Link>
-                      {r.settings?.label && (
-                        <small className="run-id">{runId(r)}</small>
-                      )}
-                    </td>
-                    <td>
-                      <Link href={"/datasets/" + r.datasetId}>
-                        {dataset(r).name}
-                      </Link>
-                    </td>
-                    <td>{model(r)}</td>
-                    <td>
-                      <div className="flex gap-2 items-center">
-                        <div className="bar">
-                          <div style={{ width: s.rate + "%" }} />
+            {section === "runs" && filterBar()}
+            {isFiltered(filter) && !listed.length && (
+              <div className="empty-state">
+                <b>No runs match</b>
+                <p>Try another word, or show every status.</p>
+                <Link className="btn secondary" href="/runs">
+                  Clear filter
+                </Link>
+              </div>
+            )}
+            {!!listed.length && (
+              <Table
+                labels={[
+                  "Run",
+                  "Dataset",
+                  "Model",
+                  "Pass rate",
+                  "Avg. latency",
+                  "Tokens",
+                  "Status",
+                  "",
+                ]}
+              >
+                {listed.map((r) => {
+                  const s = stats(r);
+                  return (
+                    <tr key={r.id}>
+                      <td>
+                        <Link className="accent" href={"/runs/" + r.id}>
+                          {name(r)}
+                        </Link>
+                        {r.settings?.label && (
+                          <small className="run-id">{runId(r)}</small>
+                        )}
+                      </td>
+                      <td>
+                        <Link href={"/datasets/" + r.datasetId}>
+                          {dataset(r).name}
+                        </Link>
+                      </td>
+                      <td>{model(r)}</td>
+                      <td>
+                        <div className="flex gap-2 items-center">
+                          <div className="bar">
+                            <div style={{ width: s.rate + "%" }} />
+                          </div>
+                          {s.rate}%
                         </div>
-                        {s.rate}%
-                      </div>
-                    </td>
-                    <td>{isUploaded(r.model) ? "—" : s.latency + " ms"}</td>
-                    <td>{isUploaded(r.model) ? "—" : s.tokens}</td>
-                    <td>
-                      <span className={r.status}>{r.status}</span>
-                    </td>
-                    <td>
-                      <Link
-                        aria-label={"Open " + name(r)}
-                        href={"/runs/" + r.id}
-                      >
-                        <ChevronRight />
-                      </Link>
-                    </td>
-                  </tr>
-                );
-              })}
-            </Table>
+                      </td>
+                      <td>{isUploaded(r.model) ? "—" : s.latency + " ms"}</td>
+                      <td>{isUploaded(r.model) ? "—" : s.tokens}</td>
+                      <td>
+                        <span className={r.status}>{r.status}</span>
+                      </td>
+                      <td>
+                        <Link
+                          aria-label={"Open " + name(r)}
+                          href={"/runs/" + r.id}
+                        >
+                          <ChevronRight />
+                        </Link>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </Table>
+            )}
           </>
         )}
         {section !== "runs" && (
@@ -1346,6 +1692,12 @@ export default async function Page({
     );
   }
   const local = user.id === "local";
+  // A page of the Runs or Datasets list. Runs pages keep the filter.
+  const listPage = (n: number) =>
+    "/" +
+    section +
+    "?" +
+    new URLSearchParams({ ...filterParams(filter), page: String(n) });
   return (
     <Shell
       closed={(await cookies()).get(MENU_COOKIE)?.value === "closed"}
@@ -1400,18 +1752,12 @@ export default async function Page({
       {!id && ["runs", "datasets"].includes(section) && (
         <div className="flex gap-4 mt-5">
           {page > 1 && (
-            <Link
-              className="btn secondary"
-              href={"/" + section + "?page=" + (page - 1)}
-            >
+            <Link className="btn secondary" href={listPage(page - 1)}>
               Previous
             </Link>
           )}
           {more && (
-            <Link
-              className="btn secondary"
-              href={"/" + section + "?page=" + (page + 1)}
-            >
+            <Link className="btn secondary" href={listPage(page + 1)}>
               Next
             </Link>
           )}
