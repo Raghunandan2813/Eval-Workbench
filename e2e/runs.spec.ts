@@ -262,3 +262,72 @@ test("the overview card keeps its short list of numbers", async ({ page }) => {
   // (200 + 260 + 240 + 310 + 280 + 1200) / 6 answered rows.
   await expect(metric(page, "Avg. latency")).toContainText("415 ms");
 });
+
+test("table cells keep words whole, also on a phone @mobile", async ({
+  page,
+}) => {
+  // Long words in the answers and long replies, like a general knowledge
+  // set. A table may scroll sideways, but a word never breaks in two.
+  const id = "d-e2e-words";
+  const runId = "r-0d0d0d0d-0000-4000-8000-000000000004";
+  const rows = [
+    ["Which city was renamed Istanbul?", "Constantinople"],
+    ["Who wrote the play Romeo and Juliet?", "Shakespeare"],
+  ].map(([input, expected], position) => ({
+    id: "e2e-word-" + position,
+    datasetId: id,
+    position,
+    input,
+    expected,
+  }));
+  const words = {
+    id,
+    name: "E2E long words",
+    createdAt: "2026-02-02",
+    cases: rows,
+  };
+  const wordsRun = {
+    ...run(runId, "long words", 2, []),
+    datasetId: id,
+    results: rows.map((row, k) => ({
+      id: runId + ":" + k,
+      runId,
+      caseId: row.id,
+      passed: true,
+      error: null,
+      output:
+        `The answer is ${row.expected}. ` +
+        "Here is a longer explanation with many ordinary words. ".repeat(4),
+      latency: 300,
+      tokensIn: 50,
+      tokensOut: 60,
+    })),
+  };
+  const files = [words, wordsRun].map((r) => join(folder, r.id + ".json"));
+  try {
+    writeFileSync(files[0], JSON.stringify(words));
+    writeFileSync(files[1], JSON.stringify(wordsRun));
+    await page.goto("/runs/" + runId);
+    for (const { expected } of rows) {
+      const cell = page.getByRole("cell", { name: expected, exact: true });
+      await expect(cell).toBeVisible();
+      // One line box means the word wasn't broken across lines.
+      const lines = await cell.evaluate((td) => {
+        const range = document.createRange();
+        range.selectNodeContents(td);
+        const tops = [...range.getClientRects()].map((r) => Math.round(r.top));
+        return new Set(tops).size;
+      });
+      expect(lines, expected).toBe(1);
+    }
+    // The page itself still fits the screen.
+    const overflow = await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(0);
+  } finally {
+    for (const file of files) rmSync(file, { force: true });
+  }
+});
