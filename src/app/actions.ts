@@ -19,7 +19,6 @@ import type { Run } from "@/lib/db/schema";
 import {
   chatbotPattern,
   cleanLabel,
-  connectionOf,
   decisionModel,
   isChatbot,
   modelRate,
@@ -28,7 +27,7 @@ import {
   providerLabel,
   MAX_LABEL_LENGTH,
 } from "@/lib/eval";
-import { connectionSnapshot, pauseProblem } from "@/lib/db/connections";
+import { startChatbotRun } from "@/lib/chatbot-runs";
 import { decisionForm, decisionLabels } from "@/lib/decisions";
 import { datasetPlaceholders, promptProblem } from "@/lib/prompt";
 import { keysEnabled, workspaceKey } from "@/lib/db/provider-keys";
@@ -172,8 +171,7 @@ export async function launch(_: string, form: FormData) {
   redirect("/runs/" + r.id);
 }
 // A chatbot run sends one message per request through the owner's
-// connection. It saves the connection version the form saw, so a later
-// change stops the run instead of mixing two configurations.
+// connection. startChatbotRun explains the details.
 async function launchChatbot(
   owner: string,
   access: Awaited<ReturnType<typeof requiredAccount>>["access"],
@@ -182,34 +180,7 @@ async function launchChatbot(
   label: string,
 ) {
   if (!db) return "Chatbot connections require a private account.";
-  const connection = await connectionSnapshot(
-    db,
-    owner,
-    connectionOf(data.model),
-  ).catch(() => undefined);
-  if (connection === undefined)
-    return "Could not load this connection. Try again.";
-  if (!connection)
-    return "That chatbot connection was deleted. Choose another one.";
-  // If the check itself fails, the run can still queue normally.
-  const paused = await pauseProblem(db, connection.id).catch(() => null);
-  if (paused) return paused;
-  const values = {
-    ...data,
-    mode: "independent" as const,
-    providerKeyId: null,
-    settings: label ? { connection, label } : { connection },
-  };
-  const r: Run = {
-    ...values,
-    id: submissionId("r", owner, nonce, values),
-    createdAt: new Date().toISOString(),
-    status: "running",
-    results: [],
-  };
-  const problem = await submitRun(owner, r, db, access).catch(
-    () => "Could not confirm this run. Check Runs or retry this form.",
-  );
-  if (typeof problem === "string") return problem;
-  redirect("/runs/" + r.id);
+  const started = await startChatbotRun(db, owner, access, nonce, data, label);
+  if ("problem" in started) return started.problem;
+  redirect("/runs/" + started.id);
 }

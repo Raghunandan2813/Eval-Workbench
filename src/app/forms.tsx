@@ -32,7 +32,7 @@ import {
 } from "@/lib/eval";
 import { CHATBOT_GRADER, type ChatbotOption } from "@/lib/connections";
 import { WorkspaceLink } from "./navigation";
-import { placeholderList, placeholderNames } from "@/lib/prompt";
+import { placeholderList, placeholderNames, rowSlots } from "@/lib/prompt";
 import {
   caseProblem,
   runProblem,
@@ -432,19 +432,6 @@ export function GradeOutputs({
       </button>
     </form>
   );
-}
-// Where a row's values go in a default prompt: its one placeholder, or a
-// labelled line for each input column. Braces in a column name are left
-// out so a label can never read as a placeholder.
-function rowSlots(inputs: string[], placeholders: string[]) {
-  if (placeholders.length < 2)
-    return "{{" + (placeholders[0] ?? "input") + "}}";
-  return inputs
-    .map(
-      (column, i) =>
-        column.replace(/[{}]/g, "") + ": {{" + placeholders[i] + "}}",
-    )
-    .join("\n");
 }
 function slotHint(placeholders: string[], single: string) {
   return placeholders.length > 1

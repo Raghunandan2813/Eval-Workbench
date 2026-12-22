@@ -28,6 +28,7 @@ export function createAuthFixture(total, { providerLimits = false } = {}) {
     verifications: 0,
     passwordUpdates: 0,
     limited: 0,
+    adminReads: 0,
     forwardedAddresses: new Set(),
   };
 
@@ -54,6 +55,11 @@ export function createAuthFixture(total, { providerLimits = false } = {}) {
   const find = (email) =>
     byEmail.get(email) ??
     seeded(/^user-([1-9]\d*)@example\.invalid$/.exec(email ?? "")?.[1]);
+  function byId(id) {
+    const n = /^user-([1-9]\d*)$/.exec(id)?.[1];
+    if (n) return seeded(n);
+    for (const account of byKey.values()) if (account.id === id) return account;
+  }
 
   function user(account) {
     return {
@@ -62,7 +68,12 @@ export function createAuthFixture(total, { providerLimits = false } = {}) {
       role: "authenticated",
       email: account.email,
       email_confirmed_at: account.confirmed ? "2026-01-01T00:00:00Z" : null,
-      app_metadata: { provider: account.provider },
+      ...(account.bannedUntil ? { banned_until: account.bannedUntil } : {}),
+      // A test sets account.workbench to change the account's access.
+      app_metadata:
+        account.workbench === undefined
+          ? { provider: account.provider }
+          : { provider: account.provider, workbench: account.workbench },
       user_metadata: {},
       identities: [],
       created_at: "2026-01-01T00:00:00Z",
@@ -194,6 +205,20 @@ export function createAuthFixture(total, { providerLimits = false } = {}) {
       reply(status, { code: status, error_code: code, msg });
     const tooMany = () =>
       fail(429, "over_request_rate_limit", "Request rate limit reached");
+    // The admin read of one account, which needs the secret key.
+    const adminUser = /^\/auth\/v1\/admin\/users\/([^/]+)$/.exec(url.pathname);
+    if (req.method === "GET" && adminUser) {
+      const key = String(req.headers.apikey ?? "");
+      if (
+        !key.startsWith("sb_secret_") ||
+        req.headers.authorization !== "Bearer " + key
+      )
+        return fail(401, "no_authorization", "A secret key is required");
+      const account = byId(decodeURIComponent(adminUser[1]));
+      if (!account) return fail(404, "user_not_found", "User not found");
+      stats.adminReads++;
+      return reply(200, user(account));
+    }
     switch (req.method + " " + url.pathname) {
       case "GET /auth/v1/settings":
         return reply(200, {

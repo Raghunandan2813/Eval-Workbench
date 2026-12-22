@@ -57,6 +57,21 @@ export function placeholderList(names: readonly string[], last = "and") {
     : tags.slice(0, -1).join(", ") + " " + last + " " + tags.at(-1);
 }
 
+// Where a row's values go in a default prompt: its one placeholder, or a
+// labelled line for each input column. Braces in a column name are left
+// out so a label can never read as a placeholder. The run form and the
+// CI/CD API start chatbot runs with this message.
+export function rowSlots(inputs: readonly string[], placeholders: string[]) {
+  if (placeholders.length < 2)
+    return "{{" + (placeholders[0] ?? "input") + "}}";
+  return inputs
+    .map(
+      (column, i) =>
+        column.replace(/[{}]/g, "") + ": {{" + placeholders[i] + "}}",
+    )
+    .join("\n");
+}
+
 // Null when the template can run on a dataset with these placeholder
 // names. Otherwise a message that says how to fix the prompt.
 export function promptProblem(

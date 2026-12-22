@@ -200,6 +200,25 @@ export const usage = pgTable("usage_limits", {
   key: text().primaryKey(),
   used: integer().notNull(),
 }).enableRLS();
+// Tokens that let CI, such as GitHub Actions, start and check runs. Only a
+// SHA-256 hash of each token is kept: the token is shown once, when made.
+export const apiTokens = pgTable(
+  "api_tokens",
+  {
+    id: id(),
+    owner: text("owner_id").notNull(),
+    name: text().notNull(),
+    hash: text("token_hash").notNull().unique(),
+    // The last characters of the token, so people can tell tokens apart.
+    hint: text().notNull(),
+    createdAt: createdAt(),
+    lastUsedAt: timestamp("last_used_at", {
+      withTimezone: true,
+      mode: "string",
+    }),
+  },
+  (t) => [unique().on(t.owner, t.name)],
+).enableRLS();
 export type Dataset = Omit<
   typeof datasets.$inferSelect,
   "owner" | "pending" | "columns"

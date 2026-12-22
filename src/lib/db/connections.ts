@@ -92,7 +92,8 @@ export type ConnectionInput = {
   key?: string | null;
 };
 
-function duplicate(error: unknown) {
+// A unique constraint refused the row, such as a name already in use.
+export function duplicate(error: unknown) {
   const e = error as { code?: string; cause?: { code?: string } };
   return (e.code ?? e.cause?.code) === "23505";
 }
