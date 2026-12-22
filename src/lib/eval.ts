@@ -41,6 +41,12 @@ export const modelLabel = (model: string) =>
         : model === geminiModel
           ? "Gemini 3.5 Flash-Lite"
           : model.replace("openai/gpt-oss-", "GPT-OSS ").toUpperCase();
+// The model a run's pages show. A chatbot run shows the connection name
+// saved when it started, so renaming or deleting it later changes nothing.
+export const runModelName = (r: Pick<Run, "model" | "settings">) =>
+  isChatbot(r.model)
+    ? "Chatbot · " + (r.settings?.connection?.name ?? "Deleted connection")
+    : modelLabel(r.model);
 export type KeyOptions = {
   enabled: boolean;
   workspace: Record<Provider, boolean>;

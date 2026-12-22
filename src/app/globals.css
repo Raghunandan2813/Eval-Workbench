@@ -1248,3 +1248,574 @@ th small {
   margin: 0;
   color: var(--muted);
 }
+
+/* The overview: four summary tiles, then two charts side by side. */
+.stat-tiles,
+.charts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.charts {
+  margin-bottom: 24px;
+}
+.stat-tiles {
+  container-type: inline-size;
+}
+/* Four tiles a row, or two once four would leave each less than about
+   180px: never three and one. Each basis leaves some room, so rounding
+   never wraps the last tile. */
+.stat-tile {
+  flex: 1 1 calc(25% - 16px);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.stat-tile small {
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+.stat-tile b {
+  font-size: 28px;
+  line-height: 36px;
+  font-weight: 600;
+  letter-spacing: -0.3px;
+  font-variant-numeric: tabular-nums;
+}
+@container (max-width: 760px) {
+  .stat-tile {
+    flex-basis: calc(50% - 16px);
+  }
+}
+@media (max-width: 560px) {
+  .stat-tiles {
+    gap: 12px;
+  }
+  .stat-tile {
+    padding: 14px 16px;
+  }
+  .stat-tile b {
+    font-size: 24px;
+    line-height: 32px;
+  }
+}
+.chart {
+  position: relative;
+  container-type: inline-size;
+  min-width: 0;
+  padding: 20px 24px;
+}
+.chart-pass {
+  flex: 3 1 480px;
+}
+.chart-latency {
+  flex: 2 1 340px;
+}
+/* Room on the right for the Show table button. */
+.chart-head {
+  padding-right: 128px;
+}
+.chart-head h2 {
+  display: block;
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+}
+.chart-head p,
+.chart-empty {
+  font-size: 12px;
+  line-height: 16px;
+}
+.chart-empty {
+  margin-top: 16px;
+  font-size: 13px;
+}
+.chart-table > summary {
+  position: absolute;
+  top: 20px;
+  right: 24px;
+  min-height: 32px;
+  margin: 0;
+  padding: 0 14px;
+  font-size: 13px;
+  white-space: nowrap;
+  list-style: none;
+}
+.chart-table > summary::-webkit-details-marker {
+  display: none;
+}
+.chart-table .when-open,
+.chart-table[open] .when-closed {
+  display: none;
+}
+.chart-table[open] .when-open {
+  display: inline;
+}
+/* The table takes the chart's place. */
+.chart:has(> .chart-table[open]) > :is(.plot-scroll, .hbars) {
+  display: none;
+}
+.chart-table-scroll {
+  margin-top: 16px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+@container (max-width: 360px) {
+  .chart-head {
+    padding-right: 0;
+  }
+  .chart-table > summary {
+    position: static;
+    width: fit-content;
+    margin-top: 12px;
+  }
+}
+/* Pass rate by run: 20px bars on a 0–100% scale of 180px, with 24px above
+   for the number on a full bar. Grid lines sit at 100, 75, 50 and 25%. On
+   a very narrow screen the chart scrolls sideways, and starts at its right
+   end, where the newest runs are. */
+.plot-scroll {
+  margin-top: 16px;
+  overflow-x: auto;
+  direction: rtl;
+}
+.plot {
+  display: flex;
+  gap: 8px;
+  min-width: 300px;
+  direction: ltr;
+}
+.plot-y {
+  position: relative;
+  flex: 0 0 36px;
+  height: 205px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.plot-y span {
+  position: absolute;
+  right: 0;
+}
+.plot-y span:nth-child(1) {
+  top: 16px;
+}
+.plot-y span:nth-child(2) {
+  top: 61px;
+}
+.plot-y span:nth-child(3) {
+  top: 106px;
+}
+.plot-y span:nth-child(4) {
+  top: 151px;
+}
+.plot-y span:nth-child(5) {
+  top: 196px;
+}
+.plot-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.plot-area {
+  display: flex;
+  height: 205px;
+  border-bottom: 1px solid var(--outline);
+  background:
+    linear-gradient(#303236 0 0) 0 24px / 100% 1px no-repeat,
+    linear-gradient(#303236 0 0) 0 69px / 100% 1px no-repeat,
+    linear-gradient(#303236 0 0) 0 114px / 100% 1px no-repeat,
+    linear-gradient(#303236 0 0) 0 159px / 100% 1px no-repeat;
+}
+/* Each bar's link fills its whole column, so it's easy to point at. */
+.plot-bar {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+}
+.plot-bar,
+.plot-bar:hover {
+  color: var(--ink);
+}
+.plot-cap {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.plot-fill {
+  flex: none;
+  width: 20px;
+  border-radius: 4px 4px 0 0;
+  background: var(--series);
+}
+.plot-x {
+  display: flex;
+  margin-top: 8px;
+}
+.plot-x span {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+/* Median latency by model: one row per model, longest bar the slowest. */
+.hbars {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 12px;
+}
+.hbar {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 0;
+}
+.hbar,
+.hbar:hover {
+  color: var(--ink);
+}
+.hbar-name {
+  font-size: 13px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.hbar-track {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hbar-fill {
+  flex: none;
+  min-width: 2px;
+  height: 16px;
+  border-radius: 0 4px 4px 0;
+  background: var(--series);
+}
+.hbar-track b {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.plot-bar:is(:hover, :focus-visible) .plot-fill,
+.hbar:is(:hover, :focus-visible) .hbar-fill {
+  background: var(--primary);
+}
+/* A tooltip beside the bar under the pointer, never on top of it. */
+.chart-tip {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  left: calc(50% + 18px);
+  width: 200px;
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px;
+  border: 1px solid #44474c;
+  border-radius: 8px;
+  background: #2a2c30;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.45);
+  color: var(--soft);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity 0.12s,
+    visibility 0.12s;
+}
+.chart-tip b {
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+}
+.chart-tip .muted,
+.muted {
+  color: var(--muted);
+}
+.tip-left .chart-tip {
+  left: auto;
+  right: calc(50% + 18px);
+}
+.hbar .chart-tip {
+  top: calc(100% - 6px);
+  left: 0;
+  width: 230px;
+}
+:is(.plot-bar, .hbar):is(:hover, :focus-visible) .chart-tip {
+  visibility: visible;
+  opacity: 1;
+}
+
+/* The Runs filter: text, status pills and a removable model chip. */
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-bottom: 16px;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.filter-bar:has(.filter-search input:focus) {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+.filter-search {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  color: var(--muted);
+}
+.filter-search > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.filter-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  height: 36px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+}
+.filter-search .icon-button {
+  width: 36px;
+  height: 36px;
+  color: var(--muted);
+}
+.filter-search .icon-button svg {
+  width: 18px;
+  height: 18px;
+}
+.status-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 0;
+}
+.status-pills a {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--outline);
+  border-radius: 999px;
+  color: var(--soft);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.status-pills a:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.status-pills a[aria-current] {
+  border-color: var(--primary);
+  background: var(--select);
+  color: var(--select-ink);
+}
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 0 4px 0 12px;
+  border-radius: 999px;
+  background: var(--select);
+  color: var(--select-ink);
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.filter-chip a {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  color: inherit;
+}
+.filter-chip a:hover {
+  background: #2b3a52;
+  color: var(--ink);
+}
+.filter-chip svg {
+  width: 16px;
+  height: 16px;
+}
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 48px 24px;
+  border: 1px dashed #44474c;
+  border-radius: 12px;
+  background: var(--surface);
+  text-align: center;
+}
+.empty-state b {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.empty-state p {
+  max-width: 420px;
+  font-size: 14px;
+}
+.empty-state .btn {
+  margin-top: 8px;
+}
+
+/* The run page: each question opens a side panel about its row. */
+.table-hint {
+  margin: 16px 0 10px;
+}
+.cell-button {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font-weight: inherit;
+  text-align: left;
+}
+.cell-button:hover {
+  background: none;
+  color: var(--primary-hover);
+  text-decoration: underline;
+}
+/* A modal side panel at the right edge, the full height of the screen.
+   The dialog itself has no padding: a click on it, not on its body, is a
+   click on the dimmed page beside it. */
+.row-panel[open] {
+  inset: 0 0 0 auto;
+  width: min(440px, 100%);
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.55;
+  overflow: hidden;
+  transition: translate 0.18s ease-out;
+}
+@starting-style {
+  .row-panel[open] {
+    translate: 100% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .row-panel[open] {
+    transition: none;
+  }
+}
+.row-panel::backdrop {
+  background: rgb(0 0 0 / 0.55);
+}
+.row-panel-body {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 16px 24px 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.row-panel-head,
+.row-panel-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.row-panel-head h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 18px;
+  line-height: 24px;
+}
+.row-panel-status {
+  flex-wrap: wrap;
+}
+.row-panel dl {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  margin: 0;
+}
+.row-panel dt {
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.row-panel dd {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--raised);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.row-panel dd.why {
+  padding: 0;
+  background: none;
+  color: var(--soft);
+}
+.row-panel .answers {
+  white-space: normal;
+}
+.row-panel dd.answer-failed {
+  color: var(--bad);
+}
+.row-panel dd.answer-error {
+  color: var(--warn);
+}

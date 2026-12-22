@@ -32,6 +32,12 @@ import { importStatement } from "./imports";
 import { decisionLabels, readDecision, type Decision } from "../decisions";
 import { datasetPlaceholders, promptProblem } from "../prompt";
 import {
+  filterSql,
+  runMatches,
+  shownStatus,
+  type RunFilter,
+} from "../run-filter";
+import {
   completedStatuses,
   displayStatus,
   runChannel,
@@ -223,12 +229,42 @@ type View = {
   dataset?: string;
   a?: string;
   b?: string;
+  // Only the Runs list reads it.
+  filter?: RunFilter;
 };
-export async function workspace(owner: string, v: View, conn = db) {
+// The overview's summary tiles, over every run and dataset of the account.
+// The shared samples aren't counted.
+export type Overview = {
+  runs: number;
+  completed: number;
+  failed: number;
+  datasets: number;
+  // Null without a database, where there are no connections.
+  connections: number | null;
+  connection: string | null;
+};
+// The overview's pass rate chart shows this many finished runs.
+export const CHART_RUNS = 8;
+type WorkspaceView = {
+  ds: Dataset[];
+  runs: Run[];
+  more: boolean;
+  changes: ChangeCounts | null;
+  overview: Overview | null;
+};
+export async function workspace(
+  owner: string,
+  v: View,
+  conn = db,
+): Promise<WorkspaceView> {
   // These pages load their own data.
   if (["keys", "connections", "ci"].includes(v.section))
-    return { ds: [], runs: [], more: false, changes: null };
+    return { ds: [], runs: [], more: false, changes: null, overview: null };
   const caseOffset = (v.page - 1) * BATCH_SIZE;
+  const filter =
+    v.section === "runs" && !v.id && v.filter && Object.keys(v.filter).length
+      ? v.filter
+      : undefined;
   if (!conn) {
     localOnly(owner);
     const all = read<Run & { grouped?: boolean }>("r-").sort((a, b) =>
@@ -262,11 +298,32 @@ export async function workspace(owner: string, v: View, conn = db) {
       v.section === "compare" && a.datasetId === b.datasetId && a !== b
         ? countChanges(compareRuns(a, b))
         : null;
-    return { ds, runs: history, more: false, changes };
+    const shown = all.map((r) => displayStatus(r.status));
+    const overview = v.section
+      ? null
+      : {
+          runs: all.length,
+          completed: shown.filter((s) => s === "completed").length,
+          failed: shown.filter((s) => s === "failed").length,
+          datasets: sets.length,
+          connections: null,
+          connection: null,
+        };
+    const named = (r: Run) => ds.find((d) => d.id === r.datasetId)?.name ?? "";
+    return {
+      ds,
+      runs: filter
+        ? history.filter((r) => runMatches(r, named(r), filter))
+        : history,
+      more: false,
+      changes,
+      overview,
+    };
   }
 
   const { section, id, page } = v;
   const offset = (page - 1) * pageSize;
+  const home = !section;
   const runList = section === "runs" && !id;
   const datasetList = section === "datasets" && !id;
   const compare = section === "compare";
@@ -275,7 +332,7 @@ export async function workspace(owner: string, v: View, conn = db) {
   // Opening a dataset after upload needs just one owner-checked page. Avoid
   // planning the run history, comparison and summary queries on this path.
   if (section === "datasets" && id) {
-    const empty = { runs: [], more: false, changes: null };
+    const empty = { runs: [], more: false, changes: null, overview: null };
     if (id === "new") return { ...empty, ds: [] };
     if (id === demo.id) return { ...empty, ds: [demo] };
     // Only multi-column datasets look up extra cells. Their cases are
@@ -317,6 +374,7 @@ export async function workspace(owner: string, v: View, conn = db) {
       and(
         eq(runs.owner, owner),
         compare ? inArray(runs.status, completedStatuses) : undefined,
+        filter && filterSql(filter),
       ),
     )
     .orderBy(desc(runs.createdAt), desc(runs.id))
@@ -344,6 +402,14 @@ export async function workspace(owner: string, v: View, conn = db) {
         and dataset_id = (select dataset_id from pinned)
       order by created_at desc, id desc limit 2)`
     : sql``;
+  // The overview's chart reads the latest finished runs, which may be
+  // older than the five recent runs it lists.
+  const chartRuns = home
+    ? sql`
+    union (select id from runs
+      where owner_id = ${owner} and status in ${completedStatuses}
+      order by created_at desc, id desc limit ${CHART_RUNS})`
+    : sql``;
   const setId = newRun ? v.dataset : undefined;
   const selectedSet =
     typeof setId === "string" ? sql`union select ${setId}::text` : sql``;
@@ -368,6 +434,29 @@ export async function workspace(owner: string, v: View, conn = db) {
     !section || datasetList
       ? sql`(select count(*)::int from runs where owner_id = ${owner} and dataset_id = ${demo.id})`
       : sql`0`;
+  // The tiles count every run, dataset and connection of the account. Run
+  // counts read only an index range and each run's status.
+  const overviewQuery = home
+    ? sql`(
+    select json_build_object(
+      'runs', count(*)::int,
+      'completed', (count(*) filter (where shown = 'completed'))::int,
+      'failed', (count(*) filter (where shown = 'failed'))::int,
+      'datasets', (select count(*)::int from datasets where owner_id = ${owner}),
+      'connections', (select count(*)::int from connections where owner_id = ${owner}),
+      'connection', (select name from connections where owner_id = ${owner}
+        order by created_at desc, id desc limit 1)
+    ) from (
+      select ${shownStatus(sql`status`)} as shown from runs where owner_id = ${owner}
+    ) counted
+  )`
+    : sql`null`;
+  // The overview's latency chart uses each run's median. Its rows are
+  // already read for the totals, so this adds only a sort of them.
+  const median = home
+    ? sql`, 'median', percentile_disc(0.5) within group (order by latency_ms)
+                filter (where error is null)`
+    : sql``;
   const hasMore = runList
     ? sql`(select count(*) from recent_runs) > ${pageSize}`
     : datasetList
@@ -422,6 +511,7 @@ export async function workspace(owner: string, v: View, conn = db) {
         (select id from recent_runs order by created_at desc, id desc limit ${runLimit})
         union select id from pinned
         ${related}
+        ${chartRuns}
       )
     ),
     selected_sets as (
@@ -454,6 +544,7 @@ export async function workspace(owner: string, v: View, conn = db) {
               'passed', count(*) filter (where passed and error is null),
               'totalLatency', coalesce(sum(latency_ms) filter (where error is null),0),
               'tokens', coalesce(sum(tokens_in::bigint + tokens_out),0)
+              ${median}
             ) from results where run_id = r.id
           ),
           'measures', case when r.detailed then (
@@ -489,12 +580,11 @@ export async function workspace(owner: string, v: View, conn = db) {
           )
         ) from selected_sets d order by d.created_at desc, d.id desc
       )) as ds,
-      ${demoCountQuery} as "demoCount", ${hasMore} as more, ${diff} as changes
+      ${demoCountQuery} as "demoCount", ${hasMore} as more, ${diff} as changes,
+      ${overviewQuery} as overview
   `;
-  const [{ ds, history, demoCount, more, changes }] = await rows<ViewRow>(
-    conn,
-    query,
-  );
+  const [{ ds, history, demoCount, more, changes, overview }] =
+    await rows<ViewRow>(conn, query);
   for (const run of history) {
     run.mode = statusMode(run.status);
     run.status = displayStatus(run.status);
@@ -504,7 +594,18 @@ export async function workspace(owner: string, v: View, conn = db) {
     if (run.measures == null) delete run.measures;
   }
   tidy(ds).push({ ...demo, runCount: samples.length + demoCount });
-  return { ds, runs: [...history, ...samples], more, changes };
+  return {
+    ds,
+    runs: [
+      ...history,
+      ...(filter
+        ? samples.filter((r) => runMatches(r, demo.name, filter))
+        : samples),
+    ],
+    more,
+    changes,
+    overview,
+  };
 }
 
 // Older datasets keep exactly the shape they had before V1.2.
@@ -522,6 +623,7 @@ type ViewRow = {
   ds: Dataset[];
   demoCount: number;
   more: boolean;
+  overview: Overview | null;
 };
 
 // Run one statement and return its rows.
