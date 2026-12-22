@@ -81,6 +81,53 @@ export const providerKeys = pgTable(
   },
   (t) => [unique().on(t.owner, t.provider)],
 ).enableRLS();
+// How the worker reaches a chatbot. The key is never stored here.
+export type ConnectionSettings = {
+  // OpenAI-compatible chat completions.
+  model?: string;
+  system?: string;
+  // Custom JSON: the request body template, the answer field and the
+  // header that carries the key.
+  body?: string;
+  answer?: string;
+  header?: string;
+};
+export const connections = pgTable(
+  "connections",
+  {
+    id: id(),
+    owner: text("owner_id").notNull(),
+    name: text().notNull(),
+    format: text().notNull(),
+    url: text().notNull(),
+    settings: jsonb().$type<ConnectionSettings>().notNull(),
+    // The encrypted key, bound to the owner, connection and address.
+    // Null when the chatbot needs no key.
+    sealed: text(),
+    // The last characters of the key, so people can tell keys apart.
+    hint: text(),
+    rpm: integer().notNull().default(30),
+    timeoutMs: integer("timeout_ms").notNull().default(30000),
+    // Changes whenever requests would change. A run uses one version.
+    version: integer().notNull().default(1),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [unique().on(t.owner, t.name)],
+).enableRLS();
+// Fixed when a chatbot run starts: the connection version it uses and the
+// name its pages show. Null for model runs.
+export type RunSettings = {
+  connection?: {
+    id: string;
+    version: number;
+    name: string;
+    rpm: number;
+    timeoutMs: number;
+  };
+};
 export const runs = pgTable(
   "runs",
   {
@@ -101,6 +148,7 @@ export const runs = pgTable(
     grader: text().notNull(),
     prompt: text().notNull(),
     status: text().notNull(),
+    settings: jsonb().$type<RunSettings>(),
     createdAt: createdAt(),
   },
   (t) => [
@@ -145,9 +193,10 @@ export type Dataset = Omit<
 };
 export type Run = Omit<
   typeof runs.$inferSelect,
-  "owner" | "lease" | "due" | "attempts" | "providerKeyId"
+  "owner" | "lease" | "due" | "attempts" | "providerKeyId" | "settings"
 > & {
   providerKeyId?: string | null;
+  settings?: RunSettings | null;
   mode?: EvaluationMode;
   // Set only while a multi-column dataset is evaluated, never stored:
   // the placeholder name of each input column, from placeholderNames.

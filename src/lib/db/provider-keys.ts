@@ -10,7 +10,8 @@ import { providers, type KeyOptions, type Provider } from "../eval";
 import { providerKeys } from "./schema";
 import type { Database } from "./store";
 
-function masterKey() {
+// Also seals chatbot connection keys, with a different binding.
+export function masterKey() {
   const encoded = process.env.PROVIDER_KEY_ENCRYPTION_KEY?.trim();
   if (!encoded) return null;
   const bytes = Buffer.from(encoded, "base64");

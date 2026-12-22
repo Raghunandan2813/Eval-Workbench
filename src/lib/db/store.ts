@@ -12,6 +12,7 @@ import {
   renameSync,
 } from "node:fs";
 import {
+  connections,
   datasets,
   providerKeys,
   usage,
@@ -39,7 +40,9 @@ import {
 import {
   compare as compareRuns,
   decisionModel,
+  connectionOf,
   countChanges,
+  isChatbot,
   providerFor,
   totalsFor,
   type ChangeCounts,
@@ -204,7 +207,7 @@ type View = {
   b?: string;
 };
 export async function workspace(owner: string, v: View, conn = db) {
-  if (v.section === "keys")
+  if (v.section === "keys" || v.section === "connections")
     return { ds: [], runs: [], more: false, changes: null };
   const caseOffset = (v.page - 1) * BATCH_SIZE;
   if (!conn) {
@@ -390,7 +393,7 @@ export async function workspace(owner: string, v: View, conn = db) {
     with recent_runs as (${recentRuns}), recent_sets as (${recentSets}),
     pinned as (${pinned}),
     selected_runs as (
-      select r.id, r.dataset_id, r.created_at, r.model, r.grader, r.status,
+      select r.id, r.dataset_id, r.created_at, r.model, r.grader, r.status, r.settings,
         ${runDetail ? sql`r.prompt, r.provider_key_id` : sql`''::text as prompt, null::text as provider_key_id`},
         ${showOutput} as detailed
       from runs r where r.owner_id = ${owner} and r.id in (
@@ -421,6 +424,7 @@ export async function workspace(owner: string, v: View, conn = db) {
           'model', r.model, 'grader', r.grader, 'status', r.status,
           'prompt', case when r.detailed then r.prompt else '' end,
           'providerKeyId', case when r.detailed then r.provider_key_id end,
+          'settings', r.settings,
           'totals', (
             select json_build_object(
               'completed', count(*),
@@ -456,6 +460,8 @@ export async function workspace(owner: string, v: View, conn = db) {
   for (const run of history) {
     run.mode = statusMode(run.status);
     run.status = displayStatus(run.status);
+    // Only chatbot runs have settings. Other runs keep their shape.
+    if (run.settings == null) delete run.settings;
   }
   tidy(ds).push({ ...demo, runCount: samples.length + demoCount });
   return { ds, runs: [...history, ...samples], more, changes };
@@ -979,6 +985,8 @@ export async function submitRun(
     localOnly(owner);
     if (r.providerKeyId != null)
       return "Personal keys require a private account.";
+    if (isChatbot(r.model))
+      return "Chatbot connections require a private account.";
     if (existsSync(".local/" + r.id + ".json")) return replayed;
     if (localRunCount(day) >= max.runs) return runProblem(0);
     save(r);
@@ -1015,6 +1023,15 @@ export async function submitRun(
               // The column names decide which placeholders the prompt can use.
               columns: sql<TableColumns | null>`(select d.columns from datasets d
                 where d.id = ${r.datasetId} and d.owner_id = ${datasetOwner})`,
+              // The run uses exactly the connection version the form saw.
+              // Lock it so it can't change or go away during admission.
+              connectionAvailable: isChatbot(r.model)
+                ? sql<boolean>`exists (select 1 from ${connections}
+              where ${connections.id} = ${connectionOf(r.model)}
+              and ${connections.owner} = ${owner}
+              and ${connections.version} = ${r.settings?.connection?.version ?? -1}
+              for share)`
+                : sql<boolean>`true`,
             })
             .from(datasets)
             .innerJoin(cases, eq(cases.datasetId, datasets.id))
@@ -1034,6 +1051,8 @@ export async function submitRun(
         if (!dataset?.total) return "This dataset is unavailable.";
         if (!dataset.keyAvailable)
           return "That personal key is unavailable. Refresh and choose a key again.";
+        if (!dataset.connectionAvailable)
+          return "That chatbot connection changed or was deleted. Refresh and choose it again.";
         const problem =
           promptProblem(
             decision ? decision.prompt : r.prompt,
@@ -1059,6 +1078,8 @@ export async function submitRun(
             existing.model === r.model &&
             existing.grader === r.grader &&
             existing.providerKeyId === (r.providerKeyId ?? null) &&
+            existing.settings?.connection?.version ===
+              r.settings?.connection?.version &&
             statusMode(existing.status) === (r.mode ?? statusMode(r.status))
           )
             return replayed;

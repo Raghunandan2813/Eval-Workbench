@@ -29,6 +29,13 @@
       "when": 1797883464603,
       "tag": "0003_case_extras",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797925716863,
+      "tag": "0004_chatbot_connections",
+      "breakpoints": true
     }
   ]
 }

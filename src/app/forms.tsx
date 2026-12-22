@@ -23,10 +23,13 @@ import {
   providerFor,
   providerLabel,
   instantGraders,
+  isChatbot,
+  chatbotModel,
   type InstantGrader,
   type Provider,
   type KeyOptions,
 } from "@/lib/eval";
+import type { ChatbotOption } from "@/lib/connections";
 import { WorkspaceLink } from "./navigation";
 import { placeholderList, placeholderNames } from "@/lib/prompt";
 import {
@@ -576,6 +579,8 @@ export function NewRun({
   submission,
   options,
   initial,
+  initialModel,
+  chatbots,
   keys,
   quota,
   rates,
@@ -589,6 +594,10 @@ export function NewRun({
     inputs?: string[];
   }[];
   initial: string;
+  // A chatbot to preselect, such as from its connection page.
+  initialModel?: string;
+  // Null when connections are unavailable, such as in the local demo.
+  chatbots: ChatbotOption[] | null;
   keys: KeyOptions;
   quota: DailyQuota;
   rates: ModelRates;
@@ -602,26 +611,40 @@ export function NewRun({
     if (own && keys.enabled) return own.id;
     return keys.workspace[provider] ? "workspace" : "";
   }
-  const [model, setModel] = useState<string>(
-    () => models.find((m) => defaultKey(providerFor(m))) ?? models[0],
+  const [model, setModel] = useState<string>(() =>
+    initialModel && chatbots?.some((c) => chatbotModel(c.id) === initialModel)
+      ? initialModel
+      : (models.find((m) => defaultKey(providerFor(m))) ?? models[0]),
   );
-  const provider = providerFor(model);
-  const [credential, setCredential] = useState(() => defaultKey(provider));
-  const personal = keys.enabled ? keys.personal[provider] : undefined;
-  const live =
-    credential === "workspace"
+  // A chatbot uses its connection, so it needs no provider key.
+  const chatbot = chatbots?.find((c) => chatbotModel(c.id) === model);
+  const provider = isChatbot(model) ? null : providerFor(model);
+  const [credential, setCredential] = useState(() =>
+    provider ? defaultKey(provider) : "",
+  );
+  const personal =
+    provider && keys.enabled ? keys.personal[provider] : undefined;
+  const live = !provider
+    ? !!chatbot
+    : credential === "workspace"
       ? keys.workspace[provider]
       : !!personal && personal.id === credential;
   const native = model === decisionModel;
-  const rpm = modelRate(model, rates);
+  const rpm = chatbot ? chatbot.rpm : modelRate(model, rates);
   const [error, action, busy] = useActionState(launch, "");
   const count = options.find((d) => d.id === selected)?.count ?? 0;
   const [textMode, setTextMode] = useState<EvaluationMode>("independent");
   const [decisionMode, setDecisionMode] = useState<EvaluationMode>("large");
-  const mode = native ? decisionMode : textMode;
+  const mode = chatbot ? "independent" : native ? decisionMode : textMode;
   const setMode = native ? setDecisionMode : setTextMode;
   const grouped = mode !== "independent";
   const calls = Math.ceil(count / groupLimit(mode, model));
+  const modelOptions = models.map((m) => (
+    <option value={m} key={m}>
+      {providerFor(m) === "groq" ? "Groq · " : "Google · "}
+      {modelLabel(m)}
+    </option>
+  ));
   const problem = [
     runProblem(quota.runs.remaining),
     caseProblem(quota.cases, count),
@@ -648,62 +671,94 @@ export function NewRun({
       </label>
       {note && <p>{note}</p>}
       <label>
-        Model
+        {chatbots?.length ? "Model or chatbot" : "Model"}
         <select
           name="model"
           value={model}
           onChange={(event) => {
             const id = event.target.value;
-            if (providerFor(id) !== provider)
-              setCredential(defaultKey(providerFor(id)));
+            const next = isChatbot(id) ? null : providerFor(id);
+            if (next && next !== provider) setCredential(defaultKey(next));
             setModel(id);
           }}
         >
-          {models.map((m) => (
-            <option value={m} key={m}>
-              {providerFor(m) === "groq" ? "Groq · " : "Google · "}
-              {modelLabel(m)}
-            </option>
-          ))}
+          {chatbots?.length ? (
+            <>
+              <optgroup label="Models">{modelOptions}</optgroup>
+              <optgroup label="Your chatbots">
+                {chatbots.map((c) => (
+                  <option value={chatbotModel(c.id)} key={c.id}>
+                    Chatbot · {c.name}
+                  </option>
+                ))}
+              </optgroup>
+            </>
+          ) : (
+            modelOptions
+          )}
         </select>
       </label>
-      <div>
-        <label>
-          API key
-          <select
-            name="credential"
-            value={live ? credential : ""}
-            required
-            onChange={(event) => setCredential(event.target.value)}
-          >
-            {!live && (
-              <option disabled value="">
-                Select a {providerLabel[provider]} key
-              </option>
-            )}
-            {personal && (
-              <option value={personal.id}>
-                My {providerLabel[provider]} key
-              </option>
-            )}
-            {keys.workspace[provider] && (
-              <option value="workspace">
-                Workspace {providerLabel[provider]} key
-              </option>
-            )}
-          </select>
-        </label>
-        <p className="mt-2" aria-live="polite">
-          {live
-            ? credential === "workspace"
-              ? "Uses the workspace provider account."
-              : "Uses your personal provider account and its quota."
-            : "Add a key or choose another model."}{" "}
-          <WorkspaceLink className="accent" href="/keys">
-            Manage API keys
+      {chatbots && !chatbots.length && (
+        <p>
+          To test your own chatbot,{" "}
+          <WorkspaceLink className="accent" href="/connections/new">
+            add it in Connections
           </WorkspaceLink>
+          .
         </p>
-      </div>
+      )}
+      {!provider ? (
+        chatbot && (
+          <p aria-live="polite">
+            Sends each row to {chatbot.name} at {chatbot.host} as a message, up
+            to {chatbot.rpm} a minute.{" "}
+            <WorkspaceLink
+              className="accent"
+              href={"/connections/" + chatbot.id}
+            >
+              Edit connection
+            </WorkspaceLink>
+          </p>
+        )
+      ) : (
+        <div>
+          <label>
+            API key
+            <select
+              name="credential"
+              value={live ? credential : ""}
+              required
+              onChange={(event) => setCredential(event.target.value)}
+            >
+              {!live && (
+                <option disabled value="">
+                  Select a {providerLabel[provider]} key
+                </option>
+              )}
+              {personal && (
+                <option value={personal.id}>
+                  My {providerLabel[provider]} key
+                </option>
+              )}
+              {keys.workspace[provider] && (
+                <option value="workspace">
+                  Workspace {providerLabel[provider]} key
+                </option>
+              )}
+            </select>
+          </label>
+          <p className="mt-2" aria-live="polite">
+            {live
+              ? credential === "workspace"
+                ? "Uses the workspace provider account."
+                : "Uses your personal provider account and its quota."
+              : "Add a key or choose another model."}{" "}
+            <WorkspaceLink className="accent" href="/keys">
+              Manage API keys
+            </WorkspaceLink>
+          </p>
+        </div>
+      )}
       {native ? (
         <DecisionFields
           key={selected}
@@ -714,22 +769,28 @@ export function NewRun({
       ) : (
         <>
           <label>
-            Prompt
+            {chatbot ? "Message" : "Prompt"}
             <textarea
-              key={selected}
+              key={selected + (chatbot ? ":chatbot" : "")}
               required
               maxLength={4000}
               name="prompt"
-              rows={5}
+              rows={chatbot ? 3 : 5}
               defaultValue={
-                selected === "support"
-                  ? "Classify this ticket as Billing, Shipping or Account. Return only the label.\n{{input}}"
-                  : "Answer with just the answer.\n" +
-                    rowSlots(inputs, placeholders)
+                chatbot
+                  ? rowSlots(inputs, placeholders)
+                  : selected === "support"
+                    ? "Classify this ticket as Billing, Shipping or Account. Return only the label.\n{{input}}"
+                    : "Answer with just the answer.\n" +
+                      rowSlots(inputs, placeholders)
               }
             />
           </label>
-          <p>{slotHint(placeholders, "where the test case should go")}</p>
+          <p>
+            {slotHint(placeholders, "where the test case should go")}
+            {chatbot &&
+              " The chatbot receives this text as the user’s message."}
+          </p>
           <label>
             Grader
             <select name="grader">
@@ -742,26 +803,31 @@ export function NewRun({
           </label>
         </>
       )}
-      <label>
-        Evaluation mode
-        <select
-          name="mode"
-          value={mode}
-          onChange={(e) => setMode(e.target.value as EvaluationMode)}
-        >
-          <option value="independent">
-            Independent · One question per request
-          </option>
-          <option value="grouped">
-            Grouped · Up to {QUESTIONS_PER_REQUEST} short questions per request
-          </option>
-          <option value="large">
-            Large group · Up to{" "}
-            {groupLimit("large", model).toLocaleString("en-US")} short questions
-            per request
-          </option>
-        </select>
-      </label>
+      {chatbot ? (
+        <input type="hidden" name="mode" value="independent" />
+      ) : (
+        <label>
+          Evaluation mode
+          <select
+            name="mode"
+            value={mode}
+            onChange={(e) => setMode(e.target.value as EvaluationMode)}
+          >
+            <option value="independent">
+              Independent · One question per request
+            </option>
+            <option value="grouped">
+              Grouped · Up to {QUESTIONS_PER_REQUEST} short questions per
+              request
+            </option>
+            <option value="large">
+              Large group · Up to{" "}
+              {groupLimit("large", model).toLocaleString("en-US")} short
+              questions per request
+            </option>
+          </select>
+        </label>
+      )}
       {native && grouped && (
         <p>
           Each row is a separate question in the Decisions API. Only the shared
@@ -785,7 +851,14 @@ export function NewRun({
           {grouped
             ? `${count.toLocaleString("en-US")} questions · As few as `
             : ""}
-          {calls.toLocaleString("en-US")} model {calls === 1 ? "call" : "calls"}{" "}
+          {calls.toLocaleString("en-US")}{" "}
+          {chatbot
+            ? calls === 1
+              ? "message"
+              : "messages"
+            : calls === 1
+              ? "model call"
+              : "model calls"}{" "}
           before retries
           {count > BATCH_SIZE &&
             ` · ${Math.ceil(count / BATCH_SIZE)} result pages of up to ${BATCH_SIZE} rows`}
@@ -795,7 +868,7 @@ export function NewRun({
             ? "Each response can take up to 3 minutes before a timeout. Longer inputs and retries can require more requests."
             : grouped && calls === 1
               ? "The first request can start as soon as a worker and quota are available."
-              : `About ${timeEstimate(calls, rpm)} at ${rpm} calls per minute, plus queue time and retries.`}{" "}
+              : `About ${timeEstimate(calls, rpm)} at ${rpm} ${chatbot ? "messages" : "calls"} per minute, plus queue time and retries.`}{" "}
           {mode === "grouped" && "Long inputs can require more calls. "}
           {quota.cases === null
             ? "Keep the local server running."

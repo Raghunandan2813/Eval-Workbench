@@ -744,3 +744,21 @@ th small {
   padding: 0;
   list-style: none;
 }
+/* V1.3 chatbot connections */
+.pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+}
+.pair label {
+  min-width: 180px;
+}
+.reply {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  background: #f6f7fb;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px 14px;
+}

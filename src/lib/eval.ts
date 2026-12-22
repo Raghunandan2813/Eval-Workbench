@@ -22,14 +22,25 @@ export function providerFor(model: string): Provider {
 // It is created completed, so no worker ever claims it.
 export const uploadedPrefix = "uploaded:";
 export const isUploaded = (model: string) => model.startsWith(uploadedPrefix);
+// A chatbot run stores "chatbot:<connection id>". Its page shows the
+// connection name saved with the run.
+export const chatbotPrefix = "chatbot:";
+export const isChatbot = (model: string) => model.startsWith(chatbotPrefix);
+export const chatbotModel = (connection: string) => chatbotPrefix + connection;
+export const connectionOf = (model: string) =>
+  model.slice(chatbotPrefix.length);
+export const chatbotPattern =
+  /^chatbot:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const modelLabel = (model: string) =>
   isUploaded(model)
     ? "Uploaded · " + model.slice(uploadedPrefix.length)
-    : model === decisionModel
-      ? "Gemini Decision 2"
-      : model === geminiModel
-        ? "Gemini 3.5 Flash-Lite"
-        : model.replace("openai/gpt-oss-", "GPT-OSS ").toUpperCase();
+    : isChatbot(model)
+      ? "Chatbot"
+      : model === decisionModel
+        ? "Gemini Decision 2"
+        : model === geminiModel
+          ? "Gemini 3.5 Flash-Lite"
+          : model.replace("openai/gpt-oss-", "GPT-OSS ").toUpperCase();
 export type KeyOptions = {
   enabled: boolean;
   workspace: Record<Provider, boolean>;

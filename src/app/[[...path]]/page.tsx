@@ -15,14 +15,22 @@ import {
   Boxes,
   KeyRound,
   Download,
+  Bot,
 } from "lucide-react";
 import { account, googleEnabled } from "@/lib/auth";
 import { Login } from "../login";
 import { signOut } from "../session";
 import { workspace, dailyQuota, providerRates, db } from "@/lib/db/store";
 import { accountsFullMessage } from "@/lib/db/accounts";
-import { keyOptions } from "@/lib/db/provider-keys";
+import { keyOptions, keysEnabled } from "@/lib/db/provider-keys";
 import { KeySettings } from "../keys";
+import { connectionList } from "@/lib/db/connections";
+import { connectionHost, formatLabels, CHATBOT_RPM } from "@/lib/connections";
+import {
+  ConnectionForm,
+  ConnectionTest,
+  DeleteConnection,
+} from "../connections";
 import { BATCH_SIZE, groupLimit } from "@/lib/limits";
 import { describeDecision } from "@/lib/decisions";
 import { timeEstimate } from "@/lib/quota";
@@ -32,6 +40,8 @@ import {
   stats,
   instantGraders,
   isUploaded,
+  isChatbot,
+  chatbotModel,
   modelLabel,
   geminiModel,
   decisionModel,
@@ -55,10 +65,14 @@ const links = [
   ["datasets", "Datasets", Database],
   ["runs", "Runs", History],
   ["compare", "Compare", GitCompareArrows],
+  ["connections", "Connections", Bot],
   ["keys", "API keys", KeyRound],
 ] as const;
+// A chatbot run shows the connection name saved when it started.
 const model = (r: Run) =>
-  modelLabel(r.model) +
+  (isChatbot(r.model)
+    ? "Chatbot · " + (r.settings?.connection?.name ?? "Deleted connection")
+    : modelLabel(r.model)) +
   (r.mode === "large"
     ? " · Large group"
     : r.mode === "grouped"
@@ -352,6 +366,8 @@ export default async function Page({
     a?: string;
     b?: string;
     auth?: string;
+    model?: string;
+    saved?: string;
   }>;
 }) {
   const [section = "", id, extra] = (await params).path || [];
@@ -390,13 +406,17 @@ export default async function Page({
     );
   const canUpload = access.role === "member" && access.uploads !== 0;
   const canRun = access.role === "member" && access.runs !== 0;
+  // Connections need a database. Members can add and test them.
+  const canConnect = !!db && owner !== "local" && access.role === "member";
   if (
     id === "new" &&
-    ((section === "datasets" && !canUpload) || (section === "runs" && !canRun))
+    ((section === "datasets" && !canUpload) ||
+      (section === "runs" && !canRun) ||
+      (section === "connections" && !canConnect))
   )
     notFound();
   const page = Math.max(1, Math.min(100000, Math.floor(Number(q.page) || 1)));
-  const [view, quota, keys] = await Promise.all([
+  const [view, quota, keys, chatbots] = await Promise.all([
     workspace(user.id, {
       section,
       id,
@@ -410,6 +430,9 @@ export default async function Page({
       : null,
     section === "keys" || (section === "runs" && id === "new")
       ? keyOptions(db, owner)
+      : null,
+    section === "connections" || (section === "runs" && id === "new")
+      ? connectionList(owner === "local" ? null : db, owner)
       : null,
   ]);
   const { ds, runs, more, changes } = view;
@@ -432,6 +455,10 @@ export default async function Page({
   )
     notFound();
   const dataset = (r: Run) => ds.find((d) => d.id === r.datasetId)!;
+  const runRate = (r: Run) =>
+    isChatbot(r.model)
+      ? (r.settings?.connection?.rpm ?? CHATBOT_RPM)
+      : modelRate(r.model, rates);
   const last = runs[0];
   const create = canUpload && (
     <Link className="btn secondary" href="/datasets/new">
@@ -447,6 +474,102 @@ export default async function Page({
       </Link>
     );
   function content() {
+    if (section === "connections") {
+      const list = chatbots ?? [];
+      if (!id)
+        return (
+          <>
+            <Heading title="Connections">
+              {canConnect && (
+                <Link className="btn" href="/connections/new">
+                  <Plus />
+                  New connection
+                </Link>
+              )}
+            </Heading>
+            <div className="key-intro">
+              <Bot aria-hidden size={22} />
+              <p>
+                Connect your chatbot to test it with your datasets. WorkBench
+                sends each row as a message and grades the reply.
+              </p>
+            </div>
+            {!db || owner === "local" ? (
+              <p>Chatbot connections require a signed-in account.</p>
+            ) : !list.length ? (
+              <p>
+                No connections yet.{" "}
+                {canConnect &&
+                  "Add one with the address of your chatbot. To try it without a chatbot, use an OpenAI-compatible API such as Groq."}
+              </p>
+            ) : (
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {list.map((c) => (
+                  <Link
+                    className="panel tile"
+                    key={c.id}
+                    href={"/connections/" + c.id}
+                  >
+                    <Bot />
+                    <div>
+                      <b>{c.name}</b>
+                      <p>
+                        {formatLabels[c.format]} · {connectionHost(c.url)}
+                        {c.format === "openai" && c.settings.model
+                          ? " · " + c.settings.model
+                          : ""}
+                      </p>
+                    </div>
+                    <ChevronRight />
+                  </Link>
+                ))}
+              </div>
+            )}
+          </>
+        );
+      if (id === "new")
+        return (
+          <>
+            <Heading title="New connection" />
+            <ConnectionForm storage={keysEnabled()} />
+          </>
+        );
+      const c = list.find((x) => x.id === id);
+      if (!c) notFound();
+      return (
+        <>
+          <Heading title={c.name}>
+            {canRun && (
+              <Link
+                className="btn"
+                href={"/runs/new?model=" + chatbotModel(c.id)}
+              >
+                <Play />
+                Run a dataset
+              </Link>
+            )}
+          </Heading>
+          {q.saved && (
+            <p className="mb-5" role="status">
+              Saved. Send a test message to check that it works.
+            </p>
+          )}
+          {canConnect ? (
+            <>
+              <ConnectionTest id={c.id} />
+              <ConnectionForm initial={c} storage={keysEnabled()} />
+            </>
+          ) : (
+            <div className="panel info">
+              <b>
+                {formatLabels[c.format]} · {connectionHost(c.url)}
+              </b>
+            </div>
+          )}
+          <DeleteConnection id={c.id} />
+        </>
+      );
+    }
     if (section === "keys" && !id)
       return (
         <>
@@ -565,6 +688,17 @@ export default async function Page({
                 inputs: d.columns?.inputs,
               }))}
               initial={ds.find((d) => d.id === q.dataset)?.id || ds[0].id}
+              initialModel={q.model}
+              chatbots={
+                db && owner !== "local"
+                  ? (chatbots ?? []).map((c) => ({
+                      id: c.id,
+                      name: c.name,
+                      host: connectionHost(c.url),
+                      rpm: c.rpm,
+                    }))
+                  : null
+              }
               keys={keys!}
               quota={quota!}
               rates={rates}
@@ -621,9 +755,11 @@ export default async function Page({
               {!r.id.startsWith("sample") &&
                 (instant
                   ? " · Instant"
-                  : r.providerKeyId
-                    ? " · Personal key"
-                    : " · Workspace key")}
+                  : isChatbot(r.model)
+                    ? " · Your connection"
+                    : r.providerKeyId
+                      ? " · Personal key"
+                      : " · Workspace key")}
             </b>
             <p className="whitespace-pre-wrap my-4">
               {instant
@@ -665,15 +801,17 @@ export default async function Page({
               errors={s.errors}
             >
               <p className="mt-4">
-                {r.model === decisionModel
-                  ? "Queued until a worker with Gemini Decision 2 support is available."
-                  : r.mode === "large"
-                    ? "Queued until a worker with large group support is available."
-                    : grouped
-                      ? "Queued until a worker with grouped evaluation support is available."
-                      : r.model === geminiModel || r.providerKeyId
-                        ? "Queued until a worker with Gemini and personal key support is available."
-                        : "Queued for evaluation."}{" "}
+                {isChatbot(r.model)
+                  ? "Queued until a worker with chatbot connection support is available."
+                  : r.model === decisionModel
+                    ? "Queued until a worker with Gemini Decision 2 support is available."
+                    : r.mode === "large"
+                      ? "Queued until a worker with large group support is available."
+                      : grouped
+                        ? "Queued until a worker with grouped evaluation support is available."
+                        : r.model === geminiModel || r.providerKeyId
+                          ? "Queued until a worker with Gemini and personal key support is available."
+                          : "Queued for evaluation."}{" "}
                 You can leave this page and return later.
               </p>
             </RunProgress>
@@ -704,7 +842,7 @@ export default async function Page({
                   About{" "}
                   {timeEstimate(
                     total - s.completed,
-                    modelRate(r.model, rates) * perRequest,
+                    runRate(r) * perRequest,
                     Date.now() - Date.parse(r.createdAt),
                     s.completed,
                   )}{" "}
