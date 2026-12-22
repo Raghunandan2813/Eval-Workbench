@@ -123,6 +123,19 @@ export function readRecovery(value?: string): Tokens | null {
     return null;
   }
 }
+// The email an access token belongs to, to show on the reset form. Display
+// only: the token came from Supabase through the callback, and Supabase
+// checks it again when the password is saved. Unreadable gives null.
+const tokenClaims = z.object({ email: z.email().max(254) });
+export function tokenEmail(accessToken: string) {
+  try {
+    const payload = Buffer.from(accessToken.split(".")[1] ?? "", "base64url");
+    const claims = tokenClaims.safeParse(JSON.parse(payload.toString()));
+    return claims.success ? claims.data.email : null;
+  } catch {
+    return null;
+  }
+}
 
 // Share the provider settings lookup between the auth pages and registration.
 // Supabase's email auto-confirm mode doesn't use PKCE.

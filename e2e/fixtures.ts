@@ -1,4 +1,9 @@
-import { test as base, expect, type Page } from "@playwright/test";
+import {
+  test as base,
+  expect,
+  type APIResponse,
+  type Page,
+} from "@playwright/test";
 
 // Every test fails on a browser error: an uncaught exception or a console
 // error. A test that expects one, such as a 404, removes it with allow().
@@ -22,6 +27,22 @@ export function allow(errors: string[], pattern: RegExp) {
   const kept = errors.filter((error) => !pattern.test(error));
   errors.splice(0, errors.length, ...kept);
 }
+
+// The headers next.config.ts sends with every response.
+export const securityHeaders = {
+  "content-security-policy": "frame-ancestors 'none'",
+  "x-frame-options": "DENY",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "strict-origin-when-cross-origin",
+  "permissions-policy": "camera=(), microphone=(), geolocation=()",
+};
+
+// Every value sent for one header, so a header sent twice shows up.
+export const headerValues = (response: APIResponse, name: string) =>
+  response
+    .headersArray()
+    .filter((header) => header.name.toLowerCase() === name)
+    .map((header) => header.value);
 
 // Uploads a CSV with the form, as a person would, and returns its id.
 export async function upload(page: Page, name: string, csv: string) {

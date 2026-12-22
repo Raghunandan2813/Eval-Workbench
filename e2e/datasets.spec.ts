@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { test, expect } from "./fixtures";
+import { test, expect, headerValues, securityHeaders } from "./fixtures";
 
 // Two versions of a chatbot's answers to the same five questions. With
 // Exact match, version 1 gets 3 right and version 2 gets 2 right.
@@ -91,6 +91,17 @@ test("a CSV with outputs is graded instantly, compared and exported", async ({
     "5,How many legs does a spider have?,Nature,8,eight,six,Failed",
     "",
   ]);
+  // The export sets nosniff itself as well. Each header is still sent once.
+  const exported = await page.request.get(
+    (await page
+      .getByRole("link", { name: "Export CSV" })
+      .getAttribute("href"))!,
+  );
+  expect(headerValues(exported, "content-type")).toEqual([
+    "text/csv; charset=utf-8",
+  ]);
+  for (const [name, value] of Object.entries(securityHeaders))
+    expect(headerValues(exported, name), name).toEqual([value]);
 });
 
 test("the upload form explains a CSV it can't use", async ({ page }) => {

@@ -1,4 +1,4 @@
-import { test, expect, allow } from "./fixtures";
+import { test, expect, allow, headerValues, securityHeaders } from "./fixtures";
 
 // Each section: its link in the top bar, its address and its page title.
 const sections = [
@@ -82,4 +82,42 @@ test("the sample CSV files download", async ({ request }) => {
     expect(response.status(), path).toBe(200);
     expect((await response.text()).startsWith(header), path).toBe(true);
   }
+});
+
+test("every response carries the security headers, once each", async ({
+  request,
+}) => {
+  // A page, a missing page, a route handler and a public file.
+  for (const path of [
+    "/",
+    "/datasets/missing",
+    "/healthz",
+    "/sample-upload.csv",
+  ]) {
+    const response = await request.get(path);
+    for (const [name, value] of Object.entries(securityHeaders))
+      expect(headerValues(response, name), `${path} ${name}`).toEqual([value]);
+    expect(headerValues(response, "x-powered-by"), path).toEqual([]);
+  }
+});
+
+test("a browser refuses to show WorkBench inside a frame", async ({
+  page,
+  errors,
+  baseURL,
+}) => {
+  const address = baseURL + "/";
+  const fetched = page.waitForResponse(address);
+  await page.setContent(`<iframe title="framed" src="${address}"></iframe>`);
+  expect((await fetched).status()).toBe(200);
+  // The frame holds the browser's own error page instead of WorkBench.
+  await expect
+    .poll(() =>
+      page
+        .frames()
+        .find((frame) => frame !== page.mainFrame())
+        ?.url(),
+    )
+    .toMatch(/^chrome-error:/);
+  allow(errors, /frame-ancestors|X-Frame-Options/i);
 });

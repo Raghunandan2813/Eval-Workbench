@@ -624,6 +624,12 @@ async function exercise({ apps, dispatch, sql, auth }) {
       "The reset link opens the new password form",
       res,
     );
+    res = await call(w2, "/reset-password");
+    check(
+      res.status === 200 && res.html.includes(who(w2.n)),
+      "The new password form names the account",
+      res,
+    );
     forms.reset = await formFields(
       "/reset-password",
       "confirm",
@@ -687,6 +693,13 @@ async function exercise({ apps, dispatch, sql, auth }) {
     check(
       at(res, "/reset-password") && phone.jar.has("ew-recovery"),
       "A token hash link opens the form on another device",
+      res,
+    );
+    // Someone who opens another person's link sees whose account it is.
+    res = await call(phone, "/reset-password");
+    check(
+      res.status === 200 && res.html.includes(who(w4.n)),
+      "The form on another device names the account",
       res,
     );
     res = await call(phone, "/reset-password", choose("fixture-reset-w4"));
