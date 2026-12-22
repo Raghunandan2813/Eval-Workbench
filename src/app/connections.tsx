@@ -70,12 +70,23 @@ export function ConnectionForm({
   );
   const key = useRef<HTMLInputElement>(null);
   const remove = useRef<HTMLInputElement>(null);
+  // Password managers fill password boxes on their own and ignore
+  // autocomplete="off". Whatever is in the box replaces the saved key and
+  // is sent to the chatbot, even a sign-in password. So a saved key has no
+  // box until the person chooses to replace it.
+  const [replacing, setReplacing] = useState(false);
+  const keyBox = !initial?.hasKey || replacing;
   // A saved key is never shown again, so clear the field after saving.
   useEffect(() => {
     if (!result.ok) return;
     if (key.current) key.current.value = "";
     if (remove.current) remove.current.checked = false;
+    setReplacing(false);
   }, [result]);
+  // Focus the box that "Replace key" opened, not on the first render.
+  useEffect(() => {
+    if (replacing) key.current?.focus();
+  }, [replacing]);
   const s = initial?.settings ?? {};
   const openai = format === "openai";
   return (
@@ -130,23 +141,56 @@ export function ConnectionForm({
         </p>
       </div>
       <div>
-        <label>
-          Key
-          <input
-            ref={key}
-            name="key"
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            maxLength={4096}
-            placeholder={
-              initial?.hasKey
-                ? "Leave blank to keep the saved key" +
-                  (initial.hint ? " ending in " + initial.hint : "")
-                : "Optional · Paste the chatbot’s API key"
-            }
-          />
-        </label>
+        {keyBox ? (
+          <label>
+            Key
+            {/* new-password: browsers don't fill in a saved password. The
+                data attributes ask common password managers to skip it. */}
+            <input
+              ref={key}
+              name="key"
+              type="password"
+              autoComplete="new-password"
+              data-1p-ignore
+              data-lpignore="true"
+              data-bwignore
+              data-form-type="other"
+              spellCheck={false}
+              maxLength={4096}
+              placeholder={
+                initial?.hasKey
+                  ? "Paste the new key"
+                  : "Optional · Paste the chatbot’s API key"
+              }
+            />
+          </label>
+        ) : (
+          <>
+            <b className="field-name">Key</b>
+            <div className="saved-key">
+              <span>
+                Saved
+                {initial?.hint ? ", ending in " + initial.hint : ""}
+              </span>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => setReplacing(true)}
+              >
+                Replace key
+              </button>
+            </div>
+          </>
+        )}
+        {replacing && (
+          <button
+            type="button"
+            className="secondary keep-key"
+            onClick={() => setReplacing(false)}
+          >
+            Keep the saved key
+          </button>
+        )}
         <p className="mt-2">
           {storage
             ? "Encrypted on the server and only sent to this address. If you change the address, enter the key again."

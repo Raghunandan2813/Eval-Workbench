@@ -745,6 +745,30 @@ th small {
   list-style: none;
 }
 /* V1.3 chatbot connections */
+/* A saved chatbot key is a line, not a box a browser could fill. */
+.field-name {
+  display: block;
+  font-weight: 560;
+}
+.saved-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  margin-top: 7px;
+  padding: 5px 5px 5px 12px;
+  border: 1px solid #d9dce7;
+  border-radius: 8px;
+  background: #f6f7fb;
+  overflow-wrap: anywhere;
+}
+.saved-key button {
+  padding: 6px 12px;
+}
+.keep-key {
+  margin-top: 10px;
+}
 .pair {
   display: flex;
   flex-wrap: wrap;
