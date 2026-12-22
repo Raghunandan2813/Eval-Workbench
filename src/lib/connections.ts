@@ -124,7 +124,7 @@ export function settingsProblem(
 ): string | null {
   if (format === "openai") {
     if (!s.model)
-      return "Enter the model name, for example llama-3.1-8b-instant.";
+      return "Enter the model name, for example openai/gpt-oss-20b.";
     if (s.model.length > 200 || !printable.test(s.model))
       return "Enter the model name without spaces, up to 200 characters.";
     if ((s.system?.length ?? 0) > 4000)

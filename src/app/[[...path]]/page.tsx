@@ -1,5 +1,8 @@
+import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { WorkspaceLink as Link, CompareForm, PageJump } from "../navigation";
+import { Shell } from "../shell";
+import { MENU_COOKIE } from "../menu";
 import { Submit } from "../submit";
 import {
   ArrowRight,
@@ -21,6 +24,8 @@ import {
   CircleCheck,
   Equal,
   Workflow,
+  LockKeyhole,
+  HardDrive,
 } from "lucide-react";
 import { account, googleEnabled, siteOrigin } from "@/lib/auth";
 import { Login } from "../login";
@@ -74,14 +79,26 @@ import { placeholderNames } from "@/lib/prompt";
 import { Upload, NewRun, RunProgress, GradeOutputs } from "../forms";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
-const links = [
-  ["", "Overview", LayoutDashboard],
-  ["datasets", "Datasets", Database],
-  ["runs", "Runs", History],
-  ["compare", "Compare", GitCompareArrows],
-  ["connections", "Connections", Bot],
-  ["keys", "API keys", KeyRound],
-  ["ci", "CI/CD", Workflow],
+// The side menu: evaluation pages first, then the pages that connect
+// WorkBench to chatbots, providers and CI.
+const menu = [
+  [
+    "Evaluate",
+    [
+      ["", "Overview", LayoutDashboard],
+      ["datasets", "Datasets", Database],
+      ["runs", "Runs", History],
+      ["compare", "Compare", GitCompareArrows],
+    ],
+  ],
+  [
+    "Connect",
+    [
+      ["connections", "Connections", Bot],
+      ["keys", "API keys", KeyRound],
+      ["ci", "CI/CD", Workflow],
+    ],
+  ],
 ] as const;
 // A chatbot run shows the connection name saved when it started.
 const model = (r: Run) =>
@@ -440,22 +457,6 @@ function CompareMetrics({ first, second }: { first: Run; second: Run }) {
           })}
       </Table>
     </div>
-  );
-}
-function Wave() {
-  return (
-    <svg viewBox="0 0 480 220" aria-hidden className="wave">
-      {Array.from({ length: 27 }, (_, i) => (
-        <path
-          key={i}
-          d={`M 0 ${118 + i * 4} C 160 ${230 - i * 5} 198 ${-100 + i * 7} 345 ${94 + i * 3} S 490 ${188 - i * 8} 540 10`}
-          stroke={i % 3 === 0 ? "#aeacff" : "#827aff"}
-          opacity={0.95 - i * 0.022}
-          strokeWidth="1.2"
-          fill="none"
-        />
-      ))}
-    </svg>
   );
 }
 function Comparison({
@@ -1230,7 +1231,6 @@ export default async function Page({
         </Heading>
         {home && (
           <Link className="hero" href={"/runs/" + last.id}>
-            <Wave />
             <div className="relative">
               <div className="flex items-center gap-2 text-sm">
                 <Clock3 /> Latest run <i /> {name(last)} · {last.status}
@@ -1345,31 +1345,22 @@ export default async function Page({
       </>
     );
   }
+  const local = user.id === "local";
   return (
-    <>
-      <header>
-        <nav>
+    <Shell
+      closed={(await cookies()).get(MENU_COOKIE)?.value === "closed"}
+      bar={
+        <>
           <Link className="brand" href="/">
             <Layers />
             Eval Workbench
           </Link>
-          <div className="tabs">
-            {links.map(([path, title, Icon]) => (
-              <Link
-                className={path === section ? "active" : ""}
-                aria-current={path === section ? "page" : undefined}
-                key={title}
-                href={"/" + path}
-              >
-                <Icon />
-                {title}
-              </Link>
-            ))}
-          </div>
-          {user.id === "local" ? (
-            <small>Local storage</small>
-          ) : (
-            <form action={signOut} className="ml-auto">
+          <span className="workspace">
+            {local ? <HardDrive aria-hidden /> : <LockKeyhole aria-hidden />}
+            {local ? "Local storage" : "Private workspace"}
+          </span>
+          {!local && (
+            <form action={signOut}>
               <Submit
                 title={user.email}
                 className="secondary"
@@ -1379,42 +1370,59 @@ export default async function Page({
               </Submit>
             </form>
           )}
-        </nav>
-      </header>
-      <main>
-        {access.role === "viewer" && (
-          <p className="mb-5">
-            Read-only access · You can view and compare your existing results.
+        </>
+      }
+      nav={menu.map(([group, items]) => (
+        <div key={group} role="group" aria-labelledby={"menu-" + group}>
+          <p className="nav-group" id={"menu-" + group}>
+            {group}
           </p>
-        )}
-        {content()}
-        {!id && ["runs", "datasets"].includes(section) && (
-          <div className="flex gap-4 mt-5">
-            {page > 1 && (
-              <Link
-                className="btn secondary"
-                href={"/" + section + "?page=" + (page - 1)}
-              >
-                Previous
-              </Link>
-            )}
-            {more && (
-              <Link
-                className="btn secondary"
-                href={"/" + section + "?page=" + (page + 1)}
-              >
-                Next
-              </Link>
-            )}
-          </div>
-        )}
-        <footer>
-          Sample runs use simulated outputs and metrics.{" "}
-          {user.id === "local"
-            ? "Local demo · Single user"
-            : "Private workspace · " + user.email}
-        </footer>
-      </main>
-    </>
+          {items.map(([path, title, Icon]) => (
+            <Link
+              className={path === section ? "active" : undefined}
+              aria-current={path === section ? "page" : undefined}
+              key={title}
+              href={"/" + path}
+            >
+              <Icon aria-hidden />
+              <span className="nav-label">{title}</span>
+            </Link>
+          ))}
+        </div>
+      ))}
+    >
+      {access.role === "viewer" && (
+        <p className="mb-5">
+          Read-only access · You can view and compare your existing results.
+        </p>
+      )}
+      {content()}
+      {!id && ["runs", "datasets"].includes(section) && (
+        <div className="flex gap-4 mt-5">
+          {page > 1 && (
+            <Link
+              className="btn secondary"
+              href={"/" + section + "?page=" + (page - 1)}
+            >
+              Previous
+            </Link>
+          )}
+          {more && (
+            <Link
+              className="btn secondary"
+              href={"/" + section + "?page=" + (page + 1)}
+            >
+              Next
+            </Link>
+          )}
+        </div>
+      )}
+      <footer>
+        Sample runs use simulated outputs and metrics.{" "}
+        {local
+          ? "Local demo · Single user"
+          : "Private workspace · " + user.email}
+      </footer>
+    </Shell>
   );
 }
