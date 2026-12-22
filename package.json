@@ -30,6 +30,7 @@
     "build": "next build --webpack",
     "start": "next start",
     "test": "node --import tsx --test tests/*.test.ts",
+    "test:e2e": "playwright test",
     "db:push": "drizzle-kit push",
     "worker": "node --env-file-if-exists=.env.local --import tsx src/worker.ts",
     "test:scale": "node --import tsx tests/scale.ts",
@@ -45,10 +46,12 @@
     "test:auth": "node tests/auth-burst.mjs",
     "test:auth:smoke": "node tests/auth-burst.mjs --smoke",
     "test:dataset:10k": "node --import tsx tests/large-dataset.mjs",
-    "test:activity:10k": "node tests/signin-datasets.mjs --headroom"
+    "test:activity:10k": "node tests/signin-datasets.mjs --headroom",
+    "test:pooler": "node --import tsx tests/pooler.mjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.3",
+    "@playwright/test": "^1.66.1",
     "prettier": "^3.8.1"
   }
 }

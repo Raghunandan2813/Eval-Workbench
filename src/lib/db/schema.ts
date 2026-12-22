@@ -81,6 +81,73 @@ export const providerKeys = pgTable(
   },
   (t) => [unique().on(t.owner, t.provider)],
 ).enableRLS();
+// How the worker reaches a chatbot. The key is never stored here.
+export type ConnectionSettings = {
+  // OpenAI-compatible chat completions.
+  model?: string;
+  system?: string;
+  // Custom JSON: the request body template, the answer field and the
+  // header that carries the key.
+  body?: string;
+  answer?: string;
+  header?: string;
+  // OpenAI-compatible only: US dollars per million input and output
+  // tokens, for cost estimates. Never sent to the chatbot, so changing
+  // them doesn't change requests or stop runs.
+  priceIn?: number;
+  priceOut?: number;
+};
+export const connections = pgTable(
+  "connections",
+  {
+    id: id(),
+    owner: text("owner_id").notNull(),
+    name: text().notNull(),
+    format: text().notNull(),
+    url: text().notNull(),
+    settings: jsonb().$type<ConnectionSettings>().notNull(),
+    // The encrypted key, bound to the owner, connection and address.
+    // Null when the chatbot needs no key.
+    sealed: text(),
+    // The last characters of the key, so people can tell keys apart.
+    hint: text(),
+    rpm: integer().notNull().default(30),
+    timeoutMs: integer("timeout_ms").notNull().default(30000),
+    // Changes whenever requests would change. A run uses one version.
+    version: integer().notNull().default(1),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [unique().on(t.owner, t.name)],
+).enableRLS();
+// Fixed when a run starts. Null for a model run without a version label.
+export type RunSettings = {
+  // Chatbot runs: the connection version the run uses, the name its pages
+  // show, and the prices for its cost estimate, if any were entered.
+  connection?: {
+    id: string;
+    version: number;
+    name: string;
+    rpm: number;
+    timeoutMs: number;
+    priceIn?: number;
+    priceOut?: number;
+  };
+  // A version label such as "v2", shown instead of the run ID.
+  label?: string;
+};
+// Response times, token counts and the most common request errors of one
+// run. Loaded only for the run a page is about, never for whole lists.
+export type Measures = {
+  // Milliseconds, over rows that got an answer. Null when none did.
+  median: number | null;
+  p95: number | null;
+  tokensIn: number;
+  tokensOut: number;
+  errors: { message: string; count: number }[];
+};
 export const runs = pgTable(
   "runs",
   {
@@ -101,6 +168,7 @@ export const runs = pgTable(
     grader: text().notNull(),
     prompt: text().notNull(),
     status: text().notNull(),
+    settings: jsonb().$type<RunSettings>(),
     createdAt: createdAt(),
   },
   (t) => [
@@ -145,10 +213,14 @@ export type Dataset = Omit<
 };
 export type Run = Omit<
   typeof runs.$inferSelect,
-  "owner" | "lease" | "due" | "attempts" | "providerKeyId"
+  "owner" | "lease" | "due" | "attempts" | "providerKeyId" | "settings"
 > & {
   providerKeyId?: string | null;
+  settings?: RunSettings | null;
   mode?: EvaluationMode;
+  // Set only while a multi-column dataset is evaluated, never stored:
+  // the placeholder name of each input column, from placeholderNames.
+  placeholders?: string[];
   totals?: {
     completed: number;
     passed: number;
@@ -156,5 +228,6 @@ export type Run = Omit<
     totalLatency: number;
     tokens: number;
   };
+  measures?: Measures;
   results: (typeof results.$inferSelect)[];
 };

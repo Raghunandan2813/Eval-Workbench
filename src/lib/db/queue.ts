@@ -1,5 +1,6 @@
 import {
   and,
+  or,
   eq,
   sql,
   asc,
@@ -8,9 +9,21 @@ import {
   isNotNull,
   getTableColumns,
 } from "drizzle-orm";
-import { runs, results, cases, usage } from "./schema";
+import {
+  runs,
+  results,
+  cases,
+  usage,
+  datasets,
+  caseExtras,
+  type CaseExtra,
+  type Dataset,
+  type Run,
+  type TableColumns,
+} from "./schema";
 import { providerRates, rows, type Database } from "./store";
 import { personalKey } from "./provider-keys";
+import { chatbotTarget } from "./connections";
 import type { QuestionCache } from "./question-cache";
 import { claimableStatuses, statusMode, queueStatus } from "./queue-status";
 import {
@@ -18,8 +31,19 @@ import {
   decisionModel,
   geminiModel,
   supportsModel,
+  isChatbot,
+  connectionOf,
 } from "../eval";
 import { evaluate, retryPlan, type Evaluation } from "../runner";
+import { chatbotAsker } from "../chatbot";
+import {
+  CHATBOT_RPM,
+  CHATBOT_TIMEOUT_SECONDS,
+  MAX_CHATBOT_RPM,
+  MAX_TIMEOUT_SECONDS,
+  MIN_TIMEOUT_SECONDS,
+} from "../connections";
+import { placeholderNames } from "../prompt";
 import { BATCH_SIZE, MAX_PARALLEL } from "../limits";
 import {
   evaluateRequests,
@@ -37,22 +61,41 @@ const clockSeconds = sql`floor(extract(epoch from now() - timestamptz '2025-01-0
 // Keep original Groq counters for existing jobs. A personal allowance is
 // scoped to its owner and provider, so rotating a key won't reset it.
 const personalScope = sql`case when ${runs.providerKeyId} is null then '' else 'user:' || ${runs.owner} || ':' end`;
-const minuteKey = sql<string>`'rpm:' || case when ${runs.model}=${decisionModel} then 'decision:' when ${runs.model}=${geminiModel} then 'gemini:' else '' end
+// A chatbot's allowance and pause belong to its connection, shared by
+// every run that uses it. Chatbot runs never have a provider key.
+const chatbot = sql`${runs.model} like 'chatbot:%'`;
+const minuteKey = sql<string>`'rpm:' || case when ${chatbot} then ${runs.model} || ':' when ${runs.model}=${decisionModel} then 'decision:' when ${runs.model}=${geminiModel} then 'gemini:' else '' end
   || ${personalScope} || floor(extract(epoch from now())/60)::text`;
-const cooldownKey = sql<string>`case when ${runs.model} in (${geminiModel},${decisionModel}) then 'gemini:' else 'groq:' end
+const cooldownKey = sql<string>`case when ${chatbot} then 'chatbot:' when ${runs.model} in (${geminiModel},${decisionModel}) then 'gemini:' else 'groq:' end
   || 'resume:' || ${personalScope} || ${runs.model}`;
+// The rate saved with the run, within the limits the form allows.
+const chatbotRpm = sql`least(greatest(coalesce(case when ${runs.settings}->'connection'->>'rpm' ~ '^[0-9]{1,6}$'
+  then (${runs.settings}->'connection'->>'rpm')::int end, ${sql.raw(String(CHATBOT_RPM))}), 1), ${sql.raw(String(MAX_CHATBOT_RPM))})`;
+function chatbotTimeoutMs(run: { settings?: Run["settings"] }) {
+  const ms = Number(run.settings?.connection?.timeoutMs);
+  return Number.isFinite(ms)
+    ? Math.min(
+        Math.max(ms, MIN_TIMEOUT_SECONDS * 1000),
+        MAX_TIMEOUT_SECONDS * 1000,
+      )
+    : CHATBOT_TIMEOUT_SECONDS * 1000;
+}
 const retryPrefix = (id: string) => "retry:" + id + ":";
+type Claimed = { item: Dataset["cases"][number]; retries: number };
 
 export type WorkerScope = "all" | "personal";
 
 function eligibility(scope: WorkerScope = "all") {
   const rates = providerRates();
-  const rpm = sql<number>`case when ${runs.model}=${decisionModel} then ${rates.decision}::int when ${runs.model}=${geminiModel} then ${rates.gemini}::int else ${rates.groq}::int end`;
+  const rpm = sql<number>`case when ${chatbot} then ${chatbotRpm} when ${runs.model}=${decisionModel} then ${rates.decision}::int when ${runs.model}=${geminiModel} then ${rates.gemini}::int else ${rates.groq}::int end`;
   const ready = and(
     inArray(runs.status, claimableStatuses),
     // A personal-key worker has no workspace credentials. Leave those
     // jobs queued for a configured worker, even under a stale plan.
-    scope === "personal" ? isNotNull(runs.providerKeyId) : undefined,
+    // Chatbot runs use the owner's connection, so either worker can.
+    scope === "personal"
+      ? or(isNotNull(runs.providerKeyId), chatbot)
+      : undefined,
     sql`${runs.due} <= now()`,
     sql`coalesce(${usage.used}, 0) < ${rpm}`,
     sql`not exists (
@@ -127,6 +170,9 @@ export async function claim(
         cooldownKey,
         rpm: maxRpm,
         used: sql<number>`coalesce(${usage.used}, 0)`,
+        // Datasets are immutable, so these names match the submitted run.
+        columns: sql<TableColumns | null>`(select ${datasets.columns}
+          from ${datasets} where ${datasets.id} = ${runs.datasetId})`,
       })
       .from(runs)
       .leftJoin(usage, eq(usage.key, minuteKey))
@@ -149,9 +195,18 @@ export async function claim(
       used,
       version,
       cooldownKey: pauseKey,
+      columns,
       ...stored
     } = candidate;
-    const run = { ...stored, mode: statusMode(stored.status) };
+    const run = {
+      ...stored,
+      mode: statusMode(stored.status),
+      ...(columns ? { placeholders: placeholderNames(columns.inputs) } : {}),
+    };
+    // Other inputs fill placeholders and other answers count as correct.
+    // Uploaded outputs are never loaded. Other datasets skip the lookup.
+    const extended =
+      !!columns && (columns.inputs.length > 1 || columns.answers.length > 1);
     const capacity = requestCapacity(run.mode, width, run.model);
     const retryKey = retryPrefix(run.id);
     // Only committed, contiguous positions can advance the checkpoint.
@@ -173,27 +228,38 @@ export async function claim(
           : 100;
     const next =
       cached ??
-      (await tx
-        .select({
-          item: cases,
-          retries: sql<number>`coalesce((select ${usage.used} from ${usage}
+      (
+        await tx
+          .select({
+            item: cases,
+            retries: sql<number>`coalesce((select ${usage.used} from ${usage}
           where ${usage.key} = ${retryKey}::text || ${cases.id}),0)`,
-        })
-        .from(cases)
-        .leftJoin(
-          results,
-          and(eq(results.runId, run.id), eq(results.caseId, cases.id)),
-        )
-        .where(
-          and(
-            eq(cases.datasetId, run.datasetId),
-            sql`${cases.position} >= coalesce((select ${usage.used} from ${usage}
+            extra: extended
+              ? sql<CaseExtra | null>`(select ${caseExtras.data} - 'outputs'
+              from ${caseExtras} where ${caseExtras.caseId} = ${cases.id})`
+              : sql<CaseExtra | null>`null`,
+          })
+          .from(cases)
+          .leftJoin(
+            results,
+            and(eq(results.runId, run.id), eq(results.caseId, cases.id)),
+          )
+          .where(
+            and(
+              eq(cases.datasetId, run.datasetId),
+              sql`${cases.position} >= coalesce((select ${usage.used} from ${usage}
           where ${usage.key} = ${batchKey(run.id)}), 0)`,
-            isNull(results.id),
-          ),
-        )
-        .orderBy(cases.position)
-        .limit(windowSize + 1));
+              isNull(results.id),
+            ),
+          )
+          .orderBy(cases.position)
+          .limit(windowSize + 1)
+      ).map(
+        ({ item, retries, extra }): Claimed => ({
+          item: extra ? { ...item, extra } : item,
+          retries,
+        }),
+      );
     if (!next.length || run.attempts >= 3) {
       await tx
         .update(runs)
@@ -243,7 +309,11 @@ export async function claim(
     // Leave time for key lookup and committing results after inference.
     const leaseSeconds = Math.max(
       90,
-      requestTimeoutMs(Math.max(...sizes)) / 1000 + 60,
+      (isChatbot(run.model)
+        ? chatbotTimeoutMs(run)
+        : requestTimeoutMs(Math.max(...sizes))) /
+        1000 +
+        60,
     );
     // Recheck the budget atomically against competing workers. A lost
     // race leaves the run untouched so the next claim can take fewer slots.
@@ -443,6 +513,18 @@ export async function processJob(
   // Resolve once per group outside the lease transaction. Never attach a
   // plaintext key to a run, job, result, or any object sent to the browser.
   const { owner, model, providerKeyId } = job.run;
+  if (isChatbot(model)) {
+    // The connection must still be the version the run started with.
+    const target = await chatbotTarget(
+      conn,
+      owner,
+      connectionOf(model),
+      job.run.settings?.connection?.version ?? -1,
+    );
+    const ask = chatbotAsker(job.run, target);
+    const answers = await Promise.all(job.work.map(({ item }) => ask(item)));
+    return finish(conn, job, answers, cache);
+  }
   const key =
     providerKeyId == null || !supportsModel(model)
       ? undefined

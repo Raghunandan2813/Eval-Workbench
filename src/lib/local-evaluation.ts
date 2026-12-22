@@ -14,9 +14,12 @@ export function runLocal(
   items: Dataset["cases"],
   rpm: number,
   concurrency: number,
+  placeholders: string[] = [],
 ) {
   const width = Math.min(concurrency, MAX_PARALLEL, rpm);
   const capacity = requestCapacity(run.mode, width, run.model);
+  // Requests read the placeholder names. The saved run record never has them.
+  const source = placeholders.length ? { ...run, placeholders } : run;
   const execute = async () => {
     try {
       let lastSave = 0;
@@ -27,12 +30,17 @@ export function runLocal(
         const task = tasks[tasks.length - 1];
         const { start, attempt } = task;
         const pending = task.items.slice(start, start + capacity);
-        const sizes = requestSizes(run, pending, width, attempt);
+        const sizes = requestSizes(source, pending, width, attempt);
         task.start += sizes.reduce((n, k) => n + k, 0);
         if (task.start >= task.items.length) tasks.pop();
         await wait(Math.max(0, availableAt - Date.now()));
         availableAt = Date.now() + Math.ceil((60000 * sizes.length) / rpm);
-        const answers = await evaluateRequests(run, pending, sizes, evaluate);
+        const answers = await evaluateRequests(
+          source,
+          pending,
+          sizes,
+          evaluate,
+        );
         const plans = answers.map((row) => retryPlan(row, attempt));
         const stop = plans.some((p) => p.stop);
         const retry: typeof pending = [];

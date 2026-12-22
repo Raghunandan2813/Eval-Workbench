@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useActionState, useEffect, useRef, type ReactNode } from "react";
-import { Layers, MailCheck } from "lucide-react";
+import { KeyRound, Layers, MailCheck } from "lucide-react";
 import {
   createAccount,
   requestPasswordReset,
@@ -254,7 +254,15 @@ export function ForgotPassword({ expired }: { expired: boolean }) {
   );
 }
 
-export function ResetPassword({ ready }: { ready: boolean }) {
+export function ResetPassword({
+  ready,
+  email,
+}: {
+  ready: boolean;
+  // The account the link belongs to. Someone could open a link that was
+  // sent for another person's account, so the form says whose it is.
+  email: string | null;
+}) {
   const [message, action] = useActionState(updatePassword, "");
   if (!ready)
     return (
@@ -272,6 +280,16 @@ export function ResetPassword({ ready }: { ready: boolean }) {
       title="Choose a new password"
       intro="Use 10–128 characters. Other devices signed in to this account will be signed out."
     >
+      {email && (
+        <div className="auth-confirm">
+          <KeyRound aria-hidden />
+          <p>
+            This changes the password for{" "}
+            <b className="confirmation-address">{email}</b> If that isn't your
+            email, close this page.
+          </p>
+        </div>
+      )}
       <form action={action}>
         <label>
           New password

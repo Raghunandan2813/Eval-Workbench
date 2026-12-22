@@ -62,9 +62,15 @@ function ProviderCard({
           <label>
             {saved ? "New " : ""}
             {name} API key
+            {/* Browsers fill password boxes with a saved password unless
+                told this is a new one, and it would be saved as the key. */}
             <input
               type="password"
-              autoComplete="off"
+              autoComplete="new-password"
+              data-1p-ignore
+              data-lpignore="true"
+              data-bwignore
+              data-form-type="other"
               spellCheck={false}
               name="apiKey"
               maxLength={512}

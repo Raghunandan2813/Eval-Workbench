@@ -97,7 +97,7 @@ export function rowAnswerCells(row: Row, columns: TableColumns) {
 }
 
 // The accepted answers of a row: every nonempty answer cell.
-export function correctAnswers(row: Row): string[] {
+export function correctAnswers(row: Pick<Row, "expected" | "extra">): string[] {
   const cells = row.extra?.answers;
   if (cells) return cells.filter((a): a is string => !!a);
   return row.expected ? [row.expected] : [];

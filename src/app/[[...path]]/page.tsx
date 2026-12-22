@@ -15,23 +15,41 @@ import {
   Boxes,
   KeyRound,
   Download,
+  Bot,
+  TriangleAlert,
+  CircleAlert,
+  CircleCheck,
+  Equal,
 } from "lucide-react";
 import { account, googleEnabled } from "@/lib/auth";
 import { Login } from "../login";
 import { signOut } from "../session";
 import { workspace, dailyQuota, providerRates, db } from "@/lib/db/store";
 import { accountsFullMessage } from "@/lib/db/accounts";
-import { keyOptions } from "@/lib/db/provider-keys";
+import { keyOptions, keysEnabled } from "@/lib/db/provider-keys";
 import { KeySettings } from "../keys";
+import { connectionList } from "@/lib/db/connections";
+import { connectionHost, formatLabels, CHATBOT_RPM } from "@/lib/connections";
+import {
+  ConnectionForm,
+  ConnectionTest,
+  DeleteConnection,
+} from "../connections";
 import { BATCH_SIZE, groupLimit } from "@/lib/limits";
 import { describeDecision } from "@/lib/decisions";
 import { timeEstimate } from "@/lib/quota";
-import type { Run, Dataset, TableColumns } from "@/lib/db/schema";
+import type { Run, Dataset, Measures, TableColumns } from "@/lib/db/schema";
 import {
   compare,
   stats,
+  measures,
+  runCost,
+  formatCost,
+  verdict,
   instantGraders,
   isUploaded,
+  isChatbot,
+  chatbotModel,
   modelLabel,
   geminiModel,
   decisionModel,
@@ -39,6 +57,7 @@ import {
   countChanges,
   uploadedPrefix,
   type ChangeCounts,
+  type Verdict,
 } from "@/lib/eval";
 import {
   correctAnswers,
@@ -46,6 +65,7 @@ import {
   rowInputs,
   rowOutputs,
 } from "@/lib/columns";
+import { placeholderNames } from "@/lib/prompt";
 import { Upload, NewRun, RunProgress, GradeOutputs } from "../forms";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -54,19 +74,27 @@ const links = [
   ["datasets", "Datasets", Database],
   ["runs", "Runs", History],
   ["compare", "Compare", GitCompareArrows],
+  ["connections", "Connections", Bot],
   ["keys", "API keys", KeyRound],
 ] as const;
+// A chatbot run shows the connection name saved when it started.
 const model = (r: Run) =>
-  modelLabel(r.model) +
+  (isChatbot(r.model)
+    ? "Chatbot · " + (r.settings?.connection?.name ?? "Deleted connection")
+    : modelLabel(r.model)) +
   (r.mode === "large"
     ? " · Large group"
     : r.mode === "grouped"
       ? " · Grouped"
       : "");
-const name = (r: Run) =>
+const runId = (r: Run) =>
   r.id.startsWith("sample")
     ? "Sample " + r.id.slice(-1)
     : "Run " + r.id.slice(2, 9);
+// The version label given when the run started, or else its ID.
+const name = (r: Run) => r.settings?.label || runId(r);
+const ms = (value: number | null) =>
+  value === null ? "—" : value.toLocaleString("en-US") + " ms";
 const grader = (r: Run) =>
   r.grader === "score"
     ? "Rubric score"
@@ -88,10 +116,8 @@ function instantSetting(r: Run) {
 function modelNote(c: TableColumns) {
   return (
     [
-      c.inputs.length > 1 &&
-        `Model runs put the "${c.inputs[0]}" column in {{input}}.`,
       c.answers.length > 1 &&
-        "Model runs check the first correct answer in each row. Grading uploaded outputs accepts any of them.",
+        "Model runs and graded uploads accept any correct answer in each row.",
       c.outputs.length > 0 &&
         "To grade the uploaded outputs without a model, open the dataset.",
     ]
@@ -182,8 +208,12 @@ function CasePages({
     </div>
   );
 }
-function Metrics({ run }: { run: Run }) {
+// The run page adds response times and the cost. The overview card keeps
+// the shorter list, with the average latency.
+function Metrics({ run, detail = false }: { run: Run; detail?: boolean }) {
   const s = stats(run);
+  const m = detail ? measures(run) : null;
+  const cost = runCost(run, m);
   // Graded uploads have no requests, latency or tokens.
   const items = isUploaded(run.model)
     ? [
@@ -197,17 +227,163 @@ function Metrics({ run }: { run: Run }) {
         ["Correct answers", s.passed + " / " + s.answered],
         ["Answer accuracy", s.accuracy === null ? "—" : s.accuracy + "%"],
         ["Request errors", String(s.errors)],
-        ["Avg. latency", s.answered ? s.latency + " ms" : "—"],
+        // The typical answer time, and the time 95% of answers beat.
+        ...(m
+          ? [
+              ["Median latency", ms(m.median)],
+              ["P95 latency", ms(m.p95)],
+            ]
+          : [["Avg. latency", s.answered ? s.latency + " ms" : "—"]]),
         ["Total tokens", s.tokens.toLocaleString("en-US")],
+        ...(cost === null ? [] : [["Estimated cost", formatCost(cost)]]),
       ];
   return (
-    <div className="metrics">
+    // Eight numbers still fit on one line of a laptop screen.
+    <div className={items.length > 7 ? "metrics dense" : "metrics"}>
       {items.map(([label, v]) => (
         <div key={label}>
           <small>{label}</small>
           <b>{v}</b>
         </div>
       ))}
+    </div>
+  );
+}
+// The most common request errors, so a person sees why rows failed
+// without paging through every result.
+function Failures({
+  list,
+  total,
+}: {
+  list: Measures["errors"];
+  total: number;
+}) {
+  const others = total - list.reduce((sum, e) => sum + e.count, 0);
+  return (
+    <div className="panel failures">
+      <b>Most common errors</b>
+      <ul>
+        {list.map((e) => (
+          <li key={e.message}>
+            <b>{e.count.toLocaleString("en-US")}</b>
+            <span>{e.message}</span>
+          </li>
+        ))}
+      </ul>
+      {others > 0 && (
+        <p>
+          {others.toLocaleString("en-US")} more{" "}
+          {others === 1
+            ? "error has another message"
+            : "errors have other messages"}
+          .
+        </p>
+      )}
+    </div>
+  );
+}
+const verdictIcons = {
+  bad: TriangleAlert,
+  warn: CircleAlert,
+  good: CircleCheck,
+  same: Equal,
+};
+function VerdictBox({ tone, title, text }: Verdict) {
+  const Icon = verdictIcons[tone];
+  return (
+    <div className={"verdict " + tone}>
+      <Icon aria-hidden />
+      <div>
+        <b>{title}</b>
+        <p>{text}</p>
+      </div>
+    </div>
+  );
+}
+// A and B side by side. A change is green when it is better and red when
+// it is worse, with the same words for screen readers.
+function CompareMetrics({ first, second }: { first: Run; second: Run }) {
+  const runs = [first, second].map((r) => {
+    const s = stats(r),
+      m = measures(r),
+      timed = !isUploaded(r.model);
+    return {
+      rate: s.completed ? s.rate : null,
+      errors: s.errors,
+      median: timed ? (m?.median ?? null) : null,
+      p95: timed ? (m?.p95 ?? null) : null,
+      tokens: timed ? s.tokens : null,
+      cost: runCost(r, m),
+    };
+  });
+  const count = (v: number) => v.toLocaleString("en-US");
+  const rows: {
+    label: string;
+    key: keyof (typeof runs)[number];
+    show: (v: number) => string;
+    better?: "higher" | "lower";
+  }[] = [
+    {
+      label: "Overall pass rate",
+      key: "rate",
+      show: (v) => v + "%",
+      better: "higher",
+    },
+    { label: "Request errors", key: "errors", show: count, better: "lower" },
+    { label: "Median latency", key: "median", show: ms, better: "lower" },
+    { label: "P95 latency", key: "p95", show: ms, better: "lower" },
+    { label: "Total tokens", key: "tokens", show: count },
+    { label: "Estimated cost", key: "cost", show: formatCost, better: "lower" },
+  ];
+  const [a, b] = runs;
+  return (
+    <div className="compare-metrics">
+      <Table
+        labels={[
+          "Metric",
+          "A · " + name(first),
+          "B · " + name(second),
+          "Change",
+        ]}
+      >
+        {rows
+          .filter(
+            (row) => row.key !== "cost" || a.cost !== null || b.cost !== null,
+          )
+          .map(({ label, key, show, better }) => {
+            const x = a[key],
+              y = b[key];
+            let change = "—",
+              tone = "";
+            if (x !== null && y !== null) {
+              const diff = y - x;
+              if (show(x) === show(y)) change = "No change";
+              else {
+                // Points for a pass rate: both numbers are percentages.
+                const size =
+                  key === "rate"
+                    ? Math.abs(diff) +
+                      (Math.abs(diff) === 1 ? " point" : " points")
+                    : show(Math.abs(diff));
+                change = (diff > 0 ? "+" : "−") + size;
+                if (better)
+                  tone =
+                    (better === "higher") === diff > 0 ? "better" : "worse";
+              }
+            }
+            return (
+              <tr key={key}>
+                <th scope="row">{label}</th>
+                <td>{x === null ? "—" : show(x)}</td>
+                <td>{y === null ? "—" : show(y)}</td>
+                <td>
+                  <span className={tone || undefined}>{change}</span>
+                  {tone && <span className="sr-only"> ({tone})</span>}
+                </td>
+              </tr>
+            );
+          })}
+      </Table>
     </div>
   );
 }
@@ -248,7 +424,8 @@ function Comparison({
   const options = available.map((x) => ({
     id: x.id,
     label: [
-      name(x),
+      // Two runs can share a label, so labeled runs also show their ID.
+      x.settings?.label ? `${x.settings.label} (${runId(x)})` : runId(x),
       ds.find((d) => d.id === x.datasetId)?.name,
       model(x),
       stats(x).rate + "%",
@@ -309,6 +486,7 @@ function Comparison({
           <h2>
             {dataset.name} · {stats(first).rate}% → {stats(second).rate}%
           </h2>
+          <VerdictBox {...verdict(counts, name(first), name(second))} />
           {(stats(first).errors > 0 || stats(second).errors > 0) && (
             <p className="mb-4">
               Overall pass rates include request errors. Review the Error rows
@@ -322,6 +500,8 @@ function Comparison({
               </span>
             ))}
           </div>
+          {/* Graded uploads have no latency, tokens or cost to compare. */}
+          {!instant && <CompareMetrics first={first} second={second} />}
           {first.grader !== second.grader && (
             <p>These runs use different graders.</p>
           )}
@@ -353,6 +533,8 @@ export default async function Page({
     a?: string;
     b?: string;
     auth?: string;
+    model?: string;
+    saved?: string;
   }>;
 }) {
   const [section = "", id, extra] = (await params).path || [];
@@ -391,13 +573,17 @@ export default async function Page({
     );
   const canUpload = access.role === "member" && access.uploads !== 0;
   const canRun = access.role === "member" && access.runs !== 0;
+  // Connections need a database. Members can add and test them.
+  const canConnect = !!db && owner !== "local" && access.role === "member";
   if (
     id === "new" &&
-    ((section === "datasets" && !canUpload) || (section === "runs" && !canRun))
+    ((section === "datasets" && !canUpload) ||
+      (section === "runs" && !canRun) ||
+      (section === "connections" && !canConnect))
   )
     notFound();
   const page = Math.max(1, Math.min(100000, Math.floor(Number(q.page) || 1)));
-  const [view, quota, keys] = await Promise.all([
+  const [view, quota, keys, chatbots] = await Promise.all([
     workspace(user.id, {
       section,
       id,
@@ -411,6 +597,9 @@ export default async function Page({
       : null,
     section === "keys" || (section === "runs" && id === "new")
       ? keyOptions(db, owner)
+      : null,
+    section === "connections" || (section === "runs" && id === "new")
+      ? connectionList(owner === "local" ? null : db, owner)
       : null,
   ]);
   const { ds, runs, more, changes } = view;
@@ -433,6 +622,10 @@ export default async function Page({
   )
     notFound();
   const dataset = (r: Run) => ds.find((d) => d.id === r.datasetId)!;
+  const runRate = (r: Run) =>
+    isChatbot(r.model)
+      ? (r.settings?.connection?.rpm ?? CHATBOT_RPM)
+      : modelRate(r.model, rates);
   const last = runs[0];
   const create = canUpload && (
     <Link className="btn secondary" href="/datasets/new">
@@ -448,6 +641,102 @@ export default async function Page({
       </Link>
     );
   function content() {
+    if (section === "connections") {
+      const list = chatbots ?? [];
+      if (!id)
+        return (
+          <>
+            <Heading title="Connections">
+              {canConnect && (
+                <Link className="btn" href="/connections/new">
+                  <Plus />
+                  New connection
+                </Link>
+              )}
+            </Heading>
+            <div className="key-intro">
+              <Bot aria-hidden size={22} />
+              <p>
+                Connect your chatbot to test it with your datasets. WorkBench
+                sends each row as a message and grades the reply.
+              </p>
+            </div>
+            {!db || owner === "local" ? (
+              <p>Chatbot connections require a signed-in account.</p>
+            ) : !list.length ? (
+              <p>
+                No connections yet.{" "}
+                {canConnect &&
+                  "Add one with the address of your chatbot. To try it without a chatbot, use an OpenAI-compatible API such as Groq."}
+              </p>
+            ) : (
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {list.map((c) => (
+                  <Link
+                    className="panel tile"
+                    key={c.id}
+                    href={"/connections/" + c.id}
+                  >
+                    <Bot />
+                    <div>
+                      <b>{c.name}</b>
+                      <p>
+                        {formatLabels[c.format]} · {connectionHost(c.url)}
+                        {c.format === "openai" && c.settings.model
+                          ? " · " + c.settings.model
+                          : ""}
+                      </p>
+                    </div>
+                    <ChevronRight />
+                  </Link>
+                ))}
+              </div>
+            )}
+          </>
+        );
+      if (id === "new")
+        return (
+          <>
+            <Heading title="New connection" />
+            <ConnectionForm storage={keysEnabled()} />
+          </>
+        );
+      const c = list.find((x) => x.id === id);
+      if (!c) notFound();
+      return (
+        <>
+          <Heading title={c.name}>
+            {canRun && (
+              <Link
+                className="btn"
+                href={"/runs/new?model=" + chatbotModel(c.id)}
+              >
+                <Play />
+                Run a dataset
+              </Link>
+            )}
+          </Heading>
+          {q.saved && (
+            <p className="mb-5" role="status">
+              Saved. Send a test message to check that it works.
+            </p>
+          )}
+          {canConnect ? (
+            <>
+              <ConnectionTest id={c.id} />
+              <ConnectionForm initial={c} storage={keysEnabled()} />
+            </>
+          ) : (
+            <div className="panel info">
+              <b>
+                {formatLabels[c.format]} · {connectionHost(c.url)}
+              </b>
+            </div>
+          )}
+          <DeleteConnection id={c.id} />
+        </>
+      );
+    }
     if (section === "keys" && !id)
       return (
         <>
@@ -510,7 +799,9 @@ export default async function Page({
             <Table
               labels={[
                 "#",
-                ...cols.inputs.map((n) => head(n, "Input")),
+                ...placeholderNames(cols.inputs).map((tag, k) =>
+                  head(cols.inputs[k], "Input · {{" + tag + "}}"),
+                ),
                 ...cols.answers.map((n) => head(n, "Correct answer")),
                 ...cols.outputs.map((n) => head(n, "Output")),
               ]}
@@ -561,8 +852,20 @@ export default async function Page({
                 name: d.name,
                 count: d.caseCount ?? d.cases.length,
                 note: d.columns ? modelNote(d.columns) : undefined,
+                inputs: d.columns?.inputs,
               }))}
               initial={ds.find((d) => d.id === q.dataset)?.id || ds[0].id}
+              initialModel={q.model}
+              chatbots={
+                db && owner !== "local"
+                  ? (chatbots ?? []).map((c) => ({
+                      id: c.id,
+                      name: c.name,
+                      host: connectionHost(c.url),
+                      rpm: c.rpm,
+                    }))
+                  : null
+              }
               keys={keys!}
               quota={quota!}
               rates={rates}
@@ -574,6 +877,7 @@ export default async function Page({
       const d = dataset(r);
       const total = d.caseCount ?? d.cases.length;
       const s = stats(r);
+      const m = measures(r);
       const perRequest = groupLimit(r.mode, r.model);
       const grouped = perRequest > 1;
       const wrongProvider =
@@ -615,13 +919,17 @@ export default async function Page({
           </Heading>
           <div className="panel info">
             <b>
+              {/* The title shows the label, so the ID goes here. */}
+              {r.settings?.label && runId(r) + " · "}
               {d.name} · {model(r)} · {grader(r)}
               {!r.id.startsWith("sample") &&
                 (instant
                   ? " · Instant"
-                  : r.providerKeyId
-                    ? " · Personal key"
-                    : " · Workspace key")}
+                  : isChatbot(r.model)
+                    ? " · Your connection"
+                    : r.providerKeyId
+                      ? " · Personal key"
+                      : " · Workspace key")}
             </b>
             <p className="whitespace-pre-wrap my-4">
               {instant
@@ -637,7 +945,7 @@ export default async function Page({
                 split of its token usage.
               </p>
             )}
-            <Metrics run={r} />
+            <Metrics run={r} detail />
           </div>
           {stats(r).errors > 0 && (
             <p className="mt-4">
@@ -645,6 +953,7 @@ export default async function Page({
               only responses that could be graded.
             </p>
           )}
+          {!!m?.errors.length && <Failures list={m.errors} total={s.errors} />}
           {r.status === "failed" && (
             <p className="mt-4">
               {wrongProvider
@@ -663,15 +972,17 @@ export default async function Page({
               errors={s.errors}
             >
               <p className="mt-4">
-                {r.model === decisionModel
-                  ? "Queued until a worker with Gemini Decision 2 support is available."
-                  : r.mode === "large"
-                    ? "Queued until a worker with large group support is available."
-                    : grouped
-                      ? "Queued until a worker with grouped evaluation support is available."
-                      : r.model === geminiModel || r.providerKeyId
-                        ? "Queued until a worker with Gemini and personal key support is available."
-                        : "Queued for evaluation."}{" "}
+                {isChatbot(r.model)
+                  ? "Queued until a worker with chatbot connection support is available."
+                  : r.model === decisionModel
+                    ? "Queued until a worker with Gemini Decision 2 support is available."
+                    : r.mode === "large"
+                      ? "Queued until a worker with large group support is available."
+                      : grouped
+                        ? "Queued until a worker with grouped evaluation support is available."
+                        : r.model === geminiModel || r.providerKeyId
+                          ? "Queued until a worker with Gemini and personal key support is available."
+                          : "Queued for evaluation."}{" "}
                 You can leave this page and return later.
               </p>
             </RunProgress>
@@ -702,7 +1013,7 @@ export default async function Page({
                   About{" "}
                   {timeEstimate(
                     total - s.completed,
-                    modelRate(r.model, rates) * perRequest,
+                    runRate(r) * perRequest,
                     Date.now() - Date.parse(r.createdAt),
                     s.completed,
                   )}{" "}
@@ -836,6 +1147,9 @@ export default async function Page({
                       <Link className="accent" href={"/runs/" + r.id}>
                         {name(r)}
                       </Link>
+                      {r.settings?.label && (
+                        <small className="run-id">{runId(r)}</small>
+                      )}
                     </td>
                     <td>
                       <Link href={"/datasets/" + r.datasetId}>

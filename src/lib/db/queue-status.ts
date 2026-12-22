@@ -1,4 +1,4 @@
-import { decisionModel, models } from "../eval";
+import { decisionModel, isChatbot, models } from "../eval";
 import type { EvaluationMode } from "../limits";
 import type { Run } from "./schema";
 
@@ -16,13 +16,18 @@ const groupedPrefix = "grouped:";
 const largePrefix = "large:";
 // A text-only worker must never claim a native Decisions API job.
 const decisionPrefix = "decision:";
-function stripDecision(status: string) {
+// A worker without connection support must never claim a chatbot job.
+// Chatbot runs send one message per request.
+const chatbotPrefix = "chatbot:";
+function stripWorkerPrefix(status: string) {
   return status.startsWith(decisionPrefix)
     ? status.slice(decisionPrefix.length)
-    : status;
+    : status.startsWith(chatbotPrefix)
+      ? status.slice(chatbotPrefix.length)
+      : status;
 }
 export function statusMode(status: string): EvaluationMode {
-  status = stripDecision(status);
+  status = stripWorkerPrefix(status);
   if (status.startsWith(largePrefix)) return "large";
   return status.startsWith(groupedPrefix) ? "grouped" : "independent";
 }
@@ -34,6 +39,7 @@ export const claimableStatuses = active.flatMap((s) => [
   decisionPrefix + s,
   decisionPrefix + groupedPrefix + s,
   decisionPrefix + largePrefix + s,
+  chatbotPrefix + s,
 ]);
 export const completedStatuses = [
   "completed",
@@ -46,6 +52,10 @@ export function queueStatus(
   state: Active | "completed" | "failed",
 ) {
   const mode = run.mode ?? statusMode(run.status);
+  if (isChatbot(run.model))
+    return state === "completed" || state === "failed"
+      ? state
+      : chatbotPrefix + state;
   if (
     run.model === decisionModel &&
     state !== "completed" &&
@@ -67,7 +77,7 @@ export function queueStatus(
 }
 
 export function displayStatus(status: string) {
-  status = stripDecision(status);
+  status = stripWorkerPrefix(status);
   if (status.startsWith(largePrefix)) return status.slice(largePrefix.length);
   if (status.startsWith(groupedPrefix))
     return status.slice(groupedPrefix.length);

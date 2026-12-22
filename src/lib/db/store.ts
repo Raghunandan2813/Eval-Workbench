@@ -11,7 +11,9 @@ import {
   writeFileSync,
   renameSync,
 } from "node:fs";
+import { join } from "node:path";
 import {
+  connections,
   datasets,
   providerKeys,
   usage,
@@ -28,6 +30,7 @@ import { EXPORT_PAGE, type ExportInfo, type ExportRow } from "../export";
 import { demo, samples } from "../demo";
 import { importStatement } from "./imports";
 import { decisionLabels, readDecision, type Decision } from "../decisions";
+import { datasetPlaceholders, promptProblem } from "../prompt";
 import {
   completedStatuses,
   displayStatus,
@@ -38,9 +41,13 @@ import {
 import {
   compare as compareRuns,
   decisionModel,
+  connectionOf,
   countChanges,
+  isChatbot,
+  measuresFor,
   providerFor,
   totalsFor,
+  ERROR_GROUPS,
   type ChangeCounts,
 } from "../eval";
 import {
@@ -50,33 +57,48 @@ import {
   DEFAULT_RPM,
   MAX_CASES,
 } from "../limits";
+// Supabase's transaction pooler (port 6543) gives the database connection
+// to another client as soon as one query is answered. A second query sent
+// on the same connection before that answer never gets its own, and the
+// request hangs until the host stops it. Postgres.js sends one that way
+// whenever more queries run at once than it has connections (New run reads
+// four things at once), so max_pipeline: 1 makes an extra query wait for a
+// free connection instead. query_timeout is the backstop if the database
+// ever goes silent: the query fails and its connection is replaced. Two
+// minutes is far above the slowest real statement (grading 10 columns of
+// 10,000 rows takes seconds) and below the host's 5-minute limit.
+export const poolOptions = {
+  prepare: false,
+  max: 3,
+  idle_timeout: 60,
+  connect_timeout: 10,
+  max_pipeline: 1,
+  query_timeout: 120,
+} satisfies postgres.Options<Record<string, never>>;
 const connection = process.env.DATABASE_URL;
 export const db = connection
-  ? drizzle(
-      postgres(connection, {
-        prepare: false,
-        max: 3,
-        idle_timeout: 60,
-        connect_timeout: 10,
-      }),
-    )
+  ? drizzle(postgres(connection, poolOptions))
   : null;
+// Local mode keeps each record in one JSON file. The browser tests point
+// this at a throwaway folder, so they never touch a person's own files.
+const localDir = process.env.WORKBENCH_LOCAL_DIR || ".local";
+const localPath = (id: string) => join(localDir, id + ".json");
 function localFiles() {
   if (process.env.VERCEL)
     throw Error("Configure DATABASE_URL before deploying.");
-  mkdirSync(".local", { recursive: true });
-  return readdirSync(".local").filter((f) => f.endsWith(".json"));
+  mkdirSync(localDir, { recursive: true });
+  return readdirSync(localDir).filter((f) => f.endsWith(".json"));
 }
 function save(record: Dataset | Run) {
   localFiles();
-  const path = ".local/" + record.id + ".json";
+  const path = localPath(record.id);
   writeFileSync(path + ".tmp", JSON.stringify(record));
   renameSync(path + ".tmp", path);
 }
 function read<T>(prefix: string): T[] {
   return localFiles()
     .filter((f) => f.startsWith(prefix))
-    .map((f) => JSON.parse(readFileSync(".local/" + f, "utf8")));
+    .map((f) => JSON.parse(readFileSync(join(localDir, f), "utf8")));
 }
 export type Database = NonNullable<typeof db>;
 export function limit(name: string, fallback: number) {
@@ -180,6 +202,7 @@ export async function runInputs(
   const dataset = await getDataset(owner, id, conn);
   const items = dataset?.cases ?? [];
   return {
+    columns: dataset?.columns ?? null,
     total: items.length,
     missing: items.some((c) => !c.expected?.trim()),
     incompatible: labels
@@ -202,7 +225,7 @@ type View = {
   b?: string;
 };
 export async function workspace(owner: string, v: View, conn = db) {
-  if (v.section === "keys")
+  if (v.section === "keys" || v.section === "connections")
     return { ds: [], runs: [], more: false, changes: null };
   const caseOffset = (v.page - 1) * BATCH_SIZE;
   if (!conn) {
@@ -228,6 +251,7 @@ export async function workspace(owner: string, v: View, conn = db) {
     const history: Run[] = full.map((r) => ({
       ...r,
       totals: totalsFor(r.results),
+      measures: measuresFor(r.results),
       results: r.results.filter((row) => visible.has(row.caseId)),
     }));
     const done = full.filter((r) => r.status === "completed");
@@ -371,6 +395,8 @@ export async function workspace(owner: string, v: View, conn = db) {
     : sql`null`;
   // History cards use totals. Only load answers for the current page of
   // the requested run(s), even when the comparison picker lists 30 runs.
+  // Measures (response times and errors) read and sort every result of a
+  // run, so only those detailed runs get them. Lists show the average.
   const pageResults =
     runDetail || compare
       ? sql`
@@ -388,7 +414,7 @@ export async function workspace(owner: string, v: View, conn = db) {
     with recent_runs as (${recentRuns}), recent_sets as (${recentSets}),
     pinned as (${pinned}),
     selected_runs as (
-      select r.id, r.dataset_id, r.created_at, r.model, r.grader, r.status,
+      select r.id, r.dataset_id, r.created_at, r.model, r.grader, r.status, r.settings,
         ${runDetail ? sql`r.prompt, r.provider_key_id` : sql`''::text as prompt, null::text as provider_key_id`},
         ${showOutput} as detailed
       from runs r where r.owner_id = ${owner} and r.id in (
@@ -419,6 +445,7 @@ export async function workspace(owner: string, v: View, conn = db) {
           'model', r.model, 'grader', r.grader, 'status', r.status,
           'prompt', case when r.detailed then r.prompt else '' end,
           'providerKeyId', case when r.detailed then r.provider_key_id end,
+          'settings', r.settings,
           'totals', (
             select json_build_object(
               'completed', count(*),
@@ -428,6 +455,22 @@ export async function workspace(owner: string, v: View, conn = db) {
               'tokens', coalesce(sum(tokens_in::bigint + tokens_out),0)
             ) from results where run_id = r.id
           ),
+          'measures', case when r.detailed then (
+            select json_build_object(
+              'median', percentile_disc(0.5) within group (order by latency_ms)
+                filter (where error is null),
+              'p95', percentile_disc(0.95) within group (order by latency_ms)
+                filter (where error is null),
+              'tokensIn', coalesce(sum(tokens_in),0),
+              'tokensOut', coalesce(sum(tokens_out),0),
+              'errors', array(
+                select json_build_object('message', error, 'count', count(*))
+                from results where run_id = r.id and error is not null
+                group by error order by count(*) desc, error collate "C"
+                limit ${ERROR_GROUPS}
+              )
+            ) from results where run_id = r.id
+          ) end,
           'results', ${pageResults}
         ) from selected_runs r order by r.created_at desc, r.id desc
       )) as history,
@@ -454,6 +497,10 @@ export async function workspace(owner: string, v: View, conn = db) {
   for (const run of history) {
     run.mode = statusMode(run.status);
     run.status = displayStatus(run.status);
+    // Only chatbot and labeled runs have settings, and only the runs a page
+    // is about have measures. Other runs keep their shape.
+    if (run.settings == null) delete run.settings;
+    if (run.measures == null) delete run.measures;
   }
   tidy(ds).push({ ...demo, runCount: samples.length + demoCount });
   return { ds, runs: [...history, ...samples], more, changes };
@@ -613,7 +660,7 @@ export async function insertDataset(
   if (!d.cases.length || d.cases.length > MAX_CASES) return false;
   if (!conn) {
     localOnly(owner);
-    if (existsSync(".local/" + d.id + ".json")) return true;
+    if (existsSync(localPath(d.id))) return true;
     save(d);
     return true;
   }
@@ -686,7 +733,7 @@ export async function storeTable(
     return false;
   if (!conn) {
     localOnly(owner);
-    if (existsSync(".local/" + d.id + ".json")) return true;
+    if (existsSync(localPath(d.id))) return true;
     save({
       ...d,
       columns,
@@ -845,8 +892,7 @@ export async function saveInstantRuns(
     const d = read<Dataset>("d-").find((x) => x.id === plan.datasetId);
     if (!d?.columns || d.cases.length !== plan.total)
       return "This dataset is unavailable.";
-    if (plan.runs.every((r) => existsSync(".local/" + r.id + ".json")))
-      return replayed;
+    if (plan.runs.every((r) => existsSync(localPath(r.id)))) return replayed;
     const used = localRunCount(day);
     if (used + n > max) return shortfall(Math.max(0, max - used));
     for (const r of plan.runs)
@@ -977,7 +1023,9 @@ export async function submitRun(
     localOnly(owner);
     if (r.providerKeyId != null)
       return "Personal keys require a private account.";
-    if (existsSync(".local/" + r.id + ".json")) return replayed;
+    if (isChatbot(r.model))
+      return "Chatbot connections require a private account.";
+    if (existsSync(localPath(r.id))) return replayed;
     if (localRunCount(day) >= max.runs) return runProblem(0);
     save(r);
     return null;
@@ -985,6 +1033,7 @@ export async function submitRun(
   const decision = r.model === decisionModel ? readDecision(r.prompt) : null;
   if (r.model === decisionModel && !decision)
     return "Check your decision type and criteria.";
+  const datasetOwner = r.datasetId === demo.id ? "demo" : owner;
   try {
     return await conn.transaction<string | null | typeof replayed>(
       async (tx) => {
@@ -1009,13 +1058,25 @@ export async function submitRun(
               and ${providerKeys.owner} = ${owner}
               and ${providerKeys.provider} = ${providerFor(r.model)}
               for share)`,
+              // The column names decide which placeholders the prompt can use.
+              columns: sql<TableColumns | null>`(select d.columns from datasets d
+                where d.id = ${r.datasetId} and d.owner_id = ${datasetOwner})`,
+              // The run uses exactly the connection version the form saw.
+              // Lock it so it can't change or go away during admission.
+              connectionAvailable: isChatbot(r.model)
+                ? sql<boolean>`exists (select 1 from ${connections}
+              where ${connections.id} = ${connectionOf(r.model)}
+              and ${connections.owner} = ${owner}
+              and ${connections.version} = ${r.settings?.connection?.version ?? -1}
+              for share)`
+                : sql<boolean>`true`,
             })
             .from(datasets)
             .innerJoin(cases, eq(cases.datasetId, datasets.id))
             .where(
               and(
                 eq(datasets.id, r.datasetId),
-                eq(datasets.owner, r.datasetId === demo.id ? "demo" : owner),
+                eq(datasets.owner, datasetOwner),
               ),
             );
         let [dataset] = await inspect();
@@ -1028,7 +1089,13 @@ export async function submitRun(
         if (!dataset?.total) return "This dataset is unavailable.";
         if (!dataset.keyAvailable)
           return "That personal key is unavailable. Refresh and choose a key again.";
-        const problem = inputProblem(dataset, decision, r.grader);
+        if (!dataset.connectionAvailable)
+          return "That chatbot connection changed or was deleted. Refresh and choose it again.";
+        const problem =
+          promptProblem(
+            decision ? decision.prompt : r.prompt,
+            datasetPlaceholders(dataset.columns),
+          ) ?? inputProblem(dataset, decision, r.grader);
         if (problem) return problem;
         // The primary key serializes identical requests before either
         // allowance is touched. Quota denial rolls back the job and NOTIFY.
@@ -1049,6 +1116,9 @@ export async function submitRun(
             existing.model === r.model &&
             existing.grader === r.grader &&
             existing.providerKeyId === (r.providerKeyId ?? null) &&
+            existing.settings?.connection?.version ===
+              r.settings?.connection?.version &&
+            existing.settings?.label === r.settings?.label &&
             statusMode(existing.status) === (r.mode ?? statusMode(r.status))
           )
             return replayed;

@@ -393,7 +393,7 @@ test("graded output columns become completed runs that the worker never claims",
   assert.equal(await count(pg, "usage_limits where key like 'run:e:%'"), 0);
 
   // The worker never picks up graded runs, but model runs on the same
-  // dataset still work and read only the question columns.
+  // dataset still work and read only the input and answer columns.
   await pg.exec("update runs set due = now() - interval '1 second'");
   assert.deepEqual(await readyRuns(conn, 10, []), []);
   assert.equal(await claim(conn, 1), null);
@@ -412,13 +412,17 @@ test("graded output columns become completed runs that the worker never claims",
   );
   const job = await claim(conn, 1);
   assert.equal(job?.run.id, runId(9));
-  assert.deepEqual(Object.keys(job!.work[0].item).sort(), [
+  const item = job!.work[0].item;
+  assert.deepEqual(Object.keys(item).sort(), [
     "datasetId",
     "expected",
+    "extra",
     "id",
     "input",
     "position",
   ]);
+  // Uploaded outputs are never loaded for a model run.
+  assert.deepEqual(Object.keys(item.extra!).sort(), ["answers", "inputs"]);
 
   // Run and comparison pages show the graded outputs and the columns.
   const detail = await workspace(

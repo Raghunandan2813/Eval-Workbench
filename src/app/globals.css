@@ -744,3 +744,157 @@ th small {
   padding: 0;
   list-style: none;
 }
+/* V1.3 chatbot connections */
+/* A saved chatbot key is a line, not a box a browser could fill. */
+.field-name {
+  display: block;
+  font-weight: 560;
+}
+.saved-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  margin-top: 7px;
+  padding: 5px 5px 5px 12px;
+  border: 1px solid #d9dce7;
+  border-radius: 8px;
+  background: #f6f7fb;
+  overflow-wrap: anywhere;
+}
+.saved-key button {
+  padding: 6px 12px;
+}
+.keep-key {
+  margin-top: 10px;
+}
+.pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+}
+.pair label {
+  min-width: 180px;
+}
+.reply {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  background: #f6f7fb;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+/* V1.3 run and compare pages: version labels, regressions, response
+   times, errors and cost. Colours match the Fixed, Broken and Error tags. */
+.run-id {
+  display: block;
+  margin-top: 2px;
+  white-space: nowrap;
+}
+.verdict {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin-bottom: 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: #f6f7fb;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.verdict svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+}
+.verdict b {
+  display: block;
+  font-size: 15px;
+}
+.verdict p {
+  margin-top: 2px;
+  color: inherit;
+}
+.verdict.bad {
+  color: #8f2238;
+  background: #fff0f2;
+  border-color: #f5c9d2;
+}
+.verdict.warn {
+  color: #7a4a0c;
+  background: #fff8e6;
+  border-color: #f3dca8;
+}
+.verdict.good {
+  color: #075f46;
+  background: #e9f9f2;
+  border-color: #b9e8d4;
+}
+.compare-metrics {
+  margin-bottom: 20px;
+}
+/* Keeps the hidden "better" and "worse" words inside the scrolling table,
+   so a wide table never makes a phone page scroll sideways. */
+.compare-metrics .panel {
+  position: relative;
+}
+.compare-metrics th[scope="row"] {
+  background: none;
+  color: var(--ink);
+  border-top: 1px solid #eceef4;
+}
+/* Room for eight numbers on one line of a laptop screen. Smaller screens
+   keep their two-column grid. */
+@media (min-width: 1081px) {
+  .metrics.dense {
+    gap: 20px;
+  }
+  .metrics.dense div {
+    min-width: 96px;
+    padding-right: 20px;
+  }
+}
+.better,
+.worse {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.better {
+  color: #087655;
+}
+.worse {
+  color: #b02f48;
+}
+.failures {
+  margin-top: 16px;
+  padding: 18px 20px;
+  display: grid;
+  gap: 10px;
+}
+.failures ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+}
+.failures li {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+}
+.failures li b {
+  flex: none;
+  min-width: 4ch;
+  text-align: right;
+  color: #905810;
+  font-variant-numeric: tabular-nums;
+}
+.failures li span {
+  overflow-wrap: anywhere;
+}

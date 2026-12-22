@@ -9,6 +9,7 @@ import {
   resultGrader,
 } from "./decisions";
 import { workspaceKey } from "./db/provider-keys";
+import { compilePrompt } from "./prompt";
 import {
   geminiModel,
   decisionModel,
@@ -224,25 +225,27 @@ async function postGemini(
 
 async function generateDecisions(
   prompt: string,
-  inputs: string[],
+  rows: Dataset["cases"],
+  placeholders: string[] | undefined,
   apiKey: string,
   signal: AbortSignal,
 ) {
   const d = readDecision(prompt);
   if (!d)
     throw new GeminiRejected("Invalid Decision 2 settings. Create a new run.");
+  const question = compilePrompt(d.prompt, placeholders);
   const response = await postGemini(
     decisionModel,
     apiKey,
     signal,
-    decisionBody(d, inputs),
+    decisionBody(d, rows.map(question.render)),
   );
   const data = (await response.json()) as {
     answers?: Record<string, unknown>;
     usage?: { total_input_tokens?: number; total_tokens?: number };
   };
   return {
-    text: decisionText(d, data.answers, inputs.length),
+    text: decisionText(d, data.answers, rows.length),
     usage: {
       inputTokens: tokenCount(
         data.usage?.total_input_tokens ?? data.usage?.total_tokens,
@@ -308,7 +311,7 @@ export async function evaluate(
   remaining = 20000,
   personal?: string | null,
   groupSize = 1,
-  decisionInputs?: string[],
+  decisionRows?: Dataset["cases"],
 ): Promise<Evaluation> {
   const grouped = groupSize > 1;
   const start = Date.now();
@@ -352,12 +355,13 @@ export async function evaluate(
     const prompt =
       r.model === decisionModel
         ? r.prompt
-        : r.prompt.replaceAll("{{input}}", () => c.input);
+        : compilePrompt(r.prompt, r.placeholders).render(c);
     const response =
       r.model === decisionModel
         ? await generateDecisions(
             prompt,
-            decisionInputs ?? [c.input],
+            decisionRows ?? [c],
+            r.placeholders,
             key,
             signal,
           )
@@ -396,7 +400,7 @@ export async function evaluate(
     row.output = response.text.replaceAll("\0", "");
     row.tokensIn = tokenCount(response.usage.inputTokens);
     row.tokensOut = tokenCount(response.usage.outputTokens);
-    if (!grouped) row.passed = resultGrader(r)(row.output, c.expected);
+    if (!grouped) row.passed = resultGrader(r)(row.output, c);
   } catch (error) {
     const failure =
       remaining <= 0

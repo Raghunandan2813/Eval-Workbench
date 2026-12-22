@@ -359,6 +359,11 @@ await withLocalStack(
     assert.equal(run.results.length, 50);
     assert.equal(stats(run).passed, 9999);
     assert.equal(stats(run).tokens, 40000);
+    // Response times and errors cover all 10,000 answers, not one page.
+    assert.equal(run.measures.median, 100);
+    assert.equal(run.measures.p95, 100);
+    assert.equal(run.measures.tokensIn + run.measures.tokensOut, 40000);
+    assert.deepEqual(run.measures.errors, []);
     // Build a deterministic second run to verify comparison counts across pages.
     await sql`insert into runs(id,dataset_id,owner_id,model,grader,prompt,status)
     select 'r-other',dataset_id,owner_id,model,grader,prompt,status from runs where id=${runId}`;
@@ -366,11 +371,18 @@ await withLocalStack(
     select 'other-'||id,'r-other',case_id,output,
       case_id<>(select id from cases where dataset_id=${id} and position=0),latency_ms,tokens_in,tokens_out
     from results where run_id=${runId}`;
+    const started = performance.now();
     const comparison = await workspace(
       "user-1",
       { section: "compare", a: runId, b: "r-other", page: 200 },
       conn,
     );
+    console.log(
+      "Compared two 10,000-answer runs in",
+      Math.round(performance.now() - started),
+      "ms",
+    );
+    assert.equal(comparison.runs.filter((r) => r.measures).length, 2);
     assert.deepEqual(comparison.changes, {
       Fixed: 1,
       Broken: 1,
