@@ -19,7 +19,7 @@ In Railway, open **Usage** and set a hard limit of $10, the lowest Railway allow
 2. Open **Variables**, then **Raw Editor**, and paste the lines below.
    - Copy each value from Vercel: **Settings → Environment Variables**, Production.
    - Leave out any name Vercel doesn't have.
-   - If Vercel hides a value, copy it from your private `.env.local`, which holds the same production values.
+   - If Vercel hides a value, copy it from your private `.env.local`, which holds the same production values. Its `DATABASE_URL` ends with `sslrootcert=.local/prod-ca-2021.crt`, a file that exists only on your computer. Change that part to `sslrootcert=certs/prod-ca-2021.crt`. The image has the same certificate at that path.
 
    ```sh
    RAILWAY_DOCKERFILE_PATH=Dockerfile.worker
@@ -81,7 +81,7 @@ The log never shows passwords, addresses or run content. It shows only short cod
 | `Cannot read the run queue (28P01)` | The database password is wrong | Copy `DATABASE_URL` again |
 | `(ENOTFOUND)`, `(ECONNREFUSED)` or `(CONNECT_TIMEOUT)` | The address or port is wrong | Copy `DATABASE_URL` again |
 | `(ENETUNREACH)` | The address works only over IPv6 (`db.<project>.supabase.co`) | Use the pooler address from Vercel, or turn on **Settings → Networking → Outbound IPv6** |
-| `ENOENT` and `certs/prod-ca-2021.crt` | The certificate path is wrong | Keep `sslrootcert=certs/prod-ca-2021.crt` exactly as on Vercel |
+| A crash with `ENOENT` and a `.crt` file, before `Worker started` | `DATABASE_URL` points to a certificate file the image doesn't have | Change the end of `DATABASE_URL` to `sslrootcert=certs/prod-ca-2021.crt` |
 | `(42P01)` or `(42703)` | Tables are missing or out of date | It's the wrong database, or a migration isn't applied |
 | `Instant wake-up is off…` | The optional wake-up didn't connect | Fix or remove `WORKER_LISTEN_URL`. Runs still work. |
 | A run fails with "The saved chatbot key could not be read" or "Your … key is no longer available" | `PROVIDER_KEY_ENCRYPTION_KEY` differs from Vercel | Copy it again from Vercel. Don't ask users to re-enter their keys. |
