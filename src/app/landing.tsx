@@ -2,20 +2,98 @@ import Link from "next/link";
 import {
   Bot,
   Database,
+  FileCheck2,
   GitCompareArrows,
+  GitPullRequest,
+  History,
   Layers,
-  Play,
+  PenLine,
+  Scale,
+  ShieldCheck,
   Workflow,
+  Zap,
+  type LucideIcon,
 } from "lucide-react";
-import { GUEST_HOURS } from "@/lib/limits";
+import { GUEST_HOURS, GUEST_MAX_ROWS, MAX_CASES } from "@/lib/limits";
+import { Carousel } from "./carousel";
 import { Demo } from "./demo";
 import { TryUpload } from "./forms";
 import { Login } from "./login";
 
-// The first page for anyone signed out: what Eval Workbench does, a demo
-// that shows each step in the app, a free try with one dataset, and the
-// usual sign-in form, so every link and redirect that ends at "/" still
-// finds it.
+// The first page for anyone signed out: what Eval Workbench is for, a demo
+// that plays through the app, real reasons to use it, how its parts work
+// together, then the free try with one dataset beside the usual sign-in
+// form, so every link and redirect that ends at "/" still finds it.
+
+type Use = {
+  production?: boolean;
+  icon: LucideIcon;
+  title: string;
+  text: string;
+  // The pages and buttons it goes through, named as the app names them,
+  // so a visitor finds them after signing up.
+  path: string[];
+};
+const uses: Use[] = [
+  {
+    icon: FileCheck2,
+    title: "You already have your app’s answers",
+    text: "Upload them in a CSV with the questions and the correct answers. Every answer is graded in seconds, with no model or API key. This works in the free try.",
+    path: ["Datasets", "Grade now", "Runs"],
+  },
+  {
+    icon: PenLine,
+    title: "You changed a prompt",
+    text: "Did the answers get better or worse? Grade the old and the new answers on the same questions and see each change side by side.",
+    path: ["Datasets", "Runs", "Compare"],
+  },
+  {
+    icon: Scale,
+    title: "You’re choosing a model",
+    text: "Send the same questions to GPT-OSS or Gemini, then compare pass rates and response times before you decide.",
+    path: ["Datasets", "New run", "Compare"],
+  },
+  {
+    production: true,
+    icon: Bot,
+    title: "You run a support chatbot",
+    text: "Connect it by its API address. Eval Workbench asks it your test questions, grades the replies and shows how fast it answered.",
+    path: ["Connections", "New run", "Runs"],
+  },
+  {
+    production: true,
+    icon: GitPullRequest,
+    title: "You ship changes every week",
+    text: "Add one workflow file to GitHub. Each pull request tests your chatbot, and the check fails when the pass rate drops below your minimum.",
+    path: ["Connections", "CI/CD", "GitHub"],
+  },
+];
+
+// The app's main parts in the order they feed each other, with the side
+// menu's icons, so the page and the app look alike.
+const parts: { icon: LucideIcon; name: string; text: string }[] = [
+  {
+    icon: Database,
+    name: "Datasets",
+    text: `Your questions and their correct answers, from a CSV or JSON file with up to ${MAX_CASES.toLocaleString("en-US")} rows. Add your app’s answers too, if you have them.`,
+  },
+  {
+    icon: History,
+    name: "Runs",
+    text: "Grade the answers in your file, or let a model or your chatbot answer first. Each run shows the pass rate and why each failed answer failed.",
+  },
+  {
+    icon: GitCompareArrows,
+    name: "Compare",
+    text: "Two runs side by side, such as the old and the new prompt, show which answers got better or worse.",
+  },
+  {
+    icon: Workflow,
+    name: "CI/CD",
+    text: "The same test runs on every GitHub pull request, and the check fails when the pass rate drops below your minimum.",
+  },
+];
+
 export function Landing({
   google,
   notice,
@@ -41,11 +119,15 @@ export function Landing({
       </header>
       <main className="landing">
         <div className="landing-intro">
-          <h1>Test your AI app&apos;s answers</h1>
-          <p>
-            Upload test questions with the answers you expect. Eval Workbench
-            grades your app&apos;s answers, shows the pass rate and explains why
-            each one passed or failed.
+          <p className="landing-kicker">For AI chatbots and AI apps</p>
+          <h1>
+            Make sure your AI chatbot gives <em>the right answers</em>
+          </h1>
+          <p className="landing-lead">
+            Eval Workbench tests your AI app with your own questions. It checks
+            every answer against the correct one, shows your pass rate and
+            explains each failure, so you can fix problems before your users
+            find them.
           </p>
           <div className="landing-cta">
             <a className="btn" href="#try">
@@ -55,9 +137,99 @@ export function Landing({
               Create account
             </Link>
           </div>
+          {/* A phone's top bar has no room for Sign in, and the form is at
+              the bottom of the page. */}
+          <p className="landing-signin">
+            Already have an account? <a href="#sign-in">Sign in</a>
+          </p>
+          <ul className="landing-uses">
+            <li>
+              <Zap aria-hidden />
+              <span>
+                <b>Everyday use:</b> check a new prompt or model before you
+                switch.
+              </span>
+            </li>
+            <li>
+              <ShieldCheck aria-hidden />
+              <span>
+                <b>In production:</b> test your live chatbot on every change.
+              </span>
+            </li>
+          </ul>
         </div>
         <Demo />
-        <div className="landing-grid">
+        <section className="uses reveal" aria-labelledby="uses-title">
+          <Carousel
+            label="Ways to use Eval Workbench"
+            back="Previous uses"
+            forward="More uses"
+            head={
+              <div className="landing-head">
+                <h2 id="uses-title">What you can use it for</h2>
+                <p>
+                  From a quick check while you build to a chatbot your customers
+                  use every day.
+                </p>
+              </div>
+            }
+          >
+            <ul className="use-list">
+              {uses.map(({ production, icon: Icon, title, text, path }) => (
+                <li key={title} className="use">
+                  <span
+                    className="use-tag"
+                    data-production={production ? "" : undefined}
+                  >
+                    {production ? "In production" : "Everyday"}
+                  </span>
+                  <h3>
+                    <Icon aria-hidden />
+                    {title}
+                  </h3>
+                  <p>{text}</p>
+                  <ol className="use-path" aria-label="Where in the app">
+                    {path.map((place) => (
+                      <li key={place}>
+                        <span>{place}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </li>
+              ))}
+            </ul>
+          </Carousel>
+        </section>
+        <section className="flow reveal" aria-labelledby="flow-title">
+          <div className="landing-head center">
+            <h2 id="flow-title">How the parts work together</h2>
+            <p>
+              Each part uses the one before it, so your questions become a test
+              you can run again after every change.
+            </p>
+          </div>
+          <div className="flow-diagram">
+            <span className="flow-line" aria-hidden="true">
+              <span />
+            </span>
+            <ol className="flow-steps">
+              {parts.map(({ icon: Icon, name, text }) => (
+                <li key={name}>
+                  <span className="flow-node">
+                    <Icon aria-hidden />
+                  </span>
+                  <h3>{name}</h3>
+                  <p>{text}</p>
+                </li>
+              ))}
+            </ol>
+          </div>
+          <p className="flow-note">
+            The free try grades answers you already have, up to {GUEST_MAX_ROWS}{" "}
+            rows. Models, chatbots and CI/CD need an account.
+          </p>
+        </section>
+        <div className="landing-grid reveal">
           <section id="try" className="panel try" aria-labelledby="try-title">
             <h2 id="try-title">Try it without an account</h2>
             <p>
@@ -70,57 +242,6 @@ export function Landing({
           </section>
           <Login google={google} notice={notice} embedded />
         </div>
-        <section className="landing-features" aria-labelledby="features-title">
-          <h2 id="features-title">With an account</h2>
-          <ul className="feature-list">
-            <li>
-              <b>
-                <Database aria-hidden />
-                Datasets
-              </b>
-              <p>
-                CSV or JSON files with up to 10,000 test cases, several inputs
-                and several correct answers.
-              </p>
-            </li>
-            <li>
-              <b>
-                <Play aria-hidden />
-                Model runs
-              </b>
-              <p>
-                Send each question to GPT-OSS or Gemini with your prompt, on the
-                workspace keys or your own.
-              </p>
-            </li>
-            <li>
-              <b>
-                <Bot aria-hidden />
-                Chatbot connections
-              </b>
-              <p>
-                Send each question to your own chatbot and grade its replies.
-              </p>
-            </li>
-            <li>
-              <b>
-                <GitCompareArrows aria-hidden />
-                Compare
-              </b>
-              <p>Put two runs side by side to see which answers changed.</p>
-            </li>
-            <li>
-              <b>
-                <Workflow aria-hidden />
-                CI/CD
-              </b>
-              <p>
-                Make an access token and check a run from GitHub Actions on
-                every pull request.
-              </p>
-            </li>
-          </ul>
-        </section>
         <footer className="landing-footer">
           <Link className="accent" href="/privacy">
             Privacy

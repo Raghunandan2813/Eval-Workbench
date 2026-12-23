@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  ChevronLeft,
-  ChevronRight,
-  Pause,
-  Play,
-  RotateCcw,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
 import {
   useEffect,
   useRef,
@@ -19,11 +13,12 @@ import shots from "./demo-shots.json";
 import { demoImage, demoScreens, demoSteps, demoWidths } from "./demo-steps";
 
 // The landing page's demo: pictures of the app that play by themselves like
-// a short video. A ring marks where to look and a pointer what to click.
-// It pauses under the mouse, while a key moves through its controls, off
-// screen and in a hidden tab, and stays still until asked when the device
-// asks for less motion. Back, Next, the dots and a swipe go through the
-// steps by hand.
+// a short video, and start again after the last step, so nobody has to
+// click. A ring marks where to look and a pointer what to click. It pauses
+// under the mouse, while a key moves through its controls, off screen and
+// in a hidden tab, and stays still until asked when the device asks for
+// less motion. Back, Next, the dots and a swipe go through the steps by
+// hand.
 
 type Area = { ring: number[]; point: number[] };
 const areas: Record<string, { desktop?: Area; phone?: Area }> = shots;
@@ -57,8 +52,6 @@ export function Demo() {
   const [step, setStep] = useState(0);
   // Pressing Play or Pause, or moving by hand, decides from then on.
   const [choice, setChoice] = useState<"play" | "pause" | null>(null);
-  // The last step has played to its end.
-  const [ended, setEnded] = useState(false);
   const [hover, setHover] = useState(false);
   const [keys, setKeys] = useState(false);
   const [seen, setSeen] = useState(true);
@@ -108,20 +101,8 @@ export function Demo() {
   function go(to: number, byHand: boolean) {
     const next = (to + n) % n;
     setStep(next);
-    setEnded(false);
     setLoaded((list) => keep(list, [next, (next + 1) % n]));
     if (byHand) setChoice("pause");
-  }
-  function finished() {
-    if (step < n - 1) return go(step + 1, false);
-    setChoice("pause");
-    setEnded(true);
-  }
-  function toggle() {
-    if (ended) {
-      go(0, false);
-      setChoice("play");
-    } else setChoice(playing ? "pause" : "play");
   }
   // Arrow keys, Home and End move between the dots, as in any tab list.
   function onDots(e: KeyboardEvent) {
@@ -153,11 +134,7 @@ export function Demo() {
           [`--${prefix}py`]: a.point[1] + "%",
         }
       : {};
-  const label = ended
-    ? "Play the demo again"
-    : playing
-      ? "Pause the demo"
-      : "Play the demo";
+  const label = playing ? "Pause the demo" : "Play the demo";
 
   return (
     <section
@@ -181,6 +158,10 @@ export function Demo() {
       }}
     >
       <h2 id="demo-title">How it works</h2>
+      <p className="demo-intro">
+        A short tour of the app. It plays by itself, and you can pause it at any
+        time.
+      </p>
       <div
         id="demo-slide"
         className="demo-window"
@@ -263,7 +244,8 @@ export function Demo() {
               animationDuration: seconds(current.title, current.text) + "s",
               animationPlayState: running ? "running" : "paused",
             }}
-            onAnimationEnd={finished}
+            // After the last step, the first one again.
+            onAnimationEnd={() => go(step + 1, false)}
           />
         </div>
       </div>
@@ -293,11 +275,11 @@ export function Demo() {
             type="button"
             className="icon-button"
             data-play=""
-            onClick={toggle}
+            onClick={() => setChoice(playing ? "pause" : "play")}
             aria-label={label}
             title={label}
           >
-            {ended ? <RotateCcw /> : playing ? <Pause /> : <Play />}
+            {playing ? <Pause /> : <Play />}
           </button>
           <button
             type="button"

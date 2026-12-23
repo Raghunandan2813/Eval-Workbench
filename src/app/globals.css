@@ -935,26 +935,105 @@ button[aria-busy="true"] {
   white-space: nowrap;
 }
 .landing-intro {
+  position: relative;
+  isolation: isolate;
   max-width: 760px;
-  margin: 16px auto 40px;
+  margin: 8px auto 56px;
+  padding-top: 24px;
   text-align: center;
 }
-.landing-intro h1 {
-  font-size: 36px;
-  line-height: 1.2;
-  letter-spacing: -0.6px;
+/* A soft light behind the words, kept inside their width so it never makes
+   the page wider than a phone. */
+.landing-intro::before {
+  content: "";
+  position: absolute;
+  inset: -32px 0 auto;
+  z-index: -1;
+  height: 380px;
+  background: radial-gradient(
+    closest-side,
+    rgb(138 180 248 / 0.12),
+    transparent
+  );
+  pointer-events: none;
 }
-.landing-intro p {
-  margin-top: 12px;
+.landing-kicker {
+  display: inline-block;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
   color: var(--soft);
-  font-size: 16px;
+  font-weight: 500;
+}
+/* Balanced lines keep "the right answers" together. */
+.landing-intro h1 {
+  margin-top: 18px;
+  font-size: clamp(28px, 12px + 4vw, 40px);
+  line-height: 1.15;
+  letter-spacing: -0.8px;
+  text-wrap: balance;
+}
+.landing-intro h1 em {
+  color: var(--primary);
+  font-style: normal;
+}
+.landing-lead {
+  max-width: 640px;
+  margin: 16px auto 0;
+  color: var(--soft);
+  font-size: 17px;
+  line-height: 1.6;
+  text-wrap: pretty;
 }
 .landing-cta {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 12px;
-  margin-top: 24px;
+  margin-top: 28px;
+}
+.landing-cta .btn {
+  min-height: 44px;
+  padding: 10px 24px;
+  font-size: 15px;
+}
+/* Shown on a phone only, where the top bar keeps Create account. */
+.landing-signin {
+  display: none;
+  margin-top: 16px;
+}
+.landing-signin a {
+  color: var(--primary);
+  font-weight: 500;
+}
+/* One under the other, the icons in a column, the block centred. */
+.landing-uses {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 28px auto 0;
+}
+.landing-uses li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--soft);
+  text-align: left;
+}
+.landing-uses svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  color: var(--primary);
+}
+.landing-uses b {
+  color: var(--ink);
+  font-weight: 600;
 }
 /* A link to the free try or the sign-in form scrolls it to just under the
    top bar, not behind it. */
@@ -990,30 +1069,309 @@ button[aria-busy="true"] {
   gap: 18px;
   margin-top: 18px;
 }
-.feature-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+/* The sections under the demo: a heading with a line about it, then a row
+   of cards or the app's parts as steps. */
+.uses,
+.flow {
+  margin-bottom: 64px;
+}
+.landing-head h2 {
+  margin: 0;
+  font-size: 24px;
+  letter-spacing: -0.4px;
+}
+.landing-head p {
+  margin-top: 6px;
+  color: var(--soft);
+  font-size: 15px;
+}
+.landing-head.center {
+  margin-bottom: 32px;
+  text-align: center;
+}
+.landing-head.center h2 {
+  justify-content: center;
+}
+.carousel-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.carousel-head .landing-head {
+  flex: 1;
+  min-width: 0;
+}
+.carousel-controls {
+  display: flex;
+  gap: 8px;
+}
+.carousel-controls[hidden] {
+  display: none;
+}
+.carousel-controls .icon-button {
+  border: 1px solid var(--line);
+}
+.carousel-controls .icon-button[aria-disabled="true"] {
+  opacity: 0.38;
+  cursor: default;
+  background: transparent;
+}
+/* The row scrolls in its own box and stops with a card at its left edge.
+   The two buttons take the scrollbar's place. */
+.carousel-track {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  border-radius: 12px;
+}
+.carousel-track::-webkit-scrollbar {
+  display: none;
+}
+.use-list {
+  display: flex;
   gap: 16px;
 }
-.feature-list li {
-  padding: 18px;
+/* Three cards and part of a fourth on a laptop, one and a bit on a phone. */
+.use-list > li {
+  flex: 0 0 min(320px, 85%);
+  scroll-snap-align: start;
+}
+.use {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--surface);
+  transition:
+    border-color 0.2s,
+    background-color 0.2s;
 }
-.feature-list b {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
+@media (hover: hover) {
+  .use:hover {
+    border-color: var(--outline);
+    background: var(--raised);
+  }
+}
+.use-tag {
+  align-self: flex-start;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--select);
+  color: var(--select-ink);
+  font-size: 12px;
   font-weight: 600;
 }
-/* Level with the first line when a name wraps. */
-.feature-list svg {
-  margin-top: 1px;
+.use-tag[data-production] {
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.use h3 {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.use h3 svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
   color: var(--primary);
 }
-.feature-list p {
+/* The words take the spare height, so the paths line up across cards. */
+.use > p {
+  flex: 1;
+  color: var(--soft);
+  font-size: 14px;
+}
+.use-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line-soft);
+}
+.use-path li {
+  display: flex;
+  align-items: center;
+}
+.use-path span {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--soft);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+/* A small arrow between two places, drawn so a screen reader skips it. */
+.use-path li + li::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin: 0 8px 0 6px;
+  border-top: 1.5px solid var(--muted);
+  border-right: 1.5px solid var(--muted);
+  transform: rotate(45deg);
+}
+/* The app's parts as steps on one line, joined from the first to the last,
+   with a light that runs along the line. */
+.flow-diagram {
+  --gap: 24px;
+  --node: 48px;
+  position: relative;
+}
+.flow-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--gap);
+  text-align: center;
+}
+.flow-node {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: var(--node);
+  height: var(--node);
+  margin: 0 auto 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--primary);
+  /* A ring of the page's colour where the line meets the circle. */
+  box-shadow: 0 0 0 6px var(--bg);
+}
+.flow-node svg {
+  width: 22px;
+  height: 22px;
+}
+.flow-steps h3 {
+  font-size: 16px;
+  font-weight: 600;
+}
+.flow-steps p {
   margin-top: 6px;
+  color: var(--soft);
+  font-size: 14px;
+}
+/* From the first circle's centre to the last's: half a column in from each
+   side. */
+.flow-line {
+  position: absolute;
+  top: calc(var(--node) / 2 - 1px);
+  right: calc((100% - 3 * var(--gap)) / 8);
+  left: calc((100% - 3 * var(--gap)) / 8);
+  height: 2px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--line);
+}
+/* The light is drawn at the start of a strip as long as the line, and the
+   strip slides along it, out of sight at both ends. */
+.flow-line span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--primary) 6%,
+    transparent 12%
+  );
+  transform: translateX(-12%);
+}
+.flow-note {
+  margin-top: 28px;
+  text-align: center;
+}
+@media (max-width: 900px) {
+  /* Narrower screens: the steps one under the other, each circle joined to
+     the next by a short line. */
+  .flow-line {
+    display: none;
+  }
+  .flow-steps {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 560px;
+    margin: 0 auto;
+    text-align: left;
+  }
+  .flow-steps li {
+    position: relative;
+    display: grid;
+    grid-template-columns: var(--node) minmax(0, 1fr);
+    column-gap: 16px;
+  }
+  .flow-node {
+    grid-row: span 2;
+    margin: 0;
+  }
+  .flow-steps h3 {
+    display: flex;
+    align-items: center;
+    min-height: var(--node);
+  }
+  .flow-steps p {
+    margin-top: 0;
+  }
+  .flow-steps li:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    top: calc(var(--node) + 6px);
+    bottom: calc(6px - var(--gap));
+    left: calc(var(--node) / 2 - 1px);
+    width: 2px;
+    background: var(--line);
+  }
+}
+@keyframes landing-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+@keyframes flow-run {
+  to {
+    transform: translateX(100%);
+  }
+}
+/* A little motion, only for those who haven't asked for less. */
+@media (prefers-reduced-motion: no-preference) {
+  /* The first view's words rise into place, one after the other. */
+  .landing-intro > * {
+    animation: landing-rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+  .landing-intro > :nth-child(2) {
+    animation-delay: 0.07s;
+  }
+  .landing-intro > :nth-child(3) {
+    animation-delay: 0.14s;
+  }
+  .landing-intro > :nth-child(n + 4) {
+    animation-delay: 0.21s;
+  }
+  .flow-line span {
+    animation: flow-run 5s linear infinite;
+  }
+  /* Sections fade up as they scroll into view, in browsers that can tie
+     that to scrolling; the others simply show them. */
+  @supports (animation-timeline: view()) {
+    .reveal {
+      animation-name: landing-rise;
+      animation-fill-mode: both;
+      animation-timing-function: linear;
+      animation-timeline: view();
+      animation-range: entry 0% entry 45%;
+    }
+  }
 }
 .landing-footer {
   margin-top: 32px;
@@ -1032,10 +1390,18 @@ button[aria-busy="true"] {
   flex-direction: column;
   align-items: center;
   gap: 16px;
-  margin-bottom: 48px;
+  margin-bottom: 64px;
 }
 .demo h2 {
   margin: 0;
+  font-size: 24px;
+  letter-spacing: -0.4px;
+}
+.demo-intro {
+  margin-top: -8px;
+  color: var(--soft);
+  font-size: 15px;
+  text-align: center;
 }
 .demo-window,
 .demo-foot {
@@ -1345,8 +1711,11 @@ button[aria-busy="true"] {
   .phone-hidden {
     display: none;
   }
-  .landing-intro h1 {
-    font-size: 28px;
+  .landing-signin {
+    display: block;
+  }
+  .landing-lead {
+    font-size: 16px;
   }
 }
 /* V1.2 multi-column uploads and instant grading */
