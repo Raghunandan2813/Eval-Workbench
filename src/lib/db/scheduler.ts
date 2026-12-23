@@ -41,23 +41,48 @@ function workerWake() {
   return { wake, sleep };
 }
 
+// Do not print URLs, keys, query parameters or error messages: drizzle puts
+// the query and its values in the message. A bare code such as ECONNREFUSED,
+// ENETUNREACH or 28P01 is safe and enough to diagnose a new host.
+function codeOf(error: unknown) {
+  const { code, cause } = Object(error);
+  const value = typeof code === "string" ? code : Object(cause).code;
+  return typeof value === "string" && /^[A-Z0-9_]{2,40}$/.test(value)
+    ? ` (${value})`
+    : "";
+}
+
 // LISTEN needs its own persistent session. A missing or unavailable
 // listener must never prevent the normal queue scan or retry schedule.
-function listen(url: string | undefined, wake: () => void) {
+function listen(
+  url: string | undefined,
+  wake: () => void,
+  log: (line: string) => void,
+) {
   if (!url) return;
   try {
-    if (new URL(url).port === "6543") return;
+    if (new URL(url).port === "6543") {
+      log(
+        "Instant wake-up is off: WORKER_LISTEN_URL must use port 5432, not 6543.",
+      );
+      return;
+    }
     const client = postgres(url, {
       max: 1,
       connect_timeout: 5,
       prepare: false,
     });
-    void client.listen(runChannel, wake, wake).catch(() => {
-      // The polling fallback is also active during reconnects.
-    });
+    // The polling fallback is also active during reconnects.
+    void client.listen(runChannel, wake, wake).then(
+      () => log("Instant wake-up is on."),
+      (error) =>
+        log(
+          `Instant wake-up is off${codeOf(error)}. Checking for new runs every second instead.`,
+        ),
+    );
     return client;
   } catch {
-    // Do not print URLs, keys, query parameters or connection errors.
+    log("Instant wake-up is off: WORKER_LISTEN_URL is not a valid address.");
   }
 }
 
@@ -67,17 +92,24 @@ type Options = {
   listenUrl?: string;
   scope?: WorkerScope;
   infer?: typeof evaluate;
+  // Status lines for the host's log, only when something changes.
+  log?: (line: string) => void;
 };
 
 export async function runWorker(
   conn: Database,
-  { width, signal, listenUrl, scope, infer }: Options,
+  { width, signal, listenUrl, scope, infer, log: print }: Options,
 ) {
   if (!Number.isInteger(width) || width < 1 || width > MAX_PARALLEL)
     throw Error("Invalid worker concurrency");
   if (signal.aborted) return;
+  const log = (line: string) => {
+    if (!signal.aborted) print?.(line);
+  };
+  // Unknown until the first queue scan, then whether the last one worked.
+  let reachable: boolean | undefined;
   const { wake, sleep } = workerWake();
-  const listener = listen(listenUrl, wake);
+  const listener = listen(listenUrl, wake, log);
   signal.addEventListener("abort", wake);
   const active = new Map<string, Promise<void>>();
   const cache = createQuestionCache();
@@ -123,12 +155,24 @@ export async function runWorker(
       let plan: Candidate[];
       try {
         plan = await readyRuns(conn, free, [...active.keys()], scope);
-      } catch {
+      } catch (error) {
+        if (reachable !== false)
+          log(
+            `Cannot read the run queue${codeOf(error)}. Retrying every 5 seconds.`,
+          );
+        reachable = false;
         // A database outage must not create a hot retry loop.
         await wait(5000, undefined, { signal }).catch(() => {});
         continue;
       }
       if (signal.aborted) break;
+      if (!reachable)
+        log(
+          reachable === false
+            ? "Connected to the database again."
+            : "Connected to the database. Waiting for runs.",
+        );
+      reachable = true;
       // Only signal readiness after a successful queue scan. A slow or
       // failed health write must never hold up claims or create a backlog.
       if (!pulse && performance.now() >= nextPulse) {

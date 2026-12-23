@@ -14,9 +14,15 @@ if (!db || !(workspaceKey("groq") || workspaceKey("gemini") || keysEnabled()))
 const conn = db;
 const width = Math.min(MAX_PARALLEL, limit("WORKER_CONCURRENCY", 2));
 const shutdown = new AbortController();
+// Plain status lines for the host's log. Never URLs, keys or run content.
+const log = (line: string) => console.log(line);
 for (const signal of ["SIGINT", "SIGTERM"])
-  process.on(signal, () => shutdown.abort());
+  process.on(signal, () => {
+    if (!shutdown.signal.aborted) log("Stopping: finishing work in progress.");
+    shutdown.abort();
+  });
 
+log(`Worker started: scope ${scope}, up to ${width} model calls at once.`);
 Promise.all([
   runImporter(conn, shutdown.signal),
   runWorker(conn, {
@@ -24,5 +30,9 @@ Promise.all([
     scope,
     signal: shutdown.signal,
     listenUrl: process.env.WORKER_LISTEN_URL,
+    log,
   }),
-]).finally(() => conn.$client.end());
+]).finally(() => {
+  log("Worker stopped.");
+  return conn.$client.end();
+});
