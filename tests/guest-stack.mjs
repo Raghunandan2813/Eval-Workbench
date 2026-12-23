@@ -1,0 +1,696 @@
+// The free try without an account, end to end: the landing page, a
+// visitor's upload, grading, compare and export, the pages a visitor can't
+// open, moving the free dataset into an account at sign-in, expiry and the
+// limits. Two web processes run behind the proxy with the local database
+// and the Auth stand-in, so every query sends postgres.js's typed
+// parameters, as in production; tests/guests.test.ts runs the same SQL on
+// PGlite. Then a browser takes the same journey. Nothing leaves this
+// computer. Usage: node tests/guest-stack.mjs [folder for screenshots]
+import assert from "node:assert/strict";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { performance } from "node:perf_hooks";
+import { setTimeout as wait } from "node:timers/promises";
+import { chromium } from "@playwright/test";
+import { address, fixturePassword, withLocalStack } from "./local-stack.mjs";
+import { end, field, formFields } from "./form-client.mjs";
+
+const shots = process.argv[2] || join(tmpdir(), "guest-stack-shots");
+const boundary = end.slice(2, -4);
+const sample = readFileSync("public/sample-outputs.csv", "utf8");
+const newToken = () => randomBytes(32).toString("base64url");
+// As src/lib/guest.ts names a cookie's owner.
+const ownerOf = (token) =>
+  "guest:" + createHash("sha256").update(token).digest("hex").slice(0, 32);
+// A CSV with n rows, one cell per header column.
+const csv = (n, header = "question,expected,output") =>
+  [
+    header,
+    ...Array.from({ length: n }, (_, i) =>
+      header
+        .split(",")
+        .map((_, k) => (k ? "a" : "q") + i)
+        .join(","),
+    ),
+  ].join("\n") + "\n";
+
+function upload(name, filename, content, type = "text/csv") {
+  return (
+    "--" +
+    boundary +
+    `\r\nContent-Disposition: form-data; name="${name}"; filename="${filename}"\r\nContent-Type: ${type}\r\n\r\n` +
+    content +
+    "\r\n"
+  );
+}
+async function request(path, { cookie, body } = {}) {
+  const started = performance.now();
+  const res = await fetch(address + path, {
+    method: body ? "POST" : "GET",
+    redirect: "manual",
+    body,
+    headers: {
+      ...(cookie ? { cookie } : {}),
+      ...(body
+        ? {
+            origin: address,
+            "content-type": "multipart/form-data; boundary=" + boundary,
+          }
+        : {}),
+    },
+  });
+  // React separates neighbouring pieces of text with empty comments.
+  const html = (await res.text()).replaceAll("<!-- -->", "");
+  return {
+    status: res.status,
+    location: res.headers.get("location") ?? "",
+    cookies: res.headers.getSetCookie(),
+    type: res.headers.get("content-type") ?? "",
+    html,
+    ms: performance.now() - started,
+  };
+}
+const guestCookie = (res) => res.cookies.find((c) => c.startsWith("ew-guest="));
+const tokenOf = (res) => /^ew-guest=([^;]*)/.exec(guestCookie(res) ?? "")?.[1];
+const cleared = (res) =>
+  /^ew-guest=;|^ew-guest=[^;]*;.*(Max-Age=0|Expires=Thu, 01 Jan 1970)/i.test(
+    guestCookie(res) ?? "",
+  );
+// The try form's fields, fresh from the landing page: a new submission ID
+// each time, like a newly opened page.
+async function tryForm() {
+  return formFields("/", "file");
+}
+async function tryUpload(
+  content,
+  { cookie, filename = "data.csv", fields } = {},
+) {
+  const hidden = fields ?? (await tryForm());
+  const body = hidden + upload("file", filename, content) + end;
+  return { res: await request("/", { cookie, body }), hidden };
+}
+const landing = (html) =>
+  html.includes("Test your AI app&#x27;s answers") &&
+  html.includes("Try it without an account") &&
+  html.includes('name="file"') &&
+  html.includes('id="sign-in"') &&
+  html.includes('name="password"');
+const signInPage = (html) =>
+  html.includes("<h1>Sign in</h1>") && html.includes('name="password"');
+const guestPage = (html) =>
+  html.includes("Free try") &&
+  html.includes('class="guest-note"') &&
+  !html.includes("Sign out");
+const menu = (html) =>
+  [...html.matchAll(/<span class="nav-label">([^<]+)<\/span>/g)].map(
+    (m) => m[1],
+  );
+const timings = {};
+function time(name, ms) {
+  (timings[name] ??= []).push(ms);
+}
+function summary() {
+  const out = {};
+  for (const [name, list] of Object.entries(timings)) {
+    const sorted = [...list].sort((a, b) => a - b);
+    const at = (p) => Math.round(sorted[Math.ceil(p * sorted.length) - 1]);
+    out[name] = { n: sorted.length, p50: at(0.5), p95: at(0.95) };
+  }
+  return out;
+}
+
+async function exercise({ sql }) {
+  const resetLimits = () =>
+    sql`delete from usage_limits where "key" like 'auth:guest-%'`;
+  // Expired free data from before this deploy, inserted directly: the first
+  // landing page view in each process deletes it after answering.
+  const stale = newToken();
+  const staleOwner = ownerOf(stale);
+  await sql`insert into datasets (id, owner_id, name, created_at, columns)
+    values ('d-stale', ${staleOwner}, 'Stale', now() - interval '25 hours',
+      ${sql.json({ inputs: ["q"], answers: ["e"], outputs: ["o"] })})`;
+  await sql`insert into cases (id, dataset_id, input, expected, position)
+    values ('d-stale:0', 'd-stale', 'Q', 'A', 0)`;
+  await sql`insert into case_extras (case_id, data)
+    values ('d-stale:0', ${sql.json({ inputs: [], answers: ["A"], outputs: ["A"] })})`;
+  await sql`insert into runs (id, dataset_id, owner_id, model, grader, prompt, status)
+    values ('r-stale', 'd-stale', ${staleOwner}, 'uploaded:o', 'exact', '{}', 'completed')`;
+  await sql`insert into results (id, run_id, case_id, output, passed, latency_ms, tokens_in, tokens_out)
+    values ('r-stale:0', 'r-stale', 'd-stale:0', 'A', true, 0, 0, 0)`;
+
+  // 1. Signed out, the home page is the landing page, with the free try
+  // and the sign-in form. An expired cookie shows it too.
+  for (let i = 0; i < 6; i++) {
+    const home = await request("/", { cookie: "ew-guest=" + stale });
+    assert.equal(home.status, 200);
+    assert.ok(landing(home.html), "Landing page missing");
+    assert.ok(!home.html.includes("stat-tile"));
+    time("landing", home.ms);
+  }
+  let swept = false;
+  for (let i = 0; i < 40 && !swept; i++, await wait(100))
+    swept = !(await sql`select 1 from datasets where id = 'd-stale'`).length;
+  assert.ok(swept, "The sweep didn't delete the expired dataset");
+  for (const table of ["runs", "results", "cases"])
+    assert.equal(
+      (
+        await sql`select count(*)::int as n from ${sql(table)} where id like '%stale%'`
+      )[0].n,
+      0,
+      table,
+    );
+  for (const [path, text] of [
+    ["/?auth=failed", "Google sign-in did not finish"],
+    ["/?auth=cancelled", "Google sign-in was cancelled"],
+  ]) {
+    const page = await request(path);
+    assert.ok(landing(page.html) && page.html.includes(text), path);
+  }
+  // Other pages ask a visitor to sign in, as before.
+  for (const path of [
+    "/datasets",
+    "/runs",
+    "/compare",
+    "/connections",
+    "/ci",
+  ]) {
+    const page = await request(path);
+    assert.equal(page.status, 200, path);
+    assert.ok(signInPage(page.html) && !landing(page.html), path);
+  }
+  const signIn = await request("/sign-in");
+  assert.ok(signIn.status === 200 && signInPage(signIn.html));
+  const signedIn = await request("/sign-in", {
+    cookie: "ew-session=fixture-3",
+  });
+  assert.ok(
+    [303, 307].includes(signedIn.status) && signedIn.location.endsWith("/"),
+  );
+  // An account's home page is unchanged.
+  const account = await request("/", { cookie: "ew-session=fixture-3" });
+  assert.ok(
+    account.html.includes("stat-tile") && account.html.includes("Sign out"),
+  );
+  assert.ok(!account.html.includes("guest-note") && !landing(account.html));
+
+  // 2. Refusals, before anything is saved or counted.
+  const before = (await sql`select count(*)::int as n from datasets`)[0].n;
+  const refusals = [
+    [csv(201), "data.csv", "The free try takes up to 200 rows"],
+    [
+      csv(3, "question,expected"),
+      "data.csv",
+      "Mark the column with your app&#x27;s answers as Output",
+    ],
+    [
+      '[{"input":"q","expected":"a"}]',
+      "data.json",
+      "Choose a CSV file up to 1 MiB.",
+    ],
+    [
+      "q,e,output\n" + "x,y,z\n".repeat(180_000),
+      "data.csv",
+      "Choose a CSV file up to 1 MiB.",
+    ],
+    ["", "data.csv", ""],
+  ];
+  for (const [content, filename, message] of refusals) {
+    const { res } = await tryUpload(content, { filename });
+    assert.equal(res.status, 200, filename + " " + message);
+    assert.ok(!guestCookie(res), "A refused upload set a cookie");
+    if (message) assert.ok(res.html.includes(message), message);
+  }
+  const noNonce = await request("/", {
+    body:
+      (await tryForm()).replace(
+        /name="submission"\r\n\r\n[^\r]*/,
+        'name="submission"\r\n\r\nnot-a-uuid',
+      ) +
+      upload("file", "data.csv", sample) +
+      end,
+  });
+  assert.ok(noNonce.html.includes("Refresh the page before uploading."));
+  assert.equal(
+    (await sql`select count(*)::int as n from datasets`)[0].n,
+    before,
+  );
+  assert.equal(
+    (
+      await sql`select count(*)::int as n from usage_limits where "key" like 'auth:guest-%' and used > 0`
+    )[0].n,
+    0,
+  );
+  // A signed-in person's old landing page uses the account's upload.
+  const fromAccount = await tryUpload(sample, {
+    cookie: "ew-session=fixture-3",
+  });
+  assert.equal(fromAccount.res.status, 303);
+  assert.ok(fromAccount.res.location.endsWith("/datasets/new"));
+
+  // 3. The free try: upload, then the dataset page offers grading only.
+  const { res: first, hidden } = await tryUpload(sample);
+  assert.equal(first.status, 303);
+  const datasetPath = new URL(first.location, address).pathname;
+  assert.match(datasetPath, /^\/datasets\/d-[0-9a-f-]{36}$/);
+  const datasetId = datasetPath.split("/")[2];
+  const cookieLine = guestCookie(first);
+  assert.ok(cookieLine, "No guest cookie");
+  assert.match(cookieLine, /; HttpOnly/i);
+  assert.match(cookieLine, /; SameSite=lax/i);
+  assert.match(cookieLine, /; Path=\//i);
+  assert.match(cookieLine, /; Max-Age=86400/i);
+  const token = tokenOf(first);
+  assert.match(token, /^[A-Za-z0-9_-]{43}$/);
+  const guest = "ew-guest=" + token;
+  const owner = ownerOf(token);
+  const [saved] =
+    await sql`select owner_id, name, columns from datasets where id = ${datasetId}`;
+  assert.deepEqual(
+    { ...saved },
+    {
+      owner_id: owner,
+      name: "data",
+      columns: {
+        inputs: ["question", "context"],
+        answers: ["expected", "expected_2"],
+        outputs: ["output_v1", "output_v2"],
+      },
+    },
+  );
+  // The token itself is stored nowhere.
+  assert.equal(
+    (
+      await sql`select count(*)::int as n from datasets where owner_id like ${"%" + token + "%"}`
+    )[0].n,
+    0,
+  );
+  // A retry of the same upload opens the same dataset, without a second
+  // dataset or try.
+  const retry = await tryUpload(sample, { cookie: guest, fields: hidden });
+  assert.equal(retry.res.status, 303);
+  assert.equal(new URL(retry.res.location, address).pathname, datasetPath);
+  assert.equal(
+    (
+      await sql`select count(*)::int as n from datasets where owner_id = ${owner}`
+    )[0].n,
+    1,
+  );
+  const page = await request(datasetPath, { cookie: guest });
+  assert.equal(page.status, 200);
+  assert.ok(guestPage(page.html), "Guest note missing");
+  assert.ok(page.html.includes("Grade uploaded outputs"));
+  assert.ok(
+    page.html.includes("data and its results are deleted in 24 hours."),
+  );
+  assert.ok(!page.html.includes('href="/runs/new'), "New run shown to a guest");
+  assert.ok(
+    !page.html.includes('href="/datasets/new"'),
+    "New dataset shown to a guest",
+  );
+  assert.deepEqual(menu(page.html), [
+    "Overview",
+    "Datasets",
+    "Runs",
+    "Compare",
+  ]);
+  time("guest dataset", page.ms);
+
+  // Grade both output columns: two runs and the compare page.
+  const gradeFields =
+    (await formFields(datasetPath, "grader", guest)) +
+    field("output", "0") +
+    field("output", "1") +
+    field("grader", "exact") +
+    end;
+  const graded = await request(datasetPath, {
+    cookie: guest,
+    body: gradeFields,
+  });
+  assert.equal(graded.status, 303, graded.html.slice(0, 300));
+  const compare = new URL(graded.location, address);
+  assert.equal(compare.pathname, "/compare");
+  const [a, b] = [compare.searchParams.get("a"), compare.searchParams.get("b")];
+  const runs =
+    await sql`select id, owner_id, status from runs where dataset_id = ${datasetId} order by id`;
+  assert.deepEqual(runs.map((r) => r.id).sort(), [a, b].sort());
+  assert.ok(
+    runs.every((r) => r.owner_id === owner && r.status === "completed"),
+  );
+  const compared = await request(compare.pathname + compare.search, {
+    cookie: guest,
+  });
+  assert.ok(compared.status === 200 && guestPage(compared.html));
+  assert.ok(
+    compared.html.includes("output_v1") && compared.html.includes("output_v2"),
+  );
+  const overview = await request("/", { cookie: guest });
+  assert.ok(guestPage(overview.html) && overview.html.includes("stat-tile"));
+  assert.ok(overview.html.includes("Needs a private account"));
+  assert.ok(!overview.html.includes('href="/connections/new"'));
+  time("guest overview", overview.ms);
+  const runList = await request("/runs", { cookie: guest });
+  assert.ok(
+    runList.html.includes("/runs/" + a) && runList.html.includes("/runs/" + b),
+  );
+  const run = await request("/runs/" + a, { cookie: guest });
+  assert.ok(run.status === 200 && run.html.includes("Export CSV"));
+  const exported = await request("/api/runs/" + a + "/export", {
+    cookie: guest,
+  });
+  assert.equal(exported.status, 200);
+  assert.match(exported.type, /^text\/csv/);
+  assert.ok(exported.html.includes("What is the capital of France?"));
+  // Pages a free try doesn't include ask the visitor to sign in.
+  for (const path of ["/connections", "/keys", "/ci", "/connections/new"]) {
+    const other = await request(path, { cookie: guest });
+    assert.ok(signInPage(other.html) && !other.html.includes(datasetId), path);
+  }
+  for (const path of ["/datasets/new", "/runs/new"])
+    assert.equal((await request(path, { cookie: guest })).status, 404, path);
+  // Nobody else can open the visitor's rows.
+  const strangers = [
+    "",
+    "ew-session=fixture-2",
+    "ew-guest=" + newToken(),
+    "ew-guest=" + token.slice(1),
+  ];
+  for (const cookie of strangers) {
+    const other = await request(datasetPath, { cookie });
+    assert.ok(!other.html.includes("Grade uploaded outputs"), cookie);
+    assert.ok(!other.html.includes("What is the capital of France?"), cookie);
+    const download = await request("/api/runs/" + a + "/export", { cookie });
+    assert.ok([401, 404].includes(download.status), cookie);
+  }
+  // A second upload with the cookie is refused, and nothing is saved.
+  const second = await tryUpload(csv(3), { cookie: guest });
+  assert.equal(second.res.status, 200);
+  assert.ok(!guestCookie(second.res));
+  assert.equal(
+    (
+      await sql`select count(*)::int as n from datasets where owner_id like 'guest:%'`
+    )[0].n,
+    1,
+  );
+
+  // 4. Signing in moves the free dataset and its runs into the account and
+  // clears the cookie.
+  const login =
+    (await formFields("/sign-in", "email")) +
+    field("email", "user-1@example.invalid") +
+    field("password", fixturePassword(1)) +
+    end;
+  const moved = await request("/sign-in", { cookie: guest, body: login });
+  assert.equal(moved.status, 303);
+  assert.ok(moved.cookies.some((c) => c.startsWith("ew-session=fixture-1")));
+  assert.ok(cleared(moved), "The guest cookie wasn't cleared");
+  assert.deepEqual(
+    (await sql`select owner_id from datasets where id = ${datasetId}`).map(
+      (r) => r.owner_id,
+    ),
+    ["user-1"],
+  );
+  assert.deepEqual(
+    [
+      ...new Set(
+        (
+          await sql`select owner_id from runs where dataset_id = ${datasetId}`
+        ).map((r) => r.owner_id),
+      ),
+    ],
+    ["user-1"],
+  );
+  const mine = await request("/datasets", { cookie: "ew-session=fixture-1" });
+  assert.ok(mine.html.includes(datasetId) && !mine.html.includes("guest-note"));
+  const mineRun = await request("/runs/" + a, {
+    cookie: "ew-session=fixture-1",
+  });
+  assert.ok(mineRun.status === 200 && mineRun.html.includes("Export CSV"));
+  // The old cookie opens nothing now.
+  const after = await request(datasetPath, { cookie: guest });
+  assert.ok(
+    signInPage(after.html) && !after.html.includes("What is the capital"),
+  );
+  assert.ok(landing((await request("/", { cookie: guest })).html));
+
+  // Continue with Google does the same, from the callback route.
+  await resetLimits();
+  const { res: viaGoogle } = await tryUpload(sample);
+  const googleGuest = "ew-guest=" + tokenOf(viaGoogle);
+  const googleSet = new URL(viaGoogle.location, address).pathname.split("/")[2];
+  const start = await request("/sign-in", {
+    cookie: googleGuest,
+    body:
+      (await formFields("/sign-in", "provider")) +
+      field("provider", "google") +
+      end,
+  });
+  assert.equal(start.status, 303);
+  assert.ok(start.location.includes("/auth/v1/authorize?provider=google"));
+  const pkce = start.cookies
+    .find((c) => c.startsWith("ew-pkce-google="))
+    ?.split(";")[0];
+  assert.ok(pkce, "No PKCE cookie");
+  const consent = await fetch(start.location, {
+    redirect: "manual",
+    headers: { "x-fixture-google": "9" },
+  });
+  const back = consent.headers.get("location") ?? "";
+  assert.ok(back.startsWith(address + "/auth/callback?"), back);
+  const callback = await request(
+    new URL(back).pathname + new URL(back).search,
+    {
+      cookie: googleGuest + "; " + pkce,
+    },
+  );
+  assert.ok([303, 307].includes(callback.status), String(callback.status));
+  assert.ok(callback.cookies.some((c) => c.startsWith("ew-session=")));
+  assert.ok(cleared(callback), "Google sign-in left the guest cookie");
+  assert.deepEqual(
+    (await sql`select owner_id from datasets where id = ${googleSet}`).map(
+      (r) => r.owner_id,
+    ),
+    ["google-9"],
+  );
+
+  // 5. An expired free dataset is hidden at once, before it's deleted, and
+  // signing in with its cookie moves nothing.
+  await resetLimits();
+  const { res: late } = await tryUpload(sample);
+  const lateCookie = "ew-guest=" + tokenOf(late);
+  const lateId = new URL(late.location, address).pathname.split("/")[2];
+  await sql`update datasets set created_at = now() - interval '24 hours 1 second' where id = ${lateId}`;
+  assert.ok(landing((await request("/", { cookie: lateCookie })).html));
+  assert.ok(
+    signInPage(
+      (await request("/datasets/" + lateId, { cookie: lateCookie })).html,
+    ),
+  );
+  const loginTwo =
+    (await formFields("/sign-in", "email")) +
+    field("email", "user-2@example.invalid") +
+    field("password", fixturePassword(2)) +
+    end;
+  const lateSignIn = await request("/sign-in", {
+    cookie: lateCookie,
+    body: loginTwo,
+  });
+  assert.ok(lateSignIn.status === 303 && cleared(lateSignIn));
+  // Still the visitor's, or already deleted by a sweep: never the account's.
+  const lateRows =
+    await sql`select owner_id from datasets where id = ${lateId}`;
+  assert.ok(lateRows.every((r) => r.owner_id === ownerOf(tokenOf(late))));
+  assert.ok(
+    !(
+      await request("/datasets", { cookie: "ew-session=fixture-2" })
+    ).html.includes(lateId),
+  );
+
+  // 6. The limits: five free datasets a day per network, then the site's.
+  await resetLimits();
+  for (let i = 0; i < 5; i++) {
+    const { res } = await tryUpload(sample);
+    assert.equal(res.status, 303, "Upload " + (i + 1));
+  }
+  const sixth = await tryUpload(sample);
+  assert.equal(sixth.res.status, 200);
+  assert.ok(!guestCookie(sixth.res));
+  assert.ok(
+    sixth.res.html.includes("This network has used today&#x27;s free tries."),
+  );
+  // The site's limit, with the network's counter cleared.
+  await sql`delete from usage_limits where "key" like 'auth:guest-client:%'`;
+  const filled = await sql`update usage_limits set used = 500
+    where "key" like 'auth:guest-site:%' returning "key"`;
+  assert.equal(filled.length, 1);
+  const full = await tryUpload(sample);
+  assert.ok(full.res.html.includes("Today&#x27;s free tries are used up."));
+  await resetLimits();
+  return { owner, datasetId, runs: [a, b], cookie: guest };
+}
+
+// The same journey in a browser, with screenshots of the landing page and
+// a visitor's pages on a wide screen and a phone.
+// Nothing is wider than the screen, and the top bar's buttons stay on one
+// line.
+async function fits(page, label) {
+  const wide = await page.evaluate(
+    () => document.documentElement.scrollWidth - innerWidth,
+  );
+  assert.ok(wide <= 0, label + " overflows by " + wide + "px");
+  for (const button of await page.locator(".topbar .btn:visible").all()) {
+    const box = await button.boundingBox();
+    assert.ok(box && box.height <= 44, label + ": a top bar button wraps");
+  }
+}
+
+async function browse({ sql }) {
+  mkdirSync(shots, { recursive: true });
+  const browser = await chromium.launch();
+  const errors = [];
+  try {
+    for (const [label, viewport, mobile] of [
+      ["desktop", { width: 1280, height: 900 }, false],
+      ["phone", { width: 360, height: 780 }, true],
+      ["small", { width: 320, height: 640 }, true],
+    ]) {
+      const context = await browser.newContext({
+        viewport,
+        isMobile: mobile,
+        hasTouch: mobile,
+        deviceScaleFactor: mobile ? 2 : 1,
+      });
+      const page = await context.newPage();
+      page.on("pageerror", (e) => errors.push(label + ": " + e.message));
+      page.on("console", (m) => {
+        if (m.type() === "error") errors.push(label + ": " + m.text());
+      });
+      await page.goto(address + "/");
+      await page
+        .getByRole("heading", { name: "Test your AI app's answers" })
+        .waitFor();
+      await fits(page, label + " landing");
+      await page.screenshot({
+        path: join(shots, label + "-landing.png"),
+        fullPage: true,
+      });
+      // The smallest phone: the landing page and its top bar only.
+      if (label === "small") {
+        await context.close();
+        continue;
+      }
+      // A second tab keeps the landing page, to try a second upload later.
+      const other = await context.newPage();
+      await other.goto(address + "/");
+      // A wrong file is refused before uploading.
+      const input = page.locator('input[name="file"]');
+      await input.setInputFiles({
+        name: "notes.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("hi"),
+      });
+      await page.getByText("Choose a CSV file up to 1 MiB.").waitFor();
+      assert.ok(
+        await page
+          .getByRole("button", { name: "Upload and continue" })
+          .isDisabled(),
+      );
+      await input.setInputFiles({
+        name: "my answers.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from(sample),
+      });
+      await page.locator(".try-form fieldset.columns").waitFor();
+      await page.getByRole("button", { name: "Upload and continue" }).click();
+      await page.waitForURL(/\/datasets\/d-/);
+      await page.getByText("Grade uploaded outputs").waitFor();
+      await page
+        .getByText("my answers and its results are deleted in")
+        .waitFor();
+      const cookies = await context.cookies();
+      assert.ok(
+        cookies.some((c) => c.name === "ew-guest" && c.httpOnly),
+        "Browser kept no guest cookie",
+      );
+      await fits(page, label + " guest dataset");
+      await page.screenshot({
+        path: join(shots, label + "-guest-dataset.png"),
+        fullPage: true,
+      });
+      await page.getByRole("button", { name: "Grade now" }).click();
+      await page.waitForURL(/\/compare\?a=/);
+      await page.screenshot({
+        path: join(shots, label + "-guest-compare.png"),
+        fullPage: true,
+      });
+      await page.goto(address + "/");
+      await page.locator(".stat-tile").first().waitFor();
+      await fits(page, label + " guest overview");
+      // The pass rate chart shows all of itself, axis included.
+      const chart = await page
+        .locator(".plot-scroll")
+        .evaluate((el) => el.scrollWidth - el.clientWidth);
+      assert.ok(chart <= 0, label + ": the chart scrolls by " + chart + "px");
+      await page.screenshot({
+        path: join(shots, label + "-guest-overview.png"),
+        fullPage: true,
+      });
+      // The tab opened before the upload says a second one needs an account.
+      await other.locator('input[name="file"]').setInputFiles({
+        name: "more.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from(sample),
+      });
+      await other.getByRole("button", { name: "Upload and continue" }).click();
+      await other.getByText("You already have a free dataset.").waitFor();
+      // Signing in from the guest page moves the dataset into the account.
+      const n = mobile ? 2 : 1;
+      await page.goto(address + "/sign-in");
+      await page.getByLabel("Email").fill(`user-${n}@example.invalid`);
+      await page
+        .getByLabel("Password", { exact: true })
+        .fill(fixturePassword(n));
+      await page.getByRole("button", { name: "Sign in", exact: true }).click();
+      await page.waitForURL(address + "/");
+      await page.getByRole("button", { name: "Sign out" }).waitFor();
+      assert.ok(!(await context.cookies()).some((c) => c.name === "ew-guest"));
+      await page.goto(address + "/datasets");
+      await page.getByText("my answers").first().waitFor();
+      // The same dataset in the account, to compare with the free try's.
+      await page.getByText("my answers").first().click();
+      await page.getByText("Grade uploaded outputs").waitFor();
+      assert.equal(await page.locator(".guest-note").count(), 0);
+      await fits(page, label + " account dataset");
+      await page.screenshot({
+        path: join(shots, label + "-account-dataset.png"),
+        fullPage: true,
+      });
+      await context.close();
+      await sql`delete from usage_limits where "key" like 'auth:guest-%'`;
+    }
+  } finally {
+    await browser.close();
+  }
+  assert.deepEqual(errors, []);
+}
+
+await withLocalStack(3, async (stack) => {
+  const result = await exercise(stack);
+  await browse(stack);
+  const left = await stack.sql`select owner_id, count(*)::int as n from datasets
+    where owner_id like 'guest:%' group by owner_id`;
+  console.log(
+    JSON.stringify(
+      {
+        ok: true,
+        moved: { dataset: result.datasetId, runs: result.runs.length },
+        guestDatasetsLeft: left.length,
+        timingsMs: summary(),
+        screenshots: shots,
+      },
+      null,
+      2,
+    ),
+  );
+});

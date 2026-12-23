@@ -1,7 +1,7 @@
 "use server";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { requiredAccount } from "@/lib/auth";
+import { requiredViewer } from "@/lib/auth";
 import { dailyQuota, db, saveInstantRuns, tableRows } from "@/lib/db/store";
 import { gradeRows, GradeProblem, type GradeOptions } from "@/lib/graders";
 import { instantGraderKinds, uploadedPrefix } from "@/lib/eval";
@@ -28,9 +28,10 @@ const settings = z.object({
 });
 
 // Grade uploaded output columns right away: no model, key or worker.
-// Each chosen column becomes one completed run.
+// Each chosen column becomes one completed run. A visitor's free try
+// grades its own dataset too, within the guest's daily allowance.
 export async function gradeOutputs(_: string, form: FormData) {
-  const { id: owner, access } = await requiredAccount();
+  const { id: owner, access } = await requiredViewer();
   if (access.role !== "member" || access.runs === 0)
     return "This account cannot start runs.";
   const nonce = z.uuid().safeParse(form.get("submission"));

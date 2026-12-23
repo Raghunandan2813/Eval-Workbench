@@ -16,5 +16,13 @@ export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 export const CASE_RANGE = "1–" + MAX_CASES.toLocaleString("en-US");
 export const FILE_LIMIT = "4 MiB";
 export const DEFAULT_DAILY_CASES = 10_000;
+// The free try without an account; lib/guest.ts explains it. A free
+// dataset and its results are deleted GUEST_HOURS after the upload, and
+// can be graded GUEST_RUNS times a day.
+export const GUEST_HOURS = 24;
+export const GUEST_MAX_ROWS = 200;
+export const GUEST_MAX_BYTES = 1024 * 1024;
+export const GUEST_FILE_LIMIT = "1 MiB";
+export const GUEST_RUNS = 10;
 export const DEFAULT_RPM = 8;
 export const MAX_PARALLEL = 32;

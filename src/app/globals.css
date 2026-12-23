@@ -837,7 +837,8 @@ button[aria-busy="true"] {
   max-width: 440px;
   margin-inline: auto;
 }
-.auth form {
+/* The sign-in form on a page of its own or as the landing page's panel. */
+:is(.auth, .auth-panel) form {
   display: contents;
 }
 .auth-heading p,
@@ -852,10 +853,10 @@ button[aria-busy="true"] {
 }
 .password-label a,
 .auth-switch a,
-.auth p a {
+:is(.auth, .auth-panel) p a {
   font-size: 13px;
 }
-.auth .accent:hover {
+:is(.auth, .auth-panel) .accent:hover {
   text-decoration: underline;
 }
 .auth-switch {
@@ -919,6 +920,118 @@ button[aria-busy="true"] {
 .google svg {
   width: 18px;
   height: 18px;
+}
+/* The landing page: what the site does, the free try beside the sign-in
+   form, side by side on a wide screen and one above the other on a phone. */
+.landing-bar {
+  padding-left: 16px;
+}
+.landing-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.landing-actions .btn {
+  white-space: nowrap;
+}
+.landing-intro {
+  max-width: 720px;
+  margin-bottom: 24px;
+}
+.landing-intro h1 {
+  font-size: 32px;
+  line-height: 1.25;
+}
+.landing-intro p {
+  margin-top: 10px;
+  font-size: 16px;
+}
+.landing-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 24px;
+}
+.landing-grid .try {
+  flex: 3 1 420px;
+  min-width: 0;
+  padding: 24px;
+}
+.landing-grid .auth-panel {
+  flex: 2 1 340px;
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+}
+:is(.try, .auth-panel) h2 {
+  margin: 0;
+}
+.try h2 + p {
+  margin-top: 5px;
+}
+.try-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin-top: 18px;
+}
+.feature-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 16px;
+}
+.feature-list li {
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.feature-list b {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-weight: 600;
+}
+/* Level with the first line when a name wraps. */
+.feature-list svg {
+  margin-top: 1px;
+  color: var(--primary);
+}
+.feature-list p {
+  margin-top: 6px;
+}
+.landing-footer {
+  margin-top: 32px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line-soft);
+}
+/* A free try's pages say how long its dataset is kept. */
+.guest-note {
+  margin-bottom: 20px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: var(--select);
+  overflow-wrap: anywhere;
+}
+.guest-note p {
+  color: var(--select-ink);
+}
+.guest-note :is(b, a) {
+  color: var(--ink);
+  font-weight: 600;
+}
+.guest-note a {
+  text-decoration: underline;
+}
+@media (max-width: 480px) {
+  /* A phone's top bar keeps one action: the page under it offers the
+     other (the landing page's sign-in form, a free try's note). */
+  .phone-hidden {
+    display: none;
+  }
+  .landing-intro h1 {
+    font-size: 26px;
+  }
 }
 /* V1.2 multi-column uploads and instant grading */
 .columns {
@@ -1380,8 +1493,8 @@ th small {
 }
 /* Pass rate by run: 20px bars on a 0–100% scale of 180px, with 24px above
    for the number on a full bar. Grid lines sit at 100, 75, 50 and 25%. On
-   a very narrow screen the chart scrolls sideways, and starts at its right
-   end, where the newest runs are. */
+   a screen under 352px wide the chart scrolls sideways, and starts at its
+   right end, where the newest runs are; a 360px phone shows all of it. */
 .plot-scroll {
   margin-top: 16px;
   overflow-x: auto;
@@ -1390,7 +1503,7 @@ th small {
 .plot {
   display: flex;
   gap: 8px;
-  min-width: 300px;
+  min-width: 270px;
   direction: ltr;
 }
 .plot-y {

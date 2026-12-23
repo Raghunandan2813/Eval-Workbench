@@ -37,6 +37,16 @@ export function csvHeader(text: string): string[] | null {
   return Array.isArray(data[0]) ? data[0].map((name) => name.trim()) : null;
 }
 
+// How many records a CSV has, header included, counting no further than
+// `max`. The same parser settings as an upload, so a quoted cell with line
+// breaks is one record. Checks a row limit before the full parse.
+export function csvRecords(text: string, max: number) {
+  return Papa.parse<string[]>(text.replace(/^\uFEFF/, ""), {
+    preview: max,
+    skipEmptyLines: "greedy",
+  }).data.length;
+}
+
 // Roles chosen in the upload form. They must describe this exact header.
 const roleList = z.array(z.enum(columnRoles)).max(MAX_FILE_COLUMNS);
 function chosenRoles(value: unknown, width: number): ColumnRole[] | null {

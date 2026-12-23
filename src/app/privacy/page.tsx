@@ -16,7 +16,7 @@ export default function Privacy() {
       </Link>
       <article className="panel mx-auto max-w-[720px] space-y-4 p-6 sm:p-8">
         <h1>Privacy policy</h1>
-        <p>Last updated 22 December 2026</p>
+        <p>Last updated 23 December 2026</p>
         <p>
           Eval Workbench lets you test AI prompts and models against your own
           datasets. This page explains what the site collects, why, and who it
@@ -44,18 +44,21 @@ export default function Privacy() {
           </li>
           <li>
             <b>Abuse protection.</b> We count sign-in, sign-up and
-            password-reset attempts. These counters keep a hash of the email or
-            IP address, never the address itself, and are deleted after their
-            time window ends. We also count uploads and runs per account to
-            apply daily limits.
+            password-reset attempts, and free tries without an account. These
+            counters keep a hash of the email or IP address, never the address
+            itself, and are deleted after their time window ends. We also count
+            uploads and runs per account to apply daily limits.
           </li>
         </ul>
 
         <h2>Cookies</h2>
         <p>
           We use only the cookies needed to sign you in, keep you signed in and
-          finish a password reset. Scripts on the page cannot read them. We do
-          not use analytics, advertising or tracking cookies.
+          finish a password reset. If you try the site without an account, one
+          more cookie keeps your free dataset yours for 24 hours: the dataset
+          and its results are then deleted, or move into your account if you
+          sign in. Scripts on the page cannot read these cookies. We do not use
+          analytics, advertising or tracking cookies.
         </p>
 
         <h2>Who we share it with</h2>
