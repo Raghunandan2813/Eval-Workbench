@@ -256,7 +256,9 @@ export function Landing({
           </div>
           <p className="flow-note">
             The free try grades answers you already have, up to {GUEST_MAX_ROWS}{" "}
-            rows. Models, chatbots and CI/CD need an account.
+            rows. Models, chatbots and CI/CD need an account.{" "}
+            <Link href="/guide">Read the guide</Link> for every step, with
+            examples.
           </p>
         </section>
         <div className="landing-grid reveal">
@@ -273,6 +275,9 @@ export function Landing({
           <Login google={google} notice={notice} embedded />
         </div>
         <footer className="landing-footer">
+          <Link className="accent" href="/guide">
+            Guide
+          </Link>
           <Link className="accent" href="/privacy">
             Privacy
           </Link>

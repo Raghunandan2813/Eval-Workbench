@@ -338,11 +338,13 @@ async function exercise({ sql }) {
     !page.html.includes('href="/datasets/new"'),
     "New dataset shown to a guest",
   );
+  // The Evaluate pages and the guide; Connect needs an account.
   assert.deepEqual(menu(page.html), [
     "Overview",
     "Datasets",
     "Runs",
     "Compare",
+    "Guide",
   ]);
   time("guest dataset", page.ms);
 
