@@ -134,6 +134,44 @@ test("a slow call releases spare capacity, and shutdown drains only claimed work
   assert.equal((await progress("a", "later", conn))?.status, "queued");
 });
 
+test("status lines report each database change once and never print secrets", async (t) => {
+  const { pg, conn } = await fixture();
+  t.after(() => pg.close());
+  const lines: string[] = [];
+  async function until(line: string) {
+    const deadline = Date.now() + 8000;
+    while (!lines.includes(line)) {
+      assert.ok(Date.now() < deadline, "missing: " + line);
+      await wait(15);
+    }
+  }
+  const controller = new AbortController();
+  const worker = runWorker(conn, {
+    width: 1,
+    signal: controller.signal,
+    listenUrl: "postgres://fixture:do-not-print@127.0.0.1:6543/postgres",
+    log: (line) => lines.push(line),
+  });
+  try {
+    await until("Connected to the database. Waiting for runs.");
+    // A missing table fails the scan the way a wrong database would.
+    await pg.exec("alter table runs rename to runs_hidden");
+    await until("Cannot read the run queue (42P01). Retrying every 5 seconds.");
+    await pg.exec("alter table runs_hidden rename to runs");
+    await until("Connected to the database again.");
+  } finally {
+    controller.abort();
+    await worker;
+  }
+  assert.deepEqual(lines, [
+    "Instant wake-up is off: WORKER_LISTEN_URL must use port 5432, not 6543.",
+    "Connected to the database. Waiting for runs.",
+    "Cannot read the run queue (42P01). Retrying every 5 seconds.",
+    "Connected to the database again.",
+  ]);
+  assert.doesNotMatch(lines.join("\n"), /do-not-print|fixture|select/i);
+});
+
 test("admission rejects an incompatible final row before reserving any allowance", async (t) => {
   const { pg, conn } = await fixture();
   t.after(() => pg.close());
