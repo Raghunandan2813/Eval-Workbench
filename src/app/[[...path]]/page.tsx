@@ -10,6 +10,7 @@ import {
   ArrowRight,
   BookOpen,
   ChevronRight,
+  ClipboardCheck,
   Plus,
   Play,
   Database,
@@ -103,6 +104,7 @@ import {
 import { rowReason, type RowState } from "@/lib/why";
 import { Upload, NewRun, RunProgress, GradeOutputs } from "../forms";
 import { RowDialogs } from "../row-dialogs";
+import { Tasks } from "../tasks";
 import {
   LatencyChart,
   PassRateChart,
@@ -111,8 +113,8 @@ import {
 } from "../dashboard";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
-// The side menu: evaluation pages first, then the pages that connect
-// WorkBench to chatbots, providers and CI.
+// The side menu: evaluation pages first, then expert tasks, then the
+// pages that connect WorkBench to chatbots, providers and CI.
 const menu = [
   [
     "Evaluate",
@@ -123,6 +125,7 @@ const menu = [
       ["compare", "Compare", GitCompareArrows],
     ],
   ],
+  ["Write", [["tasks", "Tasks", ClipboardCheck]]],
   [
     "Connect",
     [
@@ -136,6 +139,8 @@ const menu = [
 ] as const;
 // The pages a visitor's free try opens: the Evaluate group of the menu.
 const guestPages = ["", "datasets", "runs", "compare"];
+// The menu groups it shows: no tasks or connections.
+const guestMenu = new Set(["Evaluate", "Help"]);
 // A chatbot run shows the connection name saved when it started.
 const model = (r: Run) =>
   runModelName(r) +
@@ -720,10 +725,14 @@ export default async function Page({
     saved?: string;
     status?: string;
     q?: string;
+    v?: string;
+    from?: string;
   }>;
 }) {
-  const [section = "", id, extra] = (await params).path || [];
-  if (extra) notFound();
+  const [section = "", id, extra, ...rest] = (await params).path || [];
+  // Only a task has a third part: /tasks/<id>/edit.
+  if (rest.length || (extra && !(section === "tasks" && extra === "edit")))
+    notFound();
   const q = await searchParams;
   const user = await account();
   // A visitor's free try, read only when no one is signed in. It opens the
@@ -1028,6 +1037,16 @@ export default async function Page({
     );
   }
   function content() {
+    if (section === "tasks")
+      return (
+        <Tasks
+          owner={owner}
+          member={!guest && access.role === "member"}
+          id={id}
+          extra={extra}
+          q={q}
+        />
+      );
     if (section === "connections") {
       const list = chatbots ?? [];
       if (!id)
@@ -1786,7 +1805,7 @@ export default async function Page({
           )}
         </>
       }
-      nav={(guest ? menu.filter(([group]) => group !== "Connect") : menu).map(
+      nav={(guest ? menu.filter(([group]) => guestMenu.has(group)) : menu).map(
         ([group, items]) => (
           <div key={group} role="group" aria-labelledby={"menu-" + group}>
             <p className="nav-group" id={"menu-" + group}>

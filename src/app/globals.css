@@ -146,6 +146,8 @@ svg {
   padding: 8px 16px 6px;
   color: var(--muted);
   font-size: 12px;
+  /* Whole pixels, so a scrolled menu can show its last link in full. */
+  line-height: 19px;
   font-weight: 500;
 }
 .sidenav a {
@@ -252,10 +254,10 @@ main {
     font-weight: 500;
   }
 }
-@media (min-width: 761px) and (max-height: 520px) {
+@media (min-width: 761px) and (max-height: 590px) {
   /* A short screen, such as a phone on its side: the menu scrolls with the
      page, so no link is ever out of reach. A closed menu's icons need about
-     500px under the top bar's top edge. */
+     570px under the top bar's top edge. */
   .sidenav {
     position: static;
     align-self: stretch;
@@ -2999,5 +3001,426 @@ th small {
   }
   .guide-terms dd {
     margin-bottom: 10px;
+  }
+}
+
+/* V2.0 expert tasks: the editor with its checks beside it, and a task's
+   page, where answers are graded in practice mode. */
+.task-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  align-items: start;
+  gap: 24px;
+}
+/* minmax(0, 1fr), as on the CI/CD page: a column never grows to fit its
+   widest table, so on a phone a wide table scrolls inside its box. */
+.task-form,
+.task-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  min-width: 0;
+}
+.task-main > section > h2:first-child {
+  margin-top: 8px;
+}
+.task-section,
+.task-practice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+  padding: 24px;
+}
+.task-section h2,
+.task-practice h2 {
+  margin: 0;
+}
+.task-section h2 small {
+  font-weight: 450;
+  letter-spacing: 0;
+}
+.task-section h3 {
+  margin-top: 6px;
+  font-weight: 600;
+}
+.task-section > small {
+  margin-top: -6px;
+}
+.task-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 14px 18px;
+}
+.task-row small {
+  display: block;
+  margin-top: 6px;
+  font-weight: 450;
+}
+.task-asks,
+.task-criteria {
+  display: grid;
+  gap: 10px;
+}
+.task-asks li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.task-asks input,
+.task-criteria textarea {
+  margin: 0;
+}
+.task-n {
+  flex: none;
+  min-width: 22px;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.task-criteria li {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 8px 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+}
+.task-criteria li > .task-n {
+  padding-top: 11px;
+}
+.task-criterion-fields {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+}
+.task-criterion-fields label {
+  flex: 1 1 120px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.task-criterion-fields select {
+  margin-top: 4px;
+  padding: 6px 10px;
+}
+.task-add {
+  justify-self: start;
+}
+.task-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.task-section summary {
+  margin: 0;
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 500;
+}
+.task-section details > :not(summary) {
+  margin-top: 10px;
+}
+.task-text {
+  max-height: 24rem;
+  overflow: auto;
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* Saving stays in reach at the bottom of the screen. */
+.task-savebar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px 14px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raised);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.35);
+}
+.task-savebar > span {
+  flex: 1 1 220px;
+  color: var(--soft);
+  font-size: 13px;
+}
+.task-savebar strong {
+  display: inline-block;
+  padding: 6px 12px;
+  border-radius: 8px;
+}
+.task-restore {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 14px 18px;
+  border-color: var(--warn-line);
+  background: var(--warn-bg);
+}
+.task-restore p {
+  flex: 1 1 260px;
+  color: var(--ink);
+  font-size: 14px;
+}
+/* The checks beside the editor follow the page as it scrolls. */
+.task-side {
+  position: sticky;
+  top: calc(var(--bar-h) + 16px);
+  max-height: calc(100dvh - var(--bar-h) - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-width: 0;
+}
+.task-checks {
+  padding: 20px;
+}
+.task-checks h2 {
+  margin: 0 0 2px;
+}
+.task-checks > ol {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+}
+.task-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.task-check small {
+  margin-left: auto;
+}
+.task-checks svg.good,
+.task-grades .good {
+  color: var(--good);
+}
+.task-checks svg.warn,
+.task-grades .warn {
+  color: var(--warn);
+}
+.task-checks svg.bad {
+  color: var(--bad);
+}
+.task-checks ul {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+  padding-left: 25px;
+  list-style: disc;
+  color: var(--soft);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.task-checks li.block::marker {
+  color: var(--bad);
+}
+.task-checks li.warn::marker {
+  color: var(--warn);
+}
+.task-checks .link {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--primary);
+  font-weight: 500;
+  text-align: left;
+}
+.task-checks .link:hover {
+  background: none;
+  color: var(--primary-hover);
+  text-decoration: underline;
+}
+.task-shares {
+  display: grid;
+  gap: 8px;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line-soft);
+}
+.task-shares h3 {
+  font-size: 13px;
+  font-weight: 600;
+}
+.task-share {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px 36px;
+  align-items: center;
+  gap: 10px;
+  color: var(--soft);
+  font-size: 13px;
+}
+.task-share small {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.task-share-bar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--track);
+}
+.task-share-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--series);
+}
+.task-share-bar[data-low] span {
+  background: var(--warn);
+}
+.task-steps {
+  display: grid;
+  gap: 18px;
+  padding-left: 22px;
+  list-style: decimal;
+}
+/* Each step keeps its number; the block inside it spaces the fields. */
+.task-steps > li::marker {
+  color: var(--soft);
+  font-weight: 600;
+}
+.task-steps > li > div {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.task-steps > li > div > button {
+  justify-self: start;
+}
+.task-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  min-width: 0;
+}
+.task-ticks .choice {
+  align-items: flex-start;
+}
+.task-ticks .choice input {
+  margin-top: 4px;
+}
+.task-ticks b {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.task-score {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line-soft);
+}
+.task-score output {
+  color: var(--soft);
+  font-size: 13px;
+}
+.task-score output b {
+  color: var(--ink);
+  font-size: 18px;
+  font-weight: 600;
+}
+.task-meta {
+  margin: -14px 0 20px;
+}
+.task-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.task-numbered {
+  display: grid;
+  gap: 4px;
+  padding-left: 22px;
+  list-style: decimal;
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+.task-grades td:first-child {
+  min-width: 160px;
+  overflow-wrap: anywhere;
+}
+.task-grades td small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  max-width: 360px;
+  margin-top: 2px;
+}
+.task-delete {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.task-delete .icon-button {
+  width: 36px;
+  height: 36px;
+}
+.task-delete .icon-button svg {
+  width: 18px;
+  height: 18px;
+}
+.task-rubric th:first-child,
+.task-rubric td:first-child {
+  width: 1%;
+  min-width: 0;
+  padding-right: 4px;
+}
+.task-rubric td:last-child {
+  white-space: nowrap;
+}
+/* On a phone the table scrolls sideways rather than squeeze the text. A
+   long link still wraps. */
+.task-rubric td:nth-child(2) {
+  min-width: 180px;
+  overflow-wrap: anywhere;
+}
+.task-list td:first-child a {
+  white-space: normal;
+}
+/* Keeps the hidden column names inside the scrolling tables, as on the
+   compare page, so a wide table never makes a phone page scroll sideways. */
+.task-list,
+.task-grades {
+  position: relative;
+}
+@media (max-width: 1150px) {
+  .task-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .task-side {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+}
+@media (max-width: 560px) {
+  .task-section,
+  .task-practice {
+    padding: 18px 16px;
+  }
+  .task-savebar {
+    bottom: 8px;
+    padding: 10px 12px;
   }
 }

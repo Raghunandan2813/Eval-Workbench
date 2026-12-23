@@ -51,6 +51,7 @@
     "test:ci": "node --import tsx tests/ci-api.mjs",
     "test:dashboard": "node tests/dashboard-stack.mjs",
     "test:guest": "node tests/guest-stack.mjs",
+    "test:tasks": "node --import tsx tests/tasks-stack.mjs",
     "demo:shots": "node --import tsx tests/demo-shots.mjs"
   },
   "devDependencies": {

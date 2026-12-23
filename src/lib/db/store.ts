@@ -258,7 +258,7 @@ export async function workspace(
   conn = db,
 ): Promise<WorkspaceView> {
   // These pages load their own data.
-  if (["keys", "connections", "ci"].includes(v.section))
+  if (["keys", "connections", "ci", "tasks"].includes(v.section))
     return { ds: [], runs: [], more: false, changes: null, overview: null };
   const caseOffset = (v.page - 1) * BATCH_SIZE;
   const filter =

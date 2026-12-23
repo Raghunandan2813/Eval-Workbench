@@ -129,7 +129,7 @@ test("on a short screen the last menu link can be reached, open or closed", asyn
   // menu, but too short for all of its links. Then short laptop windows,
   // just under and just over the height where the menu stops scrolling
   // with the page.
-  for (const height of [360, 500, 540]) {
+  for (const height of [360, 570, 610]) {
     await page.setViewportSize({ width: height < 400 ? 800 : 1280, height });
     // Each size starts with the menu open, as a first visit does.
     await page.context().clearCookies();

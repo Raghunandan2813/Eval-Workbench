@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { EvaluationMode } from "../limits";
+import type { TaskContent } from "../task";
 import {
   pgTable,
   text,
@@ -218,6 +219,65 @@ export const apiTokens = pgTable(
     }),
   },
   (t) => [unique().on(t.owner, t.name)],
+).enableRLS();
+// Expert tasks (V2). Every save is a frozen version, so a grade always
+// matches the exact text it was made on. A task points at its newest
+// version and keeps that version's title for lists.
+export const tasks = pgTable(
+  "tasks",
+  {
+    id: id(),
+    owner: text("owner_id").notNull(),
+    title: text().notNull(),
+    head: integer().notNull(),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [index("task_list").on(t.owner, t.updatedAt, t.id)],
+).enableRLS();
+export const taskVersions = pgTable(
+  "task_versions",
+  {
+    id: id(),
+    taskId: text("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    number: integer().notNull(),
+    content: jsonb().$type<TaskContent>().notNull(),
+    // SHA-256 of the content, so saving an unchanged task adds nothing.
+    hash: text().notNull(),
+    // The instant checks' counts when it was saved, for lists.
+    blocking: integer().notNull(),
+    warnings: integer().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [unique().on(t.taskId, t.number)],
+).enableRLS();
+// Practice mode: an answer the expert got from a model in its own app, or
+// their own golden answer, graded by ticking one version's rubric.
+export const practiceGrades = pgTable(
+  "practice_grades",
+  {
+    id: id(),
+    versionId: text("version_id")
+      .notNull()
+      .references(() => taskVersions.id, { onDelete: "cascade" }),
+    // "model", or "golden" for the expert's golden answer.
+    source: text().notNull(),
+    // The model and app the answer came from.
+    label: text().notNull(),
+    // Null for the golden answer, which is in the version.
+    answer: text(),
+    // Each criterion's ID: met for a positive one, happened for a negative.
+    ticks: jsonb().$type<Record<string, boolean>>().notNull(),
+    // Hundredths of a percent, 0 to 10,000.
+    score: integer().notNull(),
+    solved: boolean().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("practice_version").on(t.versionId, t.createdAt)],
 ).enableRLS();
 export type Dataset = Omit<
   typeof datasets.$inferSelect,
