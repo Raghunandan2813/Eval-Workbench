@@ -934,53 +934,25 @@ button[aria-busy="true"] {
 .landing-actions .btn {
   white-space: nowrap;
 }
+/* The first view: what the site does on the left, a small example of its
+   results on the right, or under it on narrower screens. */
 .landing-intro {
-  position: relative;
-  isolation: isolate;
-  max-width: 760px;
-  margin: 8px auto 56px;
-  padding-top: 24px;
-  text-align: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr);
+  align-items: center;
+  gap: 48px;
+  margin: 24px 0 64px;
 }
-/* A soft light behind the words, kept inside their width so it never makes
-   the page wider than a phone. */
-.landing-intro::before {
-  content: "";
-  position: absolute;
-  inset: -32px 0 auto;
-  z-index: -1;
-  height: 380px;
-  background: radial-gradient(
-    closest-side,
-    rgb(138 180 248 / 0.12),
-    transparent
-  );
-  pointer-events: none;
-}
-.landing-kicker {
-  display: inline-block;
-  padding: 4px 12px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--soft);
-  font-weight: 500;
-}
-/* Balanced lines keep "the right answers" together. */
 .landing-intro h1 {
-  margin-top: 18px;
-  font-size: clamp(28px, 12px + 4vw, 40px);
-  line-height: 1.15;
-  letter-spacing: -0.8px;
+  margin: 0;
+  font-size: clamp(30px, 14px + 3vw, 44px);
+  line-height: 1.12;
+  letter-spacing: -1px;
   text-wrap: balance;
 }
-.landing-intro h1 em {
-  color: var(--primary);
-  font-style: normal;
-}
 .landing-lead {
-  max-width: 640px;
-  margin: 16px auto 0;
+  max-width: 560px;
+  margin-top: 16px;
   color: var(--soft);
   font-size: 17px;
   line-height: 1.6;
@@ -989,7 +961,6 @@ button[aria-busy="true"] {
 .landing-cta {
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
   gap: 12px;
   margin-top: 28px;
 }
@@ -998,42 +969,73 @@ button[aria-busy="true"] {
   padding: 10px 24px;
   font-size: 15px;
 }
+.landing-note {
+  margin-top: 14px;
+}
 /* Shown on a phone only, where the top bar keeps Create account. */
 .landing-signin {
   display: none;
-  margin-top: 16px;
+  margin-top: 8px;
 }
 .landing-signin a {
   color: var(--primary);
   font-weight: 500;
 }
-/* One under the other, the icons in a column, the block centred. */
-.landing-uses {
+/* Rows of a run as the app shows them: the question and its result, the
+   answers, and why a failed one failed. */
+.landing-example {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.landing-example figcaption {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-  width: fit-content;
-  max-width: 100%;
-  margin: 28px auto 0;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--muted);
+  font-size: 13px;
 }
-.landing-uses li {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  color: var(--soft);
-  text-align: left;
-}
-.landing-uses svg {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  margin-top: 2px;
-  color: var(--primary);
-}
-.landing-uses b {
+.landing-example figcaption b {
   color: var(--ink);
   font-weight: 600;
+}
+.landing-example li {
+  padding: 14px 16px;
+}
+.landing-example li + li {
+  border-top: 1px solid var(--line-soft);
+}
+.landing-example b {
+  color: var(--soft);
+  font-weight: 500;
+}
+.example-question {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+}
+.example-why {
+  margin-top: 8px;
+  padding-left: 10px;
+  border-left: 2px solid var(--bad);
+  color: var(--soft);
+}
+@media (max-width: 960px) {
+  .landing-intro {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+    margin-top: 8px;
+  }
 }
 /* A link to the free try or the sign-in form scrolls it to just under the
    top bar, not behind it. */
@@ -1345,18 +1347,20 @@ button[aria-busy="true"] {
 }
 /* A little motion, only for those who haven't asked for less. */
 @media (prefers-reduced-motion: no-preference) {
-  /* The first view's words rise into place, one after the other. */
-  .landing-intro > * {
+  /* The first view's words rise into place, one after the other, then
+     the example. */
+  .landing-text > *,
+  .landing-example {
     animation: landing-rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
   }
-  .landing-intro > :nth-child(2) {
+  .landing-text > :nth-child(2) {
     animation-delay: 0.07s;
   }
-  .landing-intro > :nth-child(3) {
+  .landing-text > :nth-child(n + 3) {
     animation-delay: 0.14s;
   }
-  .landing-intro > :nth-child(n + 4) {
-    animation-delay: 0.21s;
+  .landing-example {
+    animation-delay: 0.2s;
   }
   .flow-line span {
     animation: flow-run 5s linear infinite;
@@ -1378,11 +1382,11 @@ button[aria-busy="true"] {
   padding-top: 18px;
   border-top: 1px solid var(--line-soft);
 }
-/* The landing page's demo: a window with a picture of the app, a ring
-   around the part to look at, a pointer on what to click and a progress
-   bar, then the step's words and its controls. The ring and the pointer
-   are placed in percent of the picture (demo-shots.json), so they fit at
-   any size; a phone gets the phone pictures and their own places. */
+/* The landing page's demo: a window with pictures of the app, a pointer
+   that moves, clicks, types and picks over them, and a progress bar, then
+   the step's words and its controls. All of it is placed in percent of the
+   pictures (demo-shots.json), so it fits at any size; a phone gets the
+   phone pictures and their own places. */
 .demo {
   /* As large as fits on the screen under the top bar, with the words. */
   --demo-w: min(100%, max(640px, (100svh - 236px) * 1.6));
@@ -1449,107 +1453,130 @@ button[aria-busy="true"] {
   /* A sideways swipe changes the step; an up or down one scrolls. */
   touch-action: pan-y;
   user-select: none;
+  /* One CSS pixel of the pictured page, for what's drawn over it. */
+  container-type: inline-size;
+  --u: calc(100cqw / 1280);
 }
-.demo-screen :is(picture, img) {
+.demo-screen :is(picture, img),
+.demo-scene,
+.demo-marks,
+.demo-hand {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
 }
-/* The new picture fades in over the old one, which goes after it. */
-.demo-screen picture {
+/* A new step fades in over the old one, which goes after it. */
+.demo-scene {
   opacity: 0;
   transition: opacity 0s 0.4s;
 }
-.demo-screen picture.on {
+.demo-scene.on {
   z-index: 1;
   opacity: 1;
   transition: opacity 0.4s;
 }
-.demo-ring,
-.demo-pointer,
-.demo-tap {
-  position: absolute;
+/* A step's later pictures wait for their turn (demo.tsx). */
+.demo-scene picture + picture {
+  opacity: 0;
+}
+.demo-marks,
+.demo-hand {
   z-index: 2;
   pointer-events: none;
 }
+.demo-ring,
+.demo-focus,
+.demo-menu,
+.demo-caret,
+.demo-hand {
+  position: absolute;
+  opacity: 0;
+}
+/* Something pointed at, in a ring, the rest a little darker. */
 .demo-ring {
-  left: var(--x);
-  top: var(--y);
-  width: var(--w);
-  height: var(--h);
   border-radius: 10px;
-  /* The ring, its glow, and the rest of the picture dimmed. */
   box-shadow:
     0 0 0 2px var(--primary),
-    0 0 0 6px rgb(138 180 248 / 0.28),
-    0 0 0 100vmax rgb(0 0 0 / 0.38);
-  transition-property: left, top, width, height;
-  transition-duration: 0.6s;
-  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+    0 0 0 100vmax rgb(0 0 0 / 0.25);
+}
+/* A box being typed into or a list being opened, as the app marks focus. */
+.demo-focus {
+  border-radius: calc(8 * var(--u));
+  box-shadow: 0 0 0 2px var(--primary);
+}
+.demo-caret {
+  width: 2px;
+  background: var(--ink);
+}
+/* An open list, like the browser's own, in the pictured page's size. */
+.demo-menu {
+  display: flex;
+  flex-direction: column;
+  padding: calc(4 * var(--u)) 0;
+  border: 1px solid var(--line);
+  border-radius: calc(8 * var(--u));
+  background: var(--raised);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
+  color: var(--ink);
+  font-size: calc(14 * var(--u));
+  line-height: 1;
+}
+.demo-menu span {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  padding: 0 calc(12 * var(--u));
+  overflow: hidden;
+  white-space: nowrap;
+}
+/* The highlight, one option tall; demo.tsx moves it down the list. */
+.demo-menu b {
+  position: absolute;
+  inset: calc(4 * var(--u)) 0 auto;
+  height: calc((100% - 8 * var(--u)) / var(--rows));
+  background: var(--select);
+}
+/* The pointer's tip is the hand's top left corner: demo.tsx moves the
+   whole layer, which the graphics card does without redrawing. */
+.demo-pointer,
+.demo-tap {
+  position: absolute;
+  left: 0;
+  top: 0;
 }
 .demo-pointer {
-  left: var(--px);
-  top: var(--py);
   width: 22px;
   height: 28px;
-  /* The arrow's tip on the point. */
   translate: -2px -2px;
+  transform-origin: 2px 2px;
   fill: #fff;
   stroke: #202124;
   stroke-width: 1.4px;
   stroke-linejoin: round;
   filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.5));
-  transition-property: left, top, opacity;
-  transition-duration: 0.7s, 0.7s, 0.3s;
-  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 }
-/* The pointer shows on a step that clicks something. */
-.demo-screen:not([data-click]) .demo-pointer {
-  opacity: 0;
-}
-.demo-screen:not([data-marked]) :is(.demo-ring, .demo-pointer) {
-  display: none;
-}
-/* The click: a ring that grows from the pointer's tip once it arrives. */
 .demo-tap {
-  left: var(--px);
-  top: var(--py);
   width: 34px;
   height: 34px;
-  translate: -50% -50%;
+  margin: -17px 0 0 -17px;
   border: 2px solid var(--primary);
   border-radius: 50%;
   opacity: 0;
-  animation: demo-tap 0.6s ease-out 0.75s;
-}
-@keyframes demo-tap {
-  from {
-    opacity: 0.9;
-    scale: 0.3;
-  }
-  to {
-    opacity: 0;
-    scale: 1.4;
-  }
 }
 .demo-bar {
   height: 3px;
   background: var(--track);
 }
-/* The step's time: the next step starts when the bar is full. demo.tsx
-   sets its length and holds it while paused. */
+/* The step's time: demo.tsx fills it, and the next step starts when it's
+   full. */
 .demo-bar span {
   display: block;
   height: 100%;
   background: var(--primary);
+  transform: scaleX(0);
   transform-origin: left;
-  animation: demo-progress linear forwards;
-}
-@keyframes demo-progress {
-  from {
-    transform: scaleX(0);
-  }
 }
 .demo-foot {
   display: flex;
@@ -1641,18 +1668,9 @@ button[aria-busy="true"] {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  /* Until someone presses Play, the demo stays on its first step. */
-  .demo[data-auto] .demo-bar span {
-    animation-play-state: paused !important;
-  }
-  .demo-screen picture,
-  .demo-screen picture.on,
-  .demo-ring,
-  .demo-pointer {
+  .demo-scene,
+  .demo-scene.on {
     transition: none;
-  }
-  .demo-tap {
-    display: none;
   }
 }
 @media (max-width: 760px) {
@@ -1665,17 +1683,7 @@ button[aria-busy="true"] {
   }
   .demo-screen {
     aspect-ratio: 390 / 520;
-  }
-  .demo-ring {
-    left: var(--mx);
-    top: var(--my);
-    width: var(--mw);
-    height: var(--mh);
-  }
-  .demo-pointer,
-  .demo-tap {
-    left: var(--mpx);
-    top: var(--mpy);
+    --u: calc(100cqw / 390);
   }
   .demo-foot {
     justify-content: center;

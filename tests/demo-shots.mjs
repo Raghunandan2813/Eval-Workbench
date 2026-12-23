@@ -1,9 +1,11 @@
 // Takes the landing page demo's pictures: the app's real pages on the local
-// test stack, with the sample CSV, on a wide screen and on a phone. For each
-// step in src/app/demo-steps.ts it saves the pictures in public/demo, and in
-// src/app/demo-shots.json the area to mark and where the pointer goes, as
-// percentages of the picture, so the player can draw them at any size.
-// Nothing leaves this computer, and the pictures show only test data.
+// test stack, with the sample CSV, on a wide screen and on a phone. Each
+// step does what a person would: it clicks, types and picks from lists,
+// with a picture after each change. For each step in src/app/demo-steps.ts
+// it saves the pictures in public/demo, and in src/app/demo-shots.json what
+// was done and where, in percent of the picture, so the player can replay
+// it at any size. Nothing leaves this computer, and the pictures show only
+// test data.
 // Usage, after `next build`: npm run demo:shots [folder for the raw PNGs]
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -37,10 +39,26 @@ const sample = readFileSync("public/sample-outputs.csv");
 const SCALE = 2;
 // Small enough for a landing page, with clean text on the dark surfaces.
 const webp = { quality: 82, effort: 6, smartSubsample: true };
+const kinds = ["desktop", "phone"];
+// The top bar stays at the top of the screen, over the page.
+const BAR = 57;
 
-// Where the pointer and ring go, per step and screen, in percent.
-const areas = Object.fromEntries(demoSteps.map((s) => [s.id, {}]));
+const shots = {};
 const percent = (v, of) => Math.round((v / of) * 10000) / 100;
+const toPoint = (kind, { x, y }) => [
+  percent(x, demoScreens[kind].width),
+  percent(y, demoScreens[kind].height),
+];
+const toBox = (kind, { x, y, width, height }) => [
+  ...toPoint(kind, { x, y }),
+  ...toPoint(kind, { x: width, y: height }),
+];
+const middle = (b) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+// On a box's left part, where its words start.
+const nearStart = (b) => ({
+  x: b.x + Math.min(b.width / 2, 120),
+  y: b.y + b.height / 2,
+});
 
 // Test addresses and the local server's own address, as a visitor would see
 // a real workspace's.
@@ -61,231 +79,351 @@ async function open(page, path) {
   await page.waitForLoadState("load");
   await page.evaluate(() => document.fonts.ready);
 }
+// An element's top just under the top bar, or its bottom near the screen's.
+const toTop = (el) =>
+  el.evaluate(
+    (node, gap) =>
+      scrollTo({
+        top: node.getBoundingClientRect().top + scrollY - gap,
+        behavior: "instant",
+      }),
+    BAR + 16,
+  );
+const toBottom = (el) =>
+  el.evaluate((node) =>
+    scrollTo({
+      top: node.getBoundingClientRect().bottom + scrollY - innerHeight + 24,
+      behavior: "instant",
+    }),
+  );
 
-// The top bar stays at the top of the screen, over the page.
-const BAR = 57;
-
-// Bring the step into view: `view`'s top just under the top bar when the
-// marked element still fits on the screen below it. Otherwise the marked
-// element goes in the middle of the screen, or its top just under the top
-// bar when it's taller than the screen.
-async function bringIntoView(page, first, view) {
-  const room = page.viewportSize().height - BAR - 16;
-  const top = (el) =>
-    el.evaluate(
-      (node, gap) =>
-        scrollTo({
-          top: node.getBoundingClientRect().top + scrollY - gap,
-          behavior: "instant",
-        }),
-      BAR + 16,
-    );
-  const fallback = async () => {
-    const box = await first.boundingBox();
-    if (box && box.height > room) return top(first);
-    await first.evaluate((el) =>
-      el.scrollIntoView({ block: "center", inline: "nearest" }),
-    );
-  };
-  if (!view) return fallback();
-  await top(view);
-  const box = await first.boundingBox();
-  if (!box || box.y < BAR || box.y + box.height > page.viewportSize().height)
-    await fallback();
-}
-
-// One picture: the marked area covers the given elements with a little room
-// around them, and the pointer goes to `at` (the first element's middle if
-// not given).
-async function capture(page, kind, id, { ring: elements, at, view }) {
-  const step = demoSteps.find((s) => s.id === id);
-  assert.ok(step, "Unknown step " + id);
-  for (const el of elements) await el.waitFor({ state: "visible" });
-  await bringIntoView(page, elements[0], view);
-  await scrub(page);
-  // No hover or focus styles in the picture.
-  await page.evaluate(() => {
-    if (document.activeElement instanceof HTMLElement)
-      document.activeElement.blur();
-  });
-  if (kind === "desktop") await page.mouse.move(1, 1);
+// Where elements are: the first one's box, and a box around them all with
+// a little room. The pointer can only go to what's in full view, below the
+// top bar unless it's in a side panel over the whole page; something only
+// pointed at may be cut by the screen's edges.
+async function where(page, kind, id, elements, { pad = 0, cut = false } = {}) {
   const { width, height } = demoScreens[kind];
   const boxes = [];
   for (const el of elements) {
-    const box = await el.boundingBox();
-    assert.ok(box, id + ": not on the screen");
-    boxes.push(box);
+    await el.waitFor({ state: "visible" });
+    const b = await el.boundingBox();
+    assert.ok(b, `${id} (${kind}): not on the screen`);
+    boxes.push(b);
   }
-  const pad = kind === "phone" ? 4 : 6;
-  // Below the top bar, which covers the page under it, unless the part is
-  // in a side panel over the whole page.
   const ceiling = (await elements[0].evaluate((el) => !!el.closest("dialog")))
     ? 0
-    : BAR + 2;
-  const left = Math.max(0, Math.min(...boxes.map((b) => b.x)) - pad);
-  const top = Math.max(ceiling, Math.min(...boxes.map((b) => b.y)) - pad);
-  const right = Math.min(
-    width,
-    Math.max(...boxes.map((b) => b.x + b.width)) + pad,
-  );
-  const bottom = Math.min(
-    height,
-    Math.max(...boxes.map((b) => b.y + b.height)) + pad,
-  );
-  assert.ok(right - left > 16 && bottom - top > 16, id + ": area off screen");
-  const point = at
-    ? await at(boxes[0])
-    : {
-        x: boxes[0].x + boxes[0].width / 2,
-        y: boxes[0].y + boxes[0].height / 2,
-      };
-  assert.ok(
-    point.x > 0 && point.x < width && point.y > 0 && point.y < height,
-    id + ": pointer off screen",
-  );
-  areas[id][kind] = {
-    ring: [
-      percent(left, width),
-      percent(top, height),
-      percent(right - left, width),
-      percent(bottom - top, height),
-    ],
-    point: [percent(point.x, width), percent(point.y, height)],
+    : BAR;
+  const left = Math.min(...boxes.map((b) => b.x));
+  const top = Math.min(...boxes.map((b) => b.y));
+  const right = Math.max(...boxes.map((b) => b.x + b.width));
+  const bottom = Math.max(...boxes.map((b) => b.y + b.height));
+  const seen = [left, top, right, bottom].map(Math.round).join(", ");
+  if (cut)
+    assert.ok(
+      Math.min(right, width) - Math.max(left, 0) > 40 &&
+        Math.min(bottom, height) - Math.max(top, ceiling) > 24,
+      `${id} (${kind}): ${seen} is off the screen`,
+    );
+  else
+    assert.ok(
+      left >= 0 && top >= ceiling && right <= width && bottom <= height,
+      `${id} (${kind}): ${seen} isn't in full view`,
+    );
+  const x = Math.max(0, left - pad);
+  const y = Math.max(ceiling + 2, top - pad);
+  return {
+    first: boxes[0],
+    ring: {
+      x,
+      y,
+      width: Math.min(width, right + pad) - x,
+      height: Math.min(height, bottom + pad) - y,
+    },
   };
-  const png = await page.screenshot({ animations: "disabled", caret: "hide" });
-  if (raw) writeFileSync(join(raw, `${id}-${kind}.png`), png);
-  const meta = await sharp(png).metadata();
-  assert.equal(meta.width, width * SCALE, id + ": wrong picture width");
-  for (const w of demoWidths[kind])
-    await sharp(png)
-      .resize({ width: w, kernel: "lanczos3" })
-      .webp(webp)
-      .toFile(join(out, demoImage(id, kind, w).replace(/^\/demo\//, "")));
 }
 
-// The pointer on a box's left part, where its text starts.
-const nearStart = (box) => ({
-  x: box.x + Math.min(box.width / 2, 160),
-  y: box.y + box.height / 2,
-});
+// The next picture of a step, on both screens, without hover or focus.
+async function picture(pages, id, shot) {
+  const frame = shot.frames++;
+  for (const kind of kinds) {
+    const page = pages[kind];
+    await scrub(page);
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement)
+        document.activeElement.blur();
+    });
+    if (kind === "desktop") await page.mouse.move(1, 1);
+    const png = await page.screenshot({
+      animations: "disabled",
+      caret: "hide",
+    });
+    if (raw) writeFileSync(join(raw, `${id}-${frame}-${kind}.png`), png);
+    const meta = await sharp(png).metadata();
+    assert.equal(meta.width, demoScreens[kind].width * SCALE, id);
+    for (const w of demoWidths[kind])
+      await sharp(png)
+        .resize({ width: w, kernel: "lanczos3" })
+        .webp(webp)
+        .toFile(join(out, demoImage(id, frame, kind, w).slice(6)));
+  }
+  return frame;
+}
+
+// One step: its first picture once `ready` has opened the page on both
+// screens, then each thing done on it, in order. A step names its elements
+// with functions of the page, so the same words find them on both screens.
+async function step(pages, id, ready) {
+  assert.ok(
+    demoSteps.some((s) => s.id === id),
+    "Unknown step " + id,
+  );
+  const shot = (shots[id] = { frames: 0, acts: [] });
+  const each = async (fn) => {
+    const out = {};
+    for (const kind of kinds) out[kind] = await fn(pages[kind], kind);
+    return out;
+  };
+  await each(ready);
+  await picture(pages, id, shot);
+  return {
+    // A click; `run` does what it changes, then the next picture is taken.
+    // Without it, the click opens the next step's page.
+    async click(find, { at = middle, run } = {}) {
+      const act = {
+        do: "click",
+        ...(await each(async (page, kind) => {
+          const b = await where(page, kind, id, [find(page)]);
+          return {
+            at: toPoint(kind, await at(b.first, page)),
+            box: toBox(kind, b.first),
+          };
+        })),
+      };
+      if (run) {
+        await each(run);
+        act.frame = await picture(pages, id, shot);
+      }
+      shot.acts.push(act);
+    },
+    // Typing into an empty box: the words appear one letter at a time over
+    // the place they take in the next picture.
+    async type(find, text) {
+      const places = await each(async (page, kind) => {
+        const el = find(page);
+        const b = await where(page, kind, id, [el]);
+        await el.fill(text);
+        const words = await el.evaluate((input) => {
+          const s = getComputedStyle(input);
+          const r = input.getBoundingClientRect();
+          const size = parseFloat(s.fontSize);
+          const left =
+            r.left + parseFloat(s.borderLeftWidth) + parseFloat(s.paddingLeft);
+          const room =
+            r.right -
+            parseFloat(s.borderRightWidth) -
+            parseFloat(s.paddingRight) -
+            left;
+          const ctx = document.createElement("canvas").getContext("2d");
+          ctx.font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+          return {
+            x: left,
+            y: r.top + r.height / 2 - size * 0.75,
+            width: Math.min(room, ctx.measureText(input.value).width + 2),
+            height: size * 1.5,
+          };
+        });
+        return {
+          at: toPoint(kind, {
+            x: b.first.x + Math.min(b.first.width * 0.3, 80),
+            y: b.first.y + b.first.height / 2,
+          }),
+          box: toBox(kind, b.first),
+          text: toBox(kind, words),
+        };
+      });
+      const frame = await picture(pages, id, shot);
+      shot.acts.push({ do: "type", frame, chars: text.length, ...places });
+    },
+    // Picking an option from a list: the list opens under the box, or over
+    // it when there's no room below, as a browser draws it.
+    async pick(find, label) {
+      const lists = [];
+      const places = await each(async (page, kind) => {
+        const el = find(page);
+        const r = (await where(page, kind, id, [el])).first;
+        const list = await el.evaluate((select) => ({
+          options: [...select.options].map((o) => o.text),
+          from: select.selectedIndex,
+          row: Math.round(parseFloat(getComputedStyle(select).fontSize) * 2.1),
+        }));
+        list.to = list.options.indexOf(label);
+        assert.ok(list.to >= 0, `${id}: no option ${label}`);
+        lists.push(list);
+        const height = list.options.length * list.row + 8;
+        const below = r.y + r.height + 2;
+        const top =
+          below + height <= demoScreens[kind].height - 4
+            ? below
+            : r.y - 2 - height;
+        assert.ok(top >= BAR, `${id} (${kind}): no room for the list`);
+        await el.selectOption({ label });
+        const x = r.x + Math.min(r.width * 0.3, 100);
+        return {
+          at: toPoint(kind, { x, y: r.y + r.height / 2 }),
+          box: toBox(kind, r),
+          menu: toBox(kind, { x: r.x, y: top, width: r.width, height }),
+          pick: toPoint(kind, { x, y: top + 4 + (list.to + 0.5) * list.row }),
+        };
+      });
+      const [{ options, from, to }, other] = lists;
+      assert.deepEqual(
+        { options, from, to },
+        { options: other.options, from: other.from, to: other.to },
+      );
+      const frame = await picture(pages, id, shot);
+      shot.acts.push({ do: "pick", frame, options, from, to, ...places });
+    },
+    // Pointing at a part of the page, which gets a ring around it.
+    async point(find) {
+      shot.acts.push({
+        do: "point",
+        ...(await each(async (page, kind) => {
+          const b = await where(page, kind, id, find(page), {
+            pad: kind === "phone" ? 4 : 6,
+            cut: true,
+          });
+          return {
+            at: toPoint(kind, middle(b.first)),
+            box: toBox(kind, b.ring),
+          };
+        })),
+      });
+    },
+  };
+}
 
 // Every step on both screens, one after the other, so both pictures of a
-// step show the same moment. Only the wide screen saves anything, after
-// both pictures of its step.
+// step show the same moment. Only the wide screen saves anything, such as
+// the new dataset, which the later steps then open on the phone too.
 async function journey(pages) {
-  const ids = {};
-  const both = async (id, show) => {
-    for (const [kind, page] of Object.entries(pages))
-      await capture(page, kind, id, await show(page));
-  };
   const { desktop } = pages;
+  const ids = {};
 
-  await both("datasets", async (page) => {
-    await open(page, "/datasets");
-    return { ring: [page.getByRole("link", { name: "New dataset" })] };
-  });
+  let s = await step(pages, "datasets", (page) => open(page, "/datasets"));
+  await s.click((p) => p.getByRole("link", { name: "New dataset" }));
 
-  await both("upload", async (page) => {
-    await open(page, "/datasets/new");
-    await page.getByLabel("Dataset name").fill("Quiz answers");
-    const file = page.locator('input[name="file"]');
-    return {
-      ring: [page.locator("label", { has: file })],
-      view: page.locator("label").filter({ hasText: "Dataset name" }),
-      // The file box's own button, on its left.
-      at: async () => {
-        const box = await file.boundingBox();
-        return { x: box.x + 44, y: box.y + box.height / 2 };
-      },
-    };
+  const file = (p) => p.locator('input[name="file"]');
+  const create = (p) => p.getByRole("button", { name: "Create dataset" });
+  s = await step(pages, "upload", (page) => open(page, "/datasets/new"));
+  await s.type((p) => p.getByLabel("Dataset name"), "Quiz answers");
+  await s.click((p) => p.locator("label", { has: file(p) }), {
+    // The file box's own button, on its left.
+    at: async (_, p) => {
+      const b = await file(p).boundingBox();
+      return { x: b.x + 44, y: b.y + b.height / 2 };
+    },
+    run: async (p) => {
+      await file(p).setInputFiles({
+        name: "sample-outputs.csv",
+        mimeType: "text/csv",
+        buffer: sample,
+      });
+      await p.locator("fieldset.columns").waitFor();
+      await toBottom(create(p));
+    },
   });
-
-  await both("columns", async (page) => {
-    await page.locator('input[name="file"]').setInputFiles({
-      name: "sample-outputs.csv",
-      mimeType: "text/csv",
-      buffer: sample,
-    });
-    return { ring: [page.locator("fieldset.columns")] };
-  });
-  await desktop.getByRole("button", { name: "Create dataset" }).click();
+  await s.click(create);
+  await create(desktop).click();
   await desktop.waitForURL(/\/datasets\/d-/);
   ids.dataset = new URL(desktop.url()).pathname.split("/")[2];
 
-  await both("grade", async (page) => {
+  const grade = (p) => p.getByRole("button", { name: "Grade now" });
+  // The form from its top on a wide screen; on a phone, its lower part,
+  // with the grader and Grade now.
+  s = await step(pages, "grade", async (page, kind) => {
     if (page !== desktop) await open(page, "/datasets/" + ids.dataset);
-    const grade = page.getByRole("button", { name: "Grade now" });
-    return { ring: [grade], view: page.locator("form", { has: grade }) };
+    if (kind === "phone") await toBottom(grade(page));
+    else await toTop(page.locator("form", { has: grade(page) }));
   });
-  await desktop.getByRole("button", { name: "Grade now" }).click();
+  await s.pick((p) => p.locator('select[name="grader"]'), "Contains");
+  await s.click(grade);
+  await grade(desktop).click();
   await desktop.waitForURL(/\/compare\?a=/);
   const graded = new URL(desktop.url()).searchParams;
   ids.a = graded.get("a");
   ids.b = graded.get("b");
 
-  // The first answer column's run, where some answers failed.
-  await both("results", async (page) => {
+  // The first answer column's run, where an answer failed.
+  const failed = (p) =>
+    p
+      .locator("tbody tr", { has: p.locator("span.Failed") })
+      .first()
+      .locator(".cell-button");
+  const panel = (p) => p.locator("dialog.row-panel[open]");
+  // A phone shows the table, which starts far below the pass rate.
+  s = await step(pages, "results", async (page, kind) => {
     await open(page, "/runs/" + ids.a);
     await page.getByText("output_v1").first().waitFor();
-    return { ring: [page.locator(".metrics").first()] };
+    if (kind === "phone") await toBottom(failed(page));
   });
-
-  await both("why", async (page) => {
-    const failed = page.locator("tbody tr", {
-      has: page.locator("span.Failed"),
-    });
-    await failed.first().locator(".cell-button").click();
-    const panel = page.locator("dialog.row-panel[open]");
-    await panel.waitFor();
-    return {
-      ring: [
-        panel.locator("dd.answer-failed").locator(".."),
-        panel.locator("dd.why").locator(".."),
-      ],
-    };
+  await s.click(failed, {
+    at: nearStart,
+    run: async (p) => {
+      await failed(p).click();
+      await panel(p).waitFor();
+    },
   });
+  await s.point((p) => [
+    panel(p).locator("dd.answer-failed").locator(".."),
+    panel(p).locator("dd.why").locator(".."),
+  ]);
 
-  await both("compare", async (page) => {
-    await open(page, `/compare?a=${ids.a}&b=${ids.b}`);
-    return { ring: [page.locator(".verdict").first()] };
-  });
+  s = await step(pages, "compare", (page) =>
+    open(page, `/compare?a=${ids.a}&b=${ids.b}`),
+  );
+  await s.point((p) => [p.locator(".verdict").first()]);
 
-  await both("chatbot", async (page) => {
+  const field = (p, name) => p.getByLabel(name, { exact: true });
+  s = await step(pages, "chatbot", async (page) => {
     await open(page, "/connections/new");
-    await page.getByLabel("Name", { exact: true }).fill("Support bot");
-    const url = page.getByLabel("Address", { exact: true });
-    await url.fill("https://support-bot.example.com/v1/chat/completions");
-    await page.getByLabel("Model", { exact: true }).fill("support-bot");
-    return {
-      ring: [page.locator("label", { has: url })],
-      at: async () => nearStart(await url.boundingBox()),
-    };
+    // Empty boxes, as they look once typing starts, not their examples.
+    for (const name of ["Name", "Address"])
+      await field(page, name).evaluate((el) =>
+        el.removeAttribute("placeholder"),
+      );
   });
+  await s.type((p) => field(p, "Name"), "Support bot");
+  await s.type(
+    (p) => field(p, "Address"),
+    "https://support-bot.example.com/v1/chat/completions",
+  );
+  await field(desktop, "Model").fill("support-bot");
   await desktop.getByRole("button", { name: "Save connection" }).click();
   await desktop.waitForURL(/\/connections\/[^/?]+\?saved=1/);
 
-  await both("run", async (page) => {
+  s = await step(pages, "run", async (page) => {
     await open(page, "/runs/new?dataset=" + ids.dataset);
-    const model = page.locator('select[name="model"]');
-    await model.selectOption({ label: "Chatbot · Support bot" });
-    return {
-      ring: [
-        page.locator("label", { has: model }),
-        page.getByText("Sends each row to Support bot"),
-      ],
-      view: page.locator("label", {
-        has: page.locator('select[name="datasetId"]'),
-      }),
-      at: async () => nearStart(await model.boundingBox()),
-    };
+    await toTop(
+      page.locator("label", { has: page.locator('select[name="datasetId"]') }),
+    );
   });
+  await s.pick(
+    (p) => p.locator('select[name="model"]'),
+    "Chatbot · Support bot",
+  );
+  await s.point((p) => [p.getByText("Sends each row to Support bot")]);
 
-  await both("ci", async (page) => {
+  const copy = (p) => p.getByRole("button", { name: "Copy file" });
+  s = await step(pages, "ci", async (page) => {
     await open(page, "/ci");
-    return {
-      ring: [page.locator(".code-box").first()],
-      view: page.locator("ol.steps"),
-    };
+    await toBottom(copy(page));
+  });
+  await s.point((p) => [p.locator(".code-box pre")]);
+  await s.click(copy, {
+    run: async (p) => {
+      await copy(p).click();
+      await p.getByText("Copied", { exact: true }).waitFor();
+    },
   });
 }
 
@@ -306,7 +444,7 @@ try {
       const errors = [];
       try {
         const pages = {};
-        for (const kind of ["desktop", "phone"]) {
+        for (const kind of kinds) {
           const phone = kind === "phone";
           const context = await browser.newContext({
             viewport: demoScreens[kind],
@@ -316,6 +454,13 @@ try {
             reducedMotion: "reduce",
             colorScheme: "dark",
           });
+          // Copy file copies, as in a browser that allows it.
+          await context.grantPermissions(
+            ["clipboard-read", "clipboard-write"],
+            {
+              origin: address,
+            },
+          );
           await context.addCookies([
             { name: "ew-session", value: "fixture-1", url: address },
           ]);
@@ -333,17 +478,19 @@ try {
     },
     { keySecret: randomBytes(32).toString("base64") },
   );
-  for (const step of demoSteps)
-    for (const kind of ["desktop", "phone"])
-      assert.ok(areas[step.id][kind], `${step.id}: no ${kind} picture`);
+  assert.deepEqual(
+    Object.keys(shots),
+    demoSteps.map((s) => s.id),
+  );
   // Only now replace the old pictures, so a failed run changes nothing.
   rmSync(folder, { recursive: true, force: true });
   cpSync(out, folder, { recursive: true });
   writeFileSync(
     manifest,
-    await format(JSON.stringify(areas), { parser: "json" }),
+    await format(JSON.stringify(shots), { parser: "json" }),
   );
-  console.log("Saved", demoSteps.length * 3, "pictures in", folder);
+  const frames = Object.values(shots).reduce((n, s) => n + s.frames, 0);
+  console.log("Saved", frames * 3, "pictures in", folder);
 } finally {
   rmSync(out, { recursive: true, force: true });
 }

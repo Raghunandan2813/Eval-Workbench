@@ -9,9 +9,7 @@ import {
   Layers,
   PenLine,
   Scale,
-  ShieldCheck,
   Workflow,
-  Zap,
   type LucideIcon,
 } from "lucide-react";
 import { GUEST_HOURS, GUEST_MAX_ROWS, MAX_CASES } from "@/lib/limits";
@@ -20,10 +18,32 @@ import { Demo } from "./demo";
 import { TryUpload } from "./forms";
 import { Login } from "./login";
 
-// The first page for anyone signed out: what Eval Workbench is for, a demo
-// that plays through the app, real reasons to use it, how its parts work
-// together, then the free try with one dataset beside the usual sign-in
-// form, so every link and redirect that ends at "/" still finds it.
+// The first page for anyone signed out: what Eval Workbench does, beside a
+// small example of its results, a demo that plays through the app, real
+// reasons to use it, how its parts work together, then the free try with
+// one dataset beside the usual sign-in form, so every link and redirect
+// that ends at "/" still finds it.
+
+// Three rows of public/sample-outputs.csv, graded as the app grades them
+// with Contains, in the words of its side panel (src/lib/why.ts).
+const example = [
+  {
+    question: "What is the capital of France?",
+    expected: "Paris",
+    got: "Paris",
+  },
+  {
+    question: "Which planet is the largest?",
+    expected: "Jupiter",
+    got: "Saturn",
+    why: "Contains: the answer doesn’t include the expected answer.",
+  },
+  {
+    question: "What is the boiling point of water in Celsius?",
+    expected: "100",
+    got: "100 degrees",
+  },
+];
 
 type Use = {
   production?: boolean;
@@ -119,44 +139,54 @@ export function Landing({
       </header>
       <main className="landing">
         <div className="landing-intro">
-          <p className="landing-kicker">For AI chatbots and AI apps</p>
-          <h1>
-            Make sure your AI chatbot gives <em>the right answers</em>
-          </h1>
-          <p className="landing-lead">
-            Eval Workbench tests your AI app with your own questions. It checks
-            every answer against the correct one, shows your pass rate and
-            explains each failure, so you can fix problems before your users
-            find them.
-          </p>
-          <div className="landing-cta">
-            <a className="btn" href="#try">
-              Try it free
-            </a>
-            <Link className="btn secondary" href="/create-account">
-              Create account
-            </Link>
+          <div className="landing-text">
+            <h1>Find the questions your chatbot gets wrong</h1>
+            <p className="landing-lead">
+              Upload a CSV of real questions and the answers you expect. Eval
+              Workbench grades every reply from your chatbot or a model, shows
+              which ones failed and why, and tells you when a new prompt makes
+              things worse.
+            </p>
+            <div className="landing-cta">
+              <a className="btn" href="#try">
+                Try it free
+              </a>
+              <Link className="btn secondary" href="/create-account">
+                Create account
+              </Link>
+            </div>
+            <p className="landing-note">
+              The free try grades up to {GUEST_MAX_ROWS} rows you already have.
+              No account or API key needed.
+            </p>
+            {/* A phone's top bar has no room for Sign in, and the form is at
+                the bottom of the page. */}
+            <p className="landing-signin">
+              Already have an account? <a href="#sign-in">Sign in</a>
+            </p>
           </div>
-          {/* A phone's top bar has no room for Sign in, and the form is at
-              the bottom of the page. */}
-          <p className="landing-signin">
-            Already have an account? <a href="#sign-in">Sign in</a>
-          </p>
-          <ul className="landing-uses">
-            <li>
-              <Zap aria-hidden />
-              <span>
-                <b>Everyday use:</b> check a new prompt or model before you
-                switch.
-              </span>
-            </li>
-            <li>
-              <ShieldCheck aria-hidden />
-              <span>
-                <b>In production:</b> test your live chatbot on every change.
-              </span>
-            </li>
-          </ul>
+          <figure className="landing-example">
+            <figcaption>
+              <span>Example: the sample CSV, graded with Contains</span>
+              <b>4 of 5 passed</b>
+            </figcaption>
+            <ul>
+              {example.map(({ question, expected, got, why }) => (
+                <li key={question}>
+                  <p className="example-question">
+                    {question}
+                    <span className={why ? "Failed" : "Passed"}>
+                      {why ? "Failed" : "Passed"}
+                    </span>
+                  </p>
+                  <p>
+                    Expected <b>{expected}</b> · Your app said <b>{got}</b>
+                  </p>
+                  {why && <p className="example-why">{why}</p>}
+                </li>
+              ))}
+            </ul>
+          </figure>
         </div>
         <Demo />
         <section className="uses reveal" aria-labelledby="uses-title">

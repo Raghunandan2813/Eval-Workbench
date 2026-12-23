@@ -92,14 +92,15 @@ async function tryUpload(
   return { res: await request("/", { cookie, body }), hidden };
 }
 const landing = (html) =>
-  html.includes("Make sure your AI chatbot gives <em>the right answers</em>") &&
+  html.includes("<h1>Find the questions your chatbot gets wrong</h1>") &&
+  html.includes('class="landing-example"') &&
   html.includes("Try it without an account") &&
   html.includes('name="file"') &&
   html.includes('id="sign-in"') &&
   html.includes('name="password"');
-// The demo's steps and marked areas, as the player reads them.
-const demoAreas = JSON.parse(readFileSync("src/app/demo-shots.json", "utf8"));
-const stepIds = Object.keys(demoAreas);
+// The demo's steps and what's done on them, as the player reads them.
+const demoShots = JSON.parse(readFileSync("src/app/demo-shots.json", "utf8"));
+const stepIds = Object.keys(demoShots);
 const signInPage = (html) =>
   html.includes("<h1>Sign in</h1>") && html.includes('name="password"');
 const guestPage = (html) =>
@@ -159,7 +160,7 @@ async function exercise({ sql }) {
   assert.equal(home.match(/<picture/g)?.length, 1);
   const firstImg = home.match(/<img [^>]*>/)?.[0] ?? "";
   assert.ok(
-    firstImg.includes('src="/demo/datasets-desktop-1280.webp"') &&
+    firstImg.includes('src="/demo/datasets-0-desktop-1280.webp"') &&
       firstImg.includes('fetchPriority="high"'),
     "The demo's first picture isn't loaded first: " + firstImg,
   );
@@ -594,80 +595,105 @@ async function until(check, message) {
 async function demo(page, label, mobile) {
   const region = page.locator("section.demo");
   const bar = region.locator(".demo-bar span");
+  const hand = region.locator(".demo-hand");
   const play = region.locator("button[data-play]");
   const kind = mobile ? "phone" : "desktop";
   const n = stepIds.length;
-  const state = (want) =>
+  const state = (want, el = bar) =>
     until(
       async () => {
-        const got = await bar.evaluate(
-          (el) => el.getAnimations()[0]?.playState,
+        const got = await el.evaluate(
+          (node) => node.getAnimations()[0]?.playState,
         );
         assert.equal(got, want);
       },
-      label + ": the progress bar isn't " + want,
+      label + ": the demo isn't " + want,
     );
+  const caption = () =>
+    region.locator(".demo-captions > .on .demo-count").innerText();
   const at = (step) =>
     until(
       async () => {
-        const text = await region
-          .locator(".demo-captions > .on .demo-count")
-          .innerText();
+        const text = await caption();
         assert.match(text, new RegExp(`^Step ${step} of ${n}\\b`));
         return text;
       },
       label + ": not on step " + step,
     );
+  const now = async () => Number((await caption()).match(/^Step (\d+)/)[1]);
+  const after = (step) => (step % n) + 1;
   const away = () => page.mouse.move(2, 2);
   const press = async (name) => {
     await region.getByRole("button", { name }).click();
     await away();
   };
-  // The ring sits where demo-shots.json says on this screen's picture, once
-  // it has moved there, and the picture is this screen's.
-  const marked = (id) =>
+  // The step's pictures are this screen's, loaded.
+  const pictured = (id) =>
     until(
       async () => {
-        const screen = await region.locator(".demo-screen").boundingBox();
-        const ring = await region.locator(".demo-ring").boundingBox();
-        const [x, y, w, h] = demoAreas[id][kind].ring;
-        for (const [got, want] of [
-          [ring.x, screen.x + (x / 100) * screen.width],
-          [ring.y, screen.y + (y / 100) * screen.height],
-          [ring.width, (w / 100) * screen.width],
-          [ring.height, (h / 100) * screen.height],
-        ])
-          assert.ok(Math.abs(got - want) < 1.5, `ring at ${got}, not ${want}`);
-        const src = await region
-          .locator("picture.on img")
-          .evaluate(
-            (img) => img.complete && img.naturalWidth > 0 && img.currentSrc,
+        const srcs = await region
+          .locator(".demo-scene.on picture img")
+          .evaluateAll((list) =>
+            list.map(
+              (img) => img.complete && img.naturalWidth > 0 && img.currentSrc,
+            ),
           );
-        assert.ok(src, "picture not loaded");
-        assert.match(
-          new URL(src).pathname,
-          mobile
-            ? new RegExp(`^/demo/${id}-phone-780\\.webp$`)
-            : new RegExp(`^/demo/${id}-desktop-(1280|1920)\\.webp$`),
-        );
+        assert.equal(srcs.length, demoShots[id].frames);
+        srcs.forEach((src, k) => {
+          assert.ok(src, "picture " + k + " not loaded");
+          assert.match(
+            new URL(src).pathname,
+            mobile
+              ? new RegExp(`^/demo/${id}-${k}-phone-780\\.webp$`)
+              : new RegExp(`^/demo/${id}-${k}-desktop-(1280|1920)\\.webp$`),
+          );
+        });
       },
       label + " " + id,
+    );
+  // A step held at its end, as moving by hand shows it: its last picture,
+  // and the pointer where the step leaves it on this screen's picture.
+  const ended = (id) =>
+    until(
+      async () => {
+        await pictured(id);
+        const last = demoShots[id].acts.at(-1);
+        const [x, y] = (last.do === "pick" && last[kind].pick) || last[kind].at;
+        const screen = await region.locator(".demo-screen").boundingBox();
+        const tip = await hand.boundingBox();
+        assert.ok(
+          Math.abs(tip.x - screen.x - (x / 100) * screen.width) < 1.5 &&
+            Math.abs(tip.y - screen.y - (y / 100) * screen.height) < 1.5,
+          `pointer at ${tip.x}, ${tip.y}`,
+        );
+        const shown = await region
+          .locator(".demo-scene.on picture")
+          .last()
+          .evaluate((el) => getComputedStyle(el).opacity);
+        assert.equal(shown, "1", "the last picture isn't showing");
+      },
+      label + ": " + id + " didn't end",
     );
 
   await region.scrollIntoViewIfNeeded();
   await away();
-  await at(1);
-  await marked(stepIds[0]);
-  // It plays by itself: the bar runs, and a full bar shows the next step.
+  // It plays by itself, wherever it has got to: the bar and the pointer
+  // run, and a full bar shows the next step.
+  let step = await now();
+  await pictured(stepIds[step - 1]);
   await state("running");
+  await state("running", hand);
   assert.equal(await play.getAttribute("aria-label"), "Pause the demo");
   await bar.evaluate((el) => el.getAnimations()[0].finish());
-  await at(2);
+  step = after(step);
+  await at(step);
   await state("running");
   if (!mobile) {
-    // The mouse over it holds it, and it goes on when the mouse leaves.
+    // The mouse over it holds it, pointer and all, and it goes on when the
+    // mouse leaves.
     await region.locator(".demo-screen").hover();
     await state("paused");
+    await state("paused", hand);
     await away();
     await state("running");
   }
@@ -676,14 +702,19 @@ async function demo(page, label, mobile) {
   await state("paused");
   await region.scrollIntoViewIfNeeded();
   await state("running");
-  // Moving by hand pauses it on the chosen step, and goes round at the ends.
+  // Moving by hand shows the chosen step's end and stays there, and goes
+  // round at the ends.
   await press("Next step");
-  await at(3);
+  step = after(step);
+  await at(step);
   await state("paused");
+  await ended(stepIds[step - 1]);
   assert.equal(await play.getAttribute("aria-label"), "Play the demo");
-  await press("Previous step");
-  await at(2);
-  await press("Previous step");
+  while (step !== 1) {
+    await press("Previous step");
+    step = step - 1;
+    await at(step);
+  }
   await press("Previous step");
   await at(n);
   await press("Next step");
@@ -721,9 +752,7 @@ async function demo(page, label, mobile) {
   } else {
     // A dot opens its step; the arrow keys move along the dots, and the
     // focus with them.
-    await region
-      .getByRole("tab", { name: "Step 4: Grade the answers" })
-      .click();
+    await region.getByRole("tab", { name: /^Step 4: / }).click();
     await at(4);
     await page.keyboard.press("ArrowRight");
     await at(5);
@@ -743,19 +772,43 @@ async function demo(page, label, mobile) {
     await at(1);
     await away();
   }
-  // Every step's picture loads, with its ring where it belongs, and a step
-  // that needs an account says so.
+  // Every step ends as it should, and a step that needs an account says
+  // so. A list being picked from is drawn where the browser drew it, with
+  // the app's own options.
   for (let i = 1; i <= n; i++) {
+    const id = stepIds[i - 1];
     const text = await at(i);
-    await marked(stepIds[i - 1]);
+    await ended(id);
     assert.equal(
       text.includes("Needs an account"),
-      ["chatbot", "run", "ci"].includes(stepIds[i - 1]),
-      stepIds[i - 1],
+      ["chatbot", "run", "ci"].includes(id),
+      id,
     );
+    const pick = demoShots[id].acts.find((a) => a.do === "pick");
+    if (pick) {
+      const screen = await region.locator(".demo-screen").boundingBox();
+      const menu = region.locator(".demo-menu");
+      const box = await menu.boundingBox();
+      const [x, y, w, h] = pick[kind].menu;
+      for (const [got, want] of [
+        [box.x, screen.x + (x / 100) * screen.width],
+        [box.y, screen.y + (y / 100) * screen.height],
+        [box.width, (w / 100) * screen.width],
+        [box.height, (h / 100) * screen.height],
+      ])
+        assert.ok(
+          Math.abs(got - want) < 1.5,
+          `${id}: list at ${got}, not ${want}`,
+        );
+      assert.deepEqual(
+        await menu.locator("span").allTextContents(),
+        pick.options,
+      );
+    }
     if (i < n) await press("Next step");
   }
-  assert.equal(await region.locator("picture").count(), n);
+  const frames = stepIds.reduce((sum, id) => sum + demoShots[id].frames, 0);
+  assert.equal(await region.locator("picture").count(), frames);
   // After the last step it starts again from the first and keeps playing,
   // so nobody has to press anything.
   await press("Play the demo");
@@ -945,11 +998,19 @@ async function browse({ sql }) {
       "still: the demo started by itself",
     );
     await stillState("paused");
+    // The first step's end, held still: the pointer doesn't move either.
+    assert.ok(
+      await stillBar.evaluate((el) => {
+        const a = el.getAnimations()[0];
+        return a.currentTime === a.effect.getComputedTiming().endTime;
+      }),
+      "still: not held at the step's end",
+    );
     assert.equal(
       await quiet
-        .locator(".demo-ring")
-        .evaluate((el) => getComputedStyle(el).transitionDuration),
-      "0s",
+        .locator(".demo-hand")
+        .evaluate((el) => el.getAnimations()[0]?.playState),
+      "paused",
     );
     await button.click();
     await quiet.mouse.move(2, 2);
@@ -995,7 +1056,7 @@ async function browse({ sql }) {
       });
       await page.goto(address + "/");
       const title = page.getByRole("heading", {
-        name: "Make sure your AI chatbot gives the right answers",
+        name: "Find the questions your chatbot gets wrong",
       });
       await title.waitFor();
       // The first view's words rise into place once.
