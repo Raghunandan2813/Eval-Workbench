@@ -935,16 +935,31 @@ button[aria-busy="true"] {
   white-space: nowrap;
 }
 .landing-intro {
-  max-width: 720px;
-  margin-bottom: 24px;
+  max-width: 760px;
+  margin: 16px auto 40px;
+  text-align: center;
 }
 .landing-intro h1 {
-  font-size: 32px;
-  line-height: 1.25;
+  font-size: 36px;
+  line-height: 1.2;
+  letter-spacing: -0.6px;
 }
 .landing-intro p {
-  margin-top: 10px;
+  margin-top: 12px;
+  color: var(--soft);
   font-size: 16px;
+}
+.landing-cta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 24px;
+}
+/* A link to the free try or the sign-in form scrolls it to just under the
+   top bar, not behind it. */
+:is(#try, #sign-in) {
+  scroll-margin-top: calc(var(--bar-h) + 16px);
 }
 .landing-grid {
   display: flex;
@@ -1005,6 +1020,307 @@ button[aria-busy="true"] {
   padding-top: 18px;
   border-top: 1px solid var(--line-soft);
 }
+/* The landing page's demo: a window with a picture of the app, a ring
+   around the part to look at, a pointer on what to click and a progress
+   bar, then the step's words and its controls. The ring and the pointer
+   are placed in percent of the picture (demo-shots.json), so they fit at
+   any size; a phone gets the phone pictures and their own places. */
+.demo {
+  /* As large as fits on the screen under the top bar, with the words. */
+  --demo-w: min(100%, max(640px, (100svh - 236px) * 1.6));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 48px;
+}
+.demo h2 {
+  margin: 0;
+}
+.demo-window,
+.demo-foot {
+  width: var(--demo-w);
+}
+.demo-window {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--surface);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 0.4);
+}
+.demo-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.demo-strip span {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--line);
+}
+/* The page's name, in the middle: the dots' width again on its right. */
+.demo-strip b {
+  flex: 1;
+  min-width: 0;
+  margin-right: 42px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.demo-screen {
+  position: relative;
+  aspect-ratio: 1280 / 800;
+  overflow: hidden;
+  background: var(--bg);
+  /* A sideways swipe changes the step; an up or down one scrolls. */
+  touch-action: pan-y;
+  user-select: none;
+}
+.demo-screen :is(picture, img) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+/* The new picture fades in over the old one, which goes after it. */
+.demo-screen picture {
+  opacity: 0;
+  transition: opacity 0s 0.4s;
+}
+.demo-screen picture.on {
+  z-index: 1;
+  opacity: 1;
+  transition: opacity 0.4s;
+}
+.demo-ring,
+.demo-pointer,
+.demo-tap {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+}
+.demo-ring {
+  left: var(--x);
+  top: var(--y);
+  width: var(--w);
+  height: var(--h);
+  border-radius: 10px;
+  /* The ring, its glow, and the rest of the picture dimmed. */
+  box-shadow:
+    0 0 0 2px var(--primary),
+    0 0 0 6px rgb(138 180 248 / 0.28),
+    0 0 0 100vmax rgb(0 0 0 / 0.38);
+  transition-property: left, top, width, height;
+  transition-duration: 0.6s;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+.demo-pointer {
+  left: var(--px);
+  top: var(--py);
+  width: 22px;
+  height: 28px;
+  /* The arrow's tip on the point. */
+  translate: -2px -2px;
+  fill: #fff;
+  stroke: #202124;
+  stroke-width: 1.4px;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.5));
+  transition-property: left, top, opacity;
+  transition-duration: 0.7s, 0.7s, 0.3s;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+/* The pointer shows on a step that clicks something. */
+.demo-screen:not([data-click]) .demo-pointer {
+  opacity: 0;
+}
+.demo-screen:not([data-marked]) :is(.demo-ring, .demo-pointer) {
+  display: none;
+}
+/* The click: a ring that grows from the pointer's tip once it arrives. */
+.demo-tap {
+  left: var(--px);
+  top: var(--py);
+  width: 34px;
+  height: 34px;
+  translate: -50% -50%;
+  border: 2px solid var(--primary);
+  border-radius: 50%;
+  opacity: 0;
+  animation: demo-tap 0.6s ease-out 0.75s;
+}
+@keyframes demo-tap {
+  from {
+    opacity: 0.9;
+    scale: 0.3;
+  }
+  to {
+    opacity: 0;
+    scale: 1.4;
+  }
+}
+.demo-bar {
+  height: 3px;
+  background: var(--track);
+}
+/* The step's time: the next step starts when the bar is full. demo.tsx
+   sets its length and holds it while paused. */
+.demo-bar span {
+  display: block;
+  height: 100%;
+  background: var(--primary);
+  transform-origin: left;
+  animation: demo-progress linear forwards;
+}
+@keyframes demo-progress {
+  from {
+    transform: scaleX(0);
+  }
+}
+.demo-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+/* Every caption takes the same place, the tallest one's height. */
+.demo-captions {
+  display: grid;
+  flex: 1 1 320px;
+}
+.demo-captions > div {
+  grid-area: 1 / 1;
+  visibility: hidden;
+}
+.demo-captions > .on {
+  visibility: visible;
+}
+.demo-count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.demo-tag {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--select);
+  color: var(--select-ink);
+}
+.demo-captions h3 {
+  margin: 4px 0 2px;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+}
+.demo-captions h3 + p {
+  color: var(--soft);
+  font-size: 14px;
+}
+.demo-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.demo-dots {
+  display: flex;
+}
+/* Each dot takes a tap 24px wide, drawn as 8px; the step showing is a
+   longer blue dot. */
+.demo-dots button {
+  width: 24px;
+  min-height: 0;
+  height: 32px;
+  padding: 0;
+  background: none;
+}
+.demo-dots button::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--outline);
+}
+.demo-dots button:hover {
+  background: none;
+}
+.demo-dots button:hover::before {
+  background: var(--soft);
+}
+.demo-dots button[aria-selected="true"]::before {
+  width: 18px;
+  background: var(--primary);
+}
+/* A touch screen keeps no hover look on a button after a tap. */
+@media (hover: none) {
+  .demo-controls .icon-button:hover {
+    background: transparent;
+  }
+  .demo-dots button:hover::before {
+    background: var(--outline);
+  }
+  .demo-dots button[aria-selected="true"]:hover::before {
+    background: var(--primary);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* Until someone presses Play, the demo stays on its first step. */
+  .demo[data-auto] .demo-bar span {
+    animation-play-state: paused !important;
+  }
+  .demo-screen picture,
+  .demo-screen picture.on,
+  .demo-ring,
+  .demo-pointer {
+    transition: none;
+  }
+  .demo-tap {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  /* A phone: the phone pictures, as wide as the screen allows. */
+  .demo {
+    --demo-w: min(100%, 420px);
+  }
+  .demo-strip {
+    display: none;
+  }
+  .demo-screen {
+    aspect-ratio: 390 / 520;
+  }
+  .demo-ring {
+    left: var(--mx);
+    top: var(--my);
+    width: var(--mw);
+    height: var(--mh);
+  }
+  .demo-pointer,
+  .demo-tap {
+    left: var(--mpx);
+    top: var(--mpy);
+  }
+  .demo-foot {
+    justify-content: center;
+  }
+}
+@media (max-width: 400px) {
+  /* Back and Next, without the dots, on the narrowest phones. */
+  .demo-dots {
+    display: none;
+  }
+}
 /* A free try's pages say how long its dataset is kept. */
 .guest-note {
   margin-bottom: 20px;
@@ -1030,7 +1346,7 @@ button[aria-busy="true"] {
     display: none;
   }
   .landing-intro h1 {
-    font-size: 26px;
+    font-size: 28px;
   }
 }
 /* V1.2 multi-column uploads and instant grading */

@@ -8,12 +8,14 @@ import {
   Workflow,
 } from "lucide-react";
 import { GUEST_HOURS } from "@/lib/limits";
+import { Demo } from "./demo";
 import { TryUpload } from "./forms";
 import { Login } from "./login";
 
-// The first page for anyone signed out: what Eval Workbench does, a free
-// try with one dataset, and the usual sign-in form, so every link and
-// redirect that ends at "/" still finds it.
+// The first page for anyone signed out: what Eval Workbench does, a demo
+// that shows each step in the app, a free try with one dataset, and the
+// usual sign-in form, so every link and redirect that ends at "/" still
+// finds it.
 export function Landing({
   google,
   notice,
@@ -45,9 +47,18 @@ export function Landing({
             grades your app&apos;s answers, shows the pass rate and explains why
             each one passed or failed.
           </p>
+          <div className="landing-cta">
+            <a className="btn" href="#try">
+              Try it free
+            </a>
+            <Link className="btn secondary" href="/create-account">
+              Create account
+            </Link>
+          </div>
         </div>
+        <Demo />
         <div className="landing-grid">
-          <section className="panel try" aria-labelledby="try-title">
+          <section id="try" className="panel try" aria-labelledby="try-title">
             <h2 id="try-title">Try it without an account</h2>
             <p>
               Upload a CSV that already has your app&apos;s answers and grade it
