@@ -8,6 +8,7 @@ import { MENU_COOKIE } from "../menu";
 import { Submit } from "../submit";
 import {
   ArrowRight,
+  BookOpen,
   ChevronRight,
   Plus,
   Play,
@@ -51,6 +52,7 @@ import { connectionList } from "@/lib/db/connections";
 import { listTokens } from "@/lib/db/tokens";
 import { ciChoices } from "@/lib/db/ci";
 import { TokenForm, TokenList, WorkflowBuilder } from "../ci";
+import { CiHelp } from "../ci-help";
 import { API_RPM, MAX_TOKENS } from "@/lib/ci";
 import { connectionHost, formatLabels, CHATBOT_RPM } from "@/lib/connections";
 import {
@@ -129,6 +131,8 @@ const menu = [
       ["ci", "CI/CD", Workflow],
     ],
   ],
+  // A page of its own, open to everyone: /guide.
+  ["Help", [["guide", "Guide", BookOpen]]],
 ] as const;
 // The pages a visitor's free try opens: the Evaluate group of the menu.
 const guestPages = ["", "datasets", "runs", "compare"];
@@ -1131,60 +1135,75 @@ export default async function Page({
               waits for the result and fails the check when answers get worse.
             </p>
           </div>
-          {!tokens || !choices ? (
-            <p>CI/CD requires a signed-in account.</p>
-          ) : (
-            <div className="ci-grid">
-              <section className="panel key-card">
-                <div className="key-title">
-                  <h2>Access tokens</h2>
-                  <small>
-                    {tokens.length} of {MAX_TOKENS}
-                  </small>
+          <div className="ci-layout">
+            <div className="ci-columns">
+              {!tokens || !choices ? (
+                <p>CI/CD requires a signed-in account.</p>
+              ) : (
+                <div className="ci-grid">
+                  <section id="ci-tokens" className="panel key-card">
+                    <div className="key-title">
+                      <h2>Access tokens</h2>
+                      <small>
+                        {tokens.length} of {MAX_TOKENS}
+                      </small>
+                    </div>
+                    <p>
+                      GitHub uses a token to start runs on your account. Keep it
+                      in GitHub’s encrypted secrets, never in your code. Delete
+                      a token to stop it at once.
+                    </p>
+                    {access.role === "member" ? (
+                      <TokenForm count={tokens.length} />
+                    ) : (
+                      <p>Read-only accounts can’t make tokens.</p>
+                    )}
+                    <TokenList
+                      tokens={tokens.map((t) => ({
+                        id: t.id,
+                        name: t.name,
+                        hint: t.hint,
+                        made: utc(t.createdAt),
+                        used: t.lastUsedAt && utc(t.lastUsedAt),
+                      }))}
+                    />
+                  </section>
+                  <section className="panel key-card">
+                    <h2>GitHub Actions</h2>
+                    <p>
+                      Choose what to test. WorkBench writes the workflow file
+                      for you.
+                    </p>
+                    <WorkflowBuilder
+                      site={site}
+                      datasets={choices.datasets}
+                      chatbots={(chatbots ?? []).map(({ id, name, rpm }) => ({
+                        id,
+                        name,
+                        rpm,
+                      }))}
+                      runs={choices.runs}
+                    />
+                  </section>
+                  <details className="panel key-card api-help">
+                    <summary>Use the API from other tools</summary>
+                    <ApiHelp site={site} />
+                  </details>
                 </div>
-                <p>
-                  GitHub uses a token to start runs on your account. Keep it in
-                  GitHub’s encrypted secrets, never in your code. Delete a token
-                  to stop it at once.
-                </p>
-                {access.role === "member" ? (
-                  <TokenForm count={tokens.length} />
-                ) : (
-                  <p>Read-only accounts can’t make tokens.</p>
-                )}
-                <TokenList
-                  tokens={tokens.map((t) => ({
-                    id: t.id,
-                    name: t.name,
-                    hint: t.hint,
-                    made: utc(t.createdAt),
-                    used: t.lastUsedAt && utc(t.lastUsedAt),
-                  }))}
-                />
-              </section>
-              <section className="panel key-card">
-                <h2>GitHub Actions</h2>
-                <p>
-                  Choose what to test. WorkBench writes the workflow file for
-                  you.
-                </p>
-                <WorkflowBuilder
-                  site={site}
-                  datasets={choices.datasets}
-                  chatbots={(chatbots ?? []).map(({ id, name, rpm }) => ({
-                    id,
-                    name,
-                    rpm,
-                  }))}
-                  runs={choices.runs}
-                />
-              </section>
-              <details className="panel key-card api-help">
-                <summary>Use the API from other tools</summary>
-                <ApiHelp site={site} />
-              </details>
+              )}
+              <CiHelp
+                have={
+                  tokens && choices
+                    ? {
+                        datasets: choices.datasets.length,
+                        chatbots: chatbots?.length ?? 0,
+                        tokens: tokens.length,
+                      }
+                    : undefined
+                }
+              />
             </div>
-          )}
+          </div>
         </>
       );
     if (section === "keys" && !id)
@@ -1767,24 +1786,26 @@ export default async function Page({
           )}
         </>
       }
-      nav={(guest ? menu.slice(0, 1) : menu).map(([group, items]) => (
-        <div key={group} role="group" aria-labelledby={"menu-" + group}>
-          <p className="nav-group" id={"menu-" + group}>
-            {group}
-          </p>
-          {items.map(([path, title, Icon]) => (
-            <Link
-              className={path === section ? "active" : undefined}
-              aria-current={path === section ? "page" : undefined}
-              key={title}
-              href={"/" + path}
-            >
-              <Icon aria-hidden />
-              <span className="nav-label">{title}</span>
-            </Link>
-          ))}
-        </div>
-      ))}
+      nav={(guest ? menu.filter(([group]) => group !== "Connect") : menu).map(
+        ([group, items]) => (
+          <div key={group} role="group" aria-labelledby={"menu-" + group}>
+            <p className="nav-group" id={"menu-" + group}>
+              {group}
+            </p>
+            {items.map(([path, title, Icon]) => (
+              <Link
+                className={path === section ? "active" : undefined}
+                aria-current={path === section ? "page" : undefined}
+                key={title}
+                href={"/" + path}
+              >
+                <Icon aria-hidden />
+                <span className="nav-label">{title}</span>
+              </Link>
+            ))}
+          </div>
+        ),
+      )}
     >
       {access.role === "viewer" && (
         <p className="mb-5">

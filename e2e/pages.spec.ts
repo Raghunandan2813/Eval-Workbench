@@ -15,6 +15,7 @@ const sections = [
 test("every main page opens and fits the screen @mobile", async ({ page }) => {
   for (const [, path, title] of [
     ...sections,
+    ["", "/guide", "Guide"] as const,
     ["", "/privacy", "Privacy policy"] as const,
   ]) {
     const response = await page.goto(path);
@@ -115,27 +116,113 @@ test("a closed menu leaves its icons, keeps the page centred and stays closed", 
 test("on a short screen the last menu link can be reached, open or closed", async ({
   page,
 }) => {
-  // A phone on its side, with its browser bars: wide enough for the side
-  // menu, but too short for all of its links.
-  await page.setViewportSize({ width: 800, height: 360 });
   const button = page.getByRole("button", { name: "Main menu" });
   const last = page
     .getByRole("navigation", { name: "Main menu" })
-    .getByRole("link", { name: "CI/CD", exact: true });
+    .getByRole("link", { name: "Guide", exact: true });
   const heading = page.getByRole("heading", {
     level: 1,
-    name: "CI/CD",
+    name: "Guide",
     exact: true,
   });
-  for (const open of ["true", "false"]) {
-    await page.goto("/");
-    if (open === "false") await button.click();
-    await expect(button).toHaveAttribute("aria-expanded", open);
-    await last.scrollIntoViewIfNeeded();
-    await expect(last).toBeInViewport();
-    await last.click();
-    await expect(heading).toBeVisible();
+  // A phone on its side, with its browser bars: wide enough for the side
+  // menu, but too short for all of its links. Then short laptop windows,
+  // just under and just over the height where the menu stops scrolling
+  // with the page.
+  for (const height of [360, 500, 540]) {
+    await page.setViewportSize({ width: height < 400 ? 800 : 1280, height });
+    // Each size starts with the menu open, as a first visit does.
+    await page.context().clearCookies();
+    for (const open of ["true", "false"]) {
+      await page.goto("/");
+      if (open === "false") await button.click();
+      await expect(button).toHaveAttribute("aria-expanded", open);
+      await last.scrollIntoViewIfNeeded();
+      await expect(last, `${height}px, open ${open}`).toBeInViewport({
+        ratio: 1,
+      });
+      await last.click();
+      await expect(heading).toBeVisible();
+    }
   }
+});
+
+test("the guide's list of sections reaches each one, clear of the top bar @mobile", async ({
+  page,
+  isMobile,
+}) => {
+  await page.goto("/");
+  // On a phone the side menu opens on request.
+  if (isMobile) await page.getByRole("button", { name: "Main menu" }).click();
+  await page
+    .getByRole("navigation", { name: "Main menu" })
+    .getByRole("link", { name: "Guide", exact: true })
+    .click();
+  await expect(page).toHaveURL((url) => url.pathname === "/guide");
+  // On a phone the list is folded above the text.
+  if (isMobile)
+    await page.locator("summary").filter({ hasText: "On this page" }).click();
+  const links = page
+    .getByRole("navigation", { name: "On this page" })
+    .getByRole("link");
+  const count = await links.count();
+  expect(count).toBeGreaterThanOrEqual(10);
+  // Every link in the text leads to a part of the page. "#top" is the
+  // browser's own name for the top of the page.
+  const missing = await page.evaluate(() =>
+    [...document.querySelectorAll('main a[href^="#"]')]
+      .map((a) => a.getAttribute("href")!.slice(1))
+      .filter((id) => id !== "top" && !document.getElementById(id)),
+  );
+  expect(missing, "links to missing parts of the guide").toEqual([]);
+  const bar = (await page.getByRole("banner").boundingBox())!;
+  for (let i = 0; i < count; i++) {
+    const link = links.nth(i);
+    const name = (await link.textContent())!;
+    const hash = (await link.getAttribute("href"))!;
+    await link.click();
+    await expect(page).toHaveURL((url) => url.hash === hash);
+    const heading = page.getByRole("heading", { level: 2, name, exact: true });
+    await expect(heading, name).toBeInViewport();
+    const top = (await heading.boundingBox())!.y;
+    expect(top, name + " is under the top bar").toBeGreaterThanOrEqual(
+      bar.y + bar.height,
+    );
+  }
+});
+
+test("CI/CD's help sits beside the page when it's wide and under it when it isn't @mobile", async ({
+  page,
+  isMobile,
+}) => {
+  await page.goto("/ci");
+  const notice = page.getByText("CI/CD requires a signed-in account.");
+  const help = page.getByRole("complementary", { name: "How CI/CD works" });
+  await expect(help).toBeVisible();
+  await expect(
+    help.getByRole("link", { name: "Read the step-by-step CI/CD guide" }),
+  ).toHaveAttribute("href", "/guide#ci-cd");
+  // Without an account there is nothing to check off.
+  await expect(help.getByText("Before your first check")).toHaveCount(0);
+  const beside = async () => {
+    const a = (await notice.boundingBox())!;
+    const b = (await help.boundingBox())!;
+    if (b.x >= a.x + a.width && b.y < a.y + a.height) return "beside";
+    return b.y >= a.y + a.height ? "under" : "overlapping";
+  };
+  if (isMobile) {
+    expect(await beside()).toBe("under");
+    return;
+  }
+  // The page's own width decides, not the screen's: a laptop screen with
+  // the side menu open is too narrow, and wide enough once it's closed.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  expect(await beside()).toBe("under");
+  await page.getByRole("button", { name: "Main menu" }).click();
+  await expect.poll(beside).toBe("beside");
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await page.getByRole("button", { name: "Main menu" }).click();
+  await expect.poll(beside).toBe("beside");
 });
 
 test("on a phone the menu opens on request and closes after a pick @mobile", async ({
