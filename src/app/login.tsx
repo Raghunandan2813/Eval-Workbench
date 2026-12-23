@@ -13,15 +13,33 @@ import {
 } from "./session";
 import { Submit } from "./submit";
 
+// A page of its own, or a panel on the landing page, which has its own
+// heading and brand.
 function Shell({
   title,
   intro,
   children,
+  embedded = false,
 }: {
   title: string;
   intro: ReactNode;
   children: ReactNode;
+  embedded?: boolean;
 }) {
+  if (embedded)
+    return (
+      <section
+        className="panel form auth-panel"
+        id="sign-in"
+        aria-labelledby="sign-in-title"
+      >
+        <div className="auth-heading">
+          <h2 id="sign-in-title">{title}</h2>
+          <p>{intro}</p>
+        </div>
+        {children}
+      </section>
+    );
   return (
     <main className="auth">
       <div className="brand mb-8">
@@ -66,10 +84,12 @@ function Confirmation({
   email,
   message,
   resend,
+  embedded,
 }: {
   email: string;
   message: string;
   resend: (form: FormData) => void;
+  embedded: boolean;
 }) {
   const instructions = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -77,6 +97,7 @@ function Confirmation({
   }, []);
   return (
     <Shell
+      embedded={embedded}
       title="Check your email"
       intro={
         <>
@@ -111,7 +132,7 @@ function Confirmation({
         )}
       </form>
       {/* A full navigation also clears action state when the path is unchanged. */}
-      <a className="btn" href="/">
+      <a className="btn" href="/sign-in">
         Back to sign in
       </a>
       <a className="accent auth-switch" href="/create-account">
@@ -125,10 +146,13 @@ export function Login({
   google,
   notice = "",
   create = false,
+  embedded = false,
 }: {
   google: boolean;
   notice?: string;
   create?: boolean;
+  // A panel on the landing page instead of a page of its own.
+  embedded?: boolean;
 }) {
   const [state, action] = useActionState<EmailState, FormData>(
     create ? createAccount : signIn,
@@ -146,10 +170,12 @@ export function Login({
         email={resent.email || state.email}
         message={resent.message}
         resend={resend}
+        embedded={embedded}
       />
     );
   return (
     <Shell
+      embedded={embedded}
       title={create ? "Create your account" : "Sign in"}
       intro={
         create
@@ -219,7 +245,7 @@ export function Login({
       </form>
       <p className="auth-switch">
         {create ? "Already have an account?" : "New to Eval Workbench?"}{" "}
-        <Link className="accent" href={create ? "/" : "/create-account"}>
+        <Link className="accent" href={create ? "/sign-in" : "/create-account"}>
           {create ? "Sign in" : "Create account"}
         </Link>
       </p>
@@ -246,7 +272,7 @@ export function ForgotPassword({ expired }: { expired: boolean }) {
         </label>
         <p aria-live="polite">{message}</p>
         <Submit pending="Sending…">Send reset link</Submit>
-        <Link className="accent" href="/">
+        <Link className="accent" href="/sign-in">
           Back to sign in
         </Link>
       </form>

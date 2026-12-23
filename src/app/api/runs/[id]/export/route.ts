@@ -1,16 +1,16 @@
-import { account } from "@/lib/auth";
+import { viewer } from "@/lib/auth";
 import { exportAllowed, exportPage, exportRun } from "@/lib/db/store";
 import { exportStream } from "@/lib/export";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-// Download one of your runs as CSV.
+// Download one of your runs as CSV, including a free try's runs.
 export async function GET(
   _: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const headers = { "Cache-Control": "private, no-store" };
-  const user = await account();
+  const user = await viewer();
   if (!user || user.access.role === "disabled")
     return new Response(null, { status: 401, headers });
   const { id } = await params;

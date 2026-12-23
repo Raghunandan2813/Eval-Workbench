@@ -25,8 +25,11 @@ function key(name: string) {
 
 export function guessRole(name: string): ColumnRole {
   const k = key(name);
-  // An unnamed column was always ignored before V1.2.
-  if (!k) return "ignore";
+  // An unnamed column was always ignored before V1.2. A "#" column numbers
+  // the rows, and response times and token counts describe a run, not a
+  // test case, as in a run's own Export CSV.
+  if (!k || k === "#" || /^(latency(_ms)?|tokens_(in|out))$/.test(k))
+    return "ignore";
   if (
     /^(expected|correct|gold|ground_?truth|ideal)/.test(k) ||
     /^(answers?|labels?|targets?|truth|reference(_answers?)?)(_?\d+)?$/.test(k)
@@ -43,12 +46,28 @@ export function guessRole(name: string): ColumnRole {
   return "input";
 }
 
+// The columns a run's Export CSV adds after the dataset's own, which a
+// re-uploaded export skips: the old run's grade and request details.
+const exportExtras = new Set([
+  "result",
+  "error",
+  "latency_ms",
+  "tokens_in",
+  "tokens_out",
+]);
+
 // Guess every column. A file with more guessed columns than a dataset can
 // use keeps the original format: only "input" and "expected" are read,
 // exactly as before V1.2. A person can still choose other roles.
 export function guessRoles(names: string[]): ColumnRole[] {
+  // A run's own export starts with "#" and has a "result" column. In other
+  // files, "result" or "error" can be a dataset's own input.
+  const exported =
+    names[0]?.trim() === "#" && names.some((name) => key(name) === "result");
   const roles = names.map((name) =>
-    name.length > MAX_COLUMN_NAME || name.includes("\0")
+    name.length > MAX_COLUMN_NAME ||
+    name.includes("\0") ||
+    (exported && exportExtras.has(key(name)))
       ? "ignore"
       : guessRole(name),
   );

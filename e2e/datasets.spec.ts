@@ -135,3 +135,56 @@ test("the upload form explains a CSV it can't use", async ({ page }) => {
   await expect(page.getByText(problem)).toHaveCount(0);
   await expect(create).toBeEnabled();
 });
+
+test("a run's own export uploads again, ready to grade its output", async ({
+  page,
+}) => {
+  await page.goto("/datasets/new");
+  await page.getByLabel("Dataset name").fill("E2E export");
+  // What Export CSV writes for a model run: its row number, the dataset's
+  // columns, the run's answer, then its grade, error, time and tokens.
+  const exported = [
+    "#,question,context,expected,expected_2,output,result,error,latency_ms,tokens_in,tokens_out",
+    "1,What is 2 + 2?,Math,4,four,4,Passed,,120,10,2",
+    "2,Which planet is the largest?,Astronomy,Jupiter,,Saturn,Failed,,98,12,3",
+  ].join("\r\n");
+  await page.getByLabel("Test cases").setInputFiles({
+    name: "run-abc1234.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("\uFEFF" + exported + "\r\n"),
+  });
+  await expect(page.locator('input[name="roles"]')).toHaveValue(
+    JSON.stringify([
+      "ignore",
+      "input",
+      "input",
+      "answer",
+      "answer",
+      "output",
+      "ignore",
+      "ignore",
+      "ignore",
+      "ignore",
+      "ignore",
+    ]),
+  );
+  const columns = page.getByRole("group", { name: "Columns" });
+  await expect(columns.getByText("question · {{question}}")).toBeVisible();
+  await page.getByRole("button", { name: "Create dataset" }).click();
+
+  await page.waitForURL((url) => url.pathname.startsWith("/datasets/d-"));
+  await expect(page.getByText("2 test cases")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "output" })).toBeChecked();
+  // The export's row numbers, and the old run's grade, time and tokens,
+  // aren't part of the dataset: its first input is the question.
+  const header = page.locator("thead");
+  await expect(header.getByText("Input · {{question}}")).toBeVisible();
+  await expect(header.getByText("Input · {{input}}")).toHaveCount(0);
+  for (const name of ["result", "error", "latency_ms", "tokens_in"])
+    await expect(header.getByText(name, { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Grade now" }).click();
+  await page.waitForURL((url) => url.pathname.startsWith("/runs/r-"));
+  await expect(
+    page.getByText('Graded the uploaded "output" column with no model call.'),
+  ).toBeVisible();
+});

@@ -837,7 +837,8 @@ button[aria-busy="true"] {
   max-width: 440px;
   margin-inline: auto;
 }
-.auth form {
+/* The sign-in form on a page of its own or as the landing page's panel. */
+:is(.auth, .auth-panel) form {
   display: contents;
 }
 .auth-heading p,
@@ -852,10 +853,10 @@ button[aria-busy="true"] {
 }
 .password-label a,
 .auth-switch a,
-.auth p a {
+:is(.auth, .auth-panel) p a {
   font-size: 13px;
 }
-.auth .accent:hover {
+:is(.auth, .auth-panel) .accent:hover {
   text-decoration: underline;
 }
 .auth-switch {
@@ -919,6 +920,811 @@ button[aria-busy="true"] {
 .google svg {
   width: 18px;
   height: 18px;
+}
+/* The landing page: what the site does, the free try beside the sign-in
+   form, side by side on a wide screen and one above the other on a phone. */
+.landing-bar {
+  padding-left: 16px;
+}
+.landing-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.landing-actions .btn {
+  white-space: nowrap;
+}
+/* The first view: what the site does on the left, a small example of its
+   results on the right, or under it on narrower screens. */
+.landing-intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr);
+  align-items: center;
+  gap: 48px;
+  margin: 24px 0 64px;
+}
+.landing-intro h1 {
+  margin: 0;
+  font-size: clamp(30px, 14px + 3vw, 44px);
+  line-height: 1.12;
+  letter-spacing: -1px;
+  text-wrap: balance;
+}
+.landing-lead {
+  max-width: 560px;
+  margin-top: 16px;
+  color: var(--soft);
+  font-size: 17px;
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+.landing-cta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 28px;
+}
+.landing-cta .btn {
+  min-height: 44px;
+  padding: 10px 24px;
+  font-size: 15px;
+}
+.landing-note {
+  margin-top: 14px;
+}
+/* Shown on a phone only, where the top bar keeps Create account. */
+.landing-signin {
+  display: none;
+  margin-top: 8px;
+}
+.landing-signin a {
+  color: var(--primary);
+  font-weight: 500;
+}
+/* Rows of a run as the app shows them: the question and its result, the
+   answers, and why a failed one failed. */
+.landing-example {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.landing-example figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--muted);
+  font-size: 13px;
+}
+.landing-example figcaption b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.landing-example li {
+  padding: 14px 16px;
+}
+.landing-example li + li {
+  border-top: 1px solid var(--line-soft);
+}
+.landing-example b {
+  color: var(--soft);
+  font-weight: 500;
+}
+.example-question {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+}
+.example-why {
+  margin-top: 8px;
+  padding-left: 10px;
+  border-left: 2px solid var(--bad);
+  color: var(--soft);
+}
+@media (max-width: 960px) {
+  .landing-intro {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+    margin-top: 8px;
+  }
+}
+/* A link to the free try or the sign-in form scrolls it to just under the
+   top bar, not behind it. */
+:is(#try, #sign-in) {
+  scroll-margin-top: calc(var(--bar-h) + 16px);
+}
+.landing-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 24px;
+}
+.landing-grid .try {
+  flex: 3 1 420px;
+  min-width: 0;
+  padding: 24px;
+}
+.landing-grid .auth-panel {
+  flex: 2 1 340px;
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+}
+:is(.try, .auth-panel) h2 {
+  margin: 0;
+}
+.try h2 + p {
+  margin-top: 5px;
+}
+.try-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin-top: 18px;
+}
+/* The sections under the demo: a heading with a line about it, then a row
+   of cards or the app's parts as steps. */
+.uses,
+.flow {
+  margin-bottom: 64px;
+}
+.landing-head h2 {
+  margin: 0;
+  font-size: 24px;
+  letter-spacing: -0.4px;
+}
+.landing-head p {
+  margin-top: 6px;
+  color: var(--soft);
+  font-size: 15px;
+}
+.landing-head.center {
+  margin-bottom: 32px;
+  text-align: center;
+}
+.landing-head.center h2 {
+  justify-content: center;
+}
+.carousel-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.carousel-head .landing-head {
+  flex: 1;
+  min-width: 0;
+}
+.carousel-controls {
+  display: flex;
+  gap: 8px;
+}
+.carousel-controls[hidden] {
+  display: none;
+}
+.carousel-controls .icon-button {
+  border: 1px solid var(--line);
+}
+.carousel-controls .icon-button[aria-disabled="true"] {
+  opacity: 0.38;
+  cursor: default;
+  background: transparent;
+}
+/* The row scrolls in its own box and stops with a card at its left edge.
+   The two buttons take the scrollbar's place. */
+.carousel-track {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  border-radius: 12px;
+}
+.carousel-track::-webkit-scrollbar {
+  display: none;
+}
+.use-list {
+  display: flex;
+  gap: 16px;
+}
+/* Three cards and part of a fourth on a laptop, one and a bit on a phone. */
+.use-list > li {
+  flex: 0 0 min(320px, 85%);
+  scroll-snap-align: start;
+}
+.use {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  transition:
+    border-color 0.2s,
+    background-color 0.2s;
+}
+@media (hover: hover) {
+  .use:hover {
+    border-color: var(--outline);
+    background: var(--raised);
+  }
+}
+.use-tag {
+  align-self: flex-start;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--select);
+  color: var(--select-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+.use-tag[data-production] {
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.use h3 {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.use h3 svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--primary);
+}
+/* The words take the spare height, so the paths line up across cards. */
+.use > p {
+  flex: 1;
+  color: var(--soft);
+  font-size: 14px;
+}
+.use-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line-soft);
+}
+.use-path li {
+  display: flex;
+  align-items: center;
+}
+.use-path span {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--soft);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+/* A small arrow between two places, drawn so a screen reader skips it. */
+.use-path li + li::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin: 0 8px 0 6px;
+  border-top: 1.5px solid var(--muted);
+  border-right: 1.5px solid var(--muted);
+  transform: rotate(45deg);
+}
+/* The app's parts as steps on one line, joined from the first to the last,
+   with a light that runs along the line. */
+.flow-diagram {
+  --gap: 24px;
+  --node: 48px;
+  position: relative;
+}
+.flow-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--gap);
+  text-align: center;
+}
+.flow-node {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: var(--node);
+  height: var(--node);
+  margin: 0 auto 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--primary);
+  /* A ring of the page's colour where the line meets the circle. */
+  box-shadow: 0 0 0 6px var(--bg);
+}
+.flow-node svg {
+  width: 22px;
+  height: 22px;
+}
+.flow-steps h3 {
+  font-size: 16px;
+  font-weight: 600;
+}
+.flow-steps p {
+  margin-top: 6px;
+  color: var(--soft);
+  font-size: 14px;
+}
+/* From the first circle's centre to the last's: half a column in from each
+   side. */
+.flow-line {
+  position: absolute;
+  top: calc(var(--node) / 2 - 1px);
+  right: calc((100% - 3 * var(--gap)) / 8);
+  left: calc((100% - 3 * var(--gap)) / 8);
+  height: 2px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--line);
+}
+/* The light is drawn at the start of a strip as long as the line, and the
+   strip slides along it, out of sight at both ends. */
+.flow-line span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--primary) 6%,
+    transparent 12%
+  );
+  transform: translateX(-12%);
+}
+.flow-note {
+  margin-top: 28px;
+  text-align: center;
+}
+@media (max-width: 900px) {
+  /* Narrower screens: the steps one under the other, each circle joined to
+     the next by a short line. */
+  .flow-line {
+    display: none;
+  }
+  .flow-steps {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 560px;
+    margin: 0 auto;
+    text-align: left;
+  }
+  .flow-steps li {
+    position: relative;
+    display: grid;
+    grid-template-columns: var(--node) minmax(0, 1fr);
+    column-gap: 16px;
+  }
+  .flow-node {
+    grid-row: span 2;
+    margin: 0;
+  }
+  .flow-steps h3 {
+    display: flex;
+    align-items: center;
+    min-height: var(--node);
+  }
+  .flow-steps p {
+    margin-top: 0;
+  }
+  .flow-steps li:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    top: calc(var(--node) + 6px);
+    bottom: calc(6px - var(--gap));
+    left: calc(var(--node) / 2 - 1px);
+    width: 2px;
+    background: var(--line);
+  }
+}
+@keyframes landing-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+@keyframes flow-run {
+  to {
+    transform: translateX(100%);
+  }
+}
+/* A little motion, only for those who haven't asked for less. */
+@media (prefers-reduced-motion: no-preference) {
+  /* The first view's words rise into place, one after the other, then
+     the example. */
+  .landing-text > *,
+  .landing-example {
+    animation: landing-rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+  .landing-text > :nth-child(2) {
+    animation-delay: 0.07s;
+  }
+  .landing-text > :nth-child(n + 3) {
+    animation-delay: 0.14s;
+  }
+  .landing-example {
+    animation-delay: 0.2s;
+  }
+  .flow-line span {
+    animation: flow-run 5s linear infinite;
+  }
+  /* Sections fade up as they scroll into view, in browsers that can tie
+     that to scrolling; the others simply show them. */
+  @supports (animation-timeline: view()) {
+    .reveal {
+      animation-name: landing-rise;
+      animation-fill-mode: both;
+      animation-timing-function: linear;
+      animation-timeline: view();
+      animation-range: entry 0% entry 45%;
+    }
+  }
+}
+.landing-footer {
+  margin-top: 32px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line-soft);
+}
+/* The landing page's demo: a window with pictures of the app, a pointer
+   that moves, clicks, types and picks over them, and a progress bar, then
+   the step's words and its controls. All of it is placed in percent of the
+   pictures (demo-shots.json), so it fits at any size; a phone gets the
+   phone pictures and their own places. */
+.demo {
+  /* As large as fits on the screen under the top bar, with the words. */
+  --demo-w: min(100%, max(640px, (100svh - 236px) * 1.6));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 64px;
+}
+.demo h2 {
+  margin: 0;
+  font-size: 24px;
+  letter-spacing: -0.4px;
+}
+.demo-intro {
+  margin-top: -8px;
+  color: var(--soft);
+  font-size: 15px;
+  text-align: center;
+}
+.demo-window,
+.demo-foot {
+  width: var(--demo-w);
+}
+.demo-window {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--surface);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 0.4);
+}
+.demo-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.demo-strip span {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--line);
+}
+/* The page's name, in the middle: the dots' width again on its right. */
+.demo-strip b {
+  flex: 1;
+  min-width: 0;
+  margin-right: 42px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.demo-screen {
+  position: relative;
+  aspect-ratio: 1280 / 800;
+  overflow: hidden;
+  background: var(--bg);
+  /* A sideways swipe changes the step; an up or down one scrolls. */
+  touch-action: pan-y;
+  user-select: none;
+  /* One CSS pixel of the pictured page, for what's drawn over it. */
+  container-type: inline-size;
+  --u: calc(100cqw / 1280);
+}
+.demo-screen :is(picture, img),
+.demo-scene,
+.demo-marks,
+.demo-hand {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+/* A new step fades in over the old one, which goes after it. */
+.demo-scene {
+  opacity: 0;
+  transition: opacity 0s 0.4s;
+}
+.demo-scene.on {
+  z-index: 1;
+  opacity: 1;
+  transition: opacity 0.4s;
+}
+/* A step's later pictures wait for their turn (demo.tsx). */
+.demo-scene picture + picture {
+  opacity: 0;
+}
+.demo-marks,
+.demo-hand {
+  z-index: 2;
+  pointer-events: none;
+}
+.demo-ring,
+.demo-focus,
+.demo-menu,
+.demo-caret,
+.demo-hand {
+  position: absolute;
+  opacity: 0;
+}
+/* Something pointed at, in a ring, the rest a little darker. */
+.demo-ring {
+  border-radius: 10px;
+  box-shadow:
+    0 0 0 2px var(--primary),
+    0 0 0 100vmax rgb(0 0 0 / 0.25);
+}
+/* A box being typed into or a list being opened, as the app marks focus. */
+.demo-focus {
+  border-radius: calc(8 * var(--u));
+  box-shadow: 0 0 0 2px var(--primary);
+}
+.demo-caret {
+  width: 2px;
+  background: var(--ink);
+}
+/* An open list, like the browser's own, in the pictured page's size. */
+.demo-menu {
+  display: flex;
+  flex-direction: column;
+  padding: calc(4 * var(--u)) 0;
+  border: 1px solid var(--line);
+  border-radius: calc(8 * var(--u));
+  background: var(--raised);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
+  color: var(--ink);
+  font-size: calc(14 * var(--u));
+  line-height: 1;
+}
+.demo-menu span {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  padding: 0 calc(12 * var(--u));
+  overflow: hidden;
+  white-space: nowrap;
+}
+/* The highlight, one option tall; demo.tsx moves it down the list. */
+.demo-menu b {
+  position: absolute;
+  inset: calc(4 * var(--u)) 0 auto;
+  height: calc((100% - 8 * var(--u)) / var(--rows));
+  background: var(--select);
+}
+/* The pointer's tip is the hand's top left corner: demo.tsx moves the
+   whole layer, which the graphics card does without redrawing. */
+.demo-pointer,
+.demo-tap {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.demo-pointer {
+  width: 22px;
+  height: 28px;
+  translate: -2px -2px;
+  transform-origin: 2px 2px;
+  fill: #fff;
+  stroke: #202124;
+  stroke-width: 1.4px;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.5));
+}
+.demo-tap {
+  width: 34px;
+  height: 34px;
+  margin: -17px 0 0 -17px;
+  border: 2px solid var(--primary);
+  border-radius: 50%;
+  opacity: 0;
+}
+.demo-bar {
+  height: 3px;
+  background: var(--track);
+}
+/* The step's time: demo.tsx fills it, and the next step starts when it's
+   full. */
+.demo-bar span {
+  display: block;
+  height: 100%;
+  background: var(--primary);
+  transform: scaleX(0);
+  transform-origin: left;
+}
+.demo-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+/* Every caption takes the same place, the tallest one's height. */
+.demo-captions {
+  display: grid;
+  flex: 1 1 320px;
+}
+.demo-captions > div {
+  grid-area: 1 / 1;
+  visibility: hidden;
+}
+.demo-captions > .on {
+  visibility: visible;
+}
+.demo-count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.demo-tag {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--select);
+  color: var(--select-ink);
+}
+.demo-captions h3 {
+  margin: 4px 0 2px;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+}
+.demo-captions h3 + p {
+  color: var(--soft);
+  font-size: 14px;
+}
+.demo-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.demo-dots {
+  display: flex;
+}
+/* Each dot takes a tap 24px wide, drawn as 8px; the step showing is a
+   longer blue dot. */
+.demo-dots button {
+  width: 24px;
+  min-height: 0;
+  height: 32px;
+  padding: 0;
+  background: none;
+}
+.demo-dots button::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--outline);
+}
+.demo-dots button:hover {
+  background: none;
+}
+.demo-dots button:hover::before {
+  background: var(--soft);
+}
+.demo-dots button[aria-selected="true"]::before {
+  width: 18px;
+  background: var(--primary);
+}
+/* A touch screen keeps no hover look on a button after a tap. */
+@media (hover: none) {
+  .demo-controls .icon-button:hover {
+    background: transparent;
+  }
+  .demo-dots button:hover::before {
+    background: var(--outline);
+  }
+  .demo-dots button[aria-selected="true"]:hover::before {
+    background: var(--primary);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .demo-scene,
+  .demo-scene.on {
+    transition: none;
+  }
+}
+@media (max-width: 760px) {
+  /* A phone: the phone pictures, as wide as the screen allows. */
+  .demo {
+    --demo-w: min(100%, 420px);
+  }
+  .demo-strip {
+    display: none;
+  }
+  .demo-screen {
+    aspect-ratio: 390 / 520;
+    --u: calc(100cqw / 390);
+  }
+  .demo-foot {
+    justify-content: center;
+  }
+}
+@media (max-width: 400px) {
+  /* Back and Next, without the dots, on the narrowest phones. */
+  .demo-dots {
+    display: none;
+  }
+}
+/* A free try's pages say how long its dataset is kept. */
+.guest-note {
+  margin-bottom: 20px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: var(--select);
+  overflow-wrap: anywhere;
+}
+.guest-note p {
+  color: var(--select-ink);
+}
+.guest-note :is(b, a) {
+  color: var(--ink);
+  font-weight: 600;
+}
+.guest-note a {
+  text-decoration: underline;
+}
+@media (max-width: 480px) {
+  /* A phone's top bar keeps one action: the page under it offers the
+     other (the landing page's sign-in form, a free try's note). */
+  .phone-hidden {
+    display: none;
+  }
+  .landing-signin {
+    display: block;
+  }
+  .landing-lead {
+    font-size: 16px;
+  }
 }
 /* V1.2 multi-column uploads and instant grading */
 .columns {
@@ -1380,8 +2186,8 @@ th small {
 }
 /* Pass rate by run: 20px bars on a 0–100% scale of 180px, with 24px above
    for the number on a full bar. Grid lines sit at 100, 75, 50 and 25%. On
-   a very narrow screen the chart scrolls sideways, and starts at its right
-   end, where the newest runs are. */
+   a screen under 352px wide the chart scrolls sideways, and starts at its
+   right end, where the newest runs are; a 360px phone shows all of it. */
 .plot-scroll {
   margin-top: 16px;
   overflow-x: auto;
@@ -1390,7 +2196,7 @@ th small {
 .plot {
   display: flex;
   gap: 8px;
-  min-width: 300px;
+  min-width: 270px;
   direction: ltr;
 }
 .plot-y {

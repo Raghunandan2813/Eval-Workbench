@@ -49,7 +49,9 @@
     "test:activity:10k": "node tests/signin-datasets.mjs --headroom",
     "test:pooler": "node --import tsx tests/pooler.mjs",
     "test:ci": "node --import tsx tests/ci-api.mjs",
-    "test:dashboard": "node tests/dashboard-stack.mjs"
+    "test:dashboard": "node tests/dashboard-stack.mjs",
+    "test:guest": "node tests/guest-stack.mjs",
+    "demo:shots": "node --import tsx tests/demo-shots.mjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.3",

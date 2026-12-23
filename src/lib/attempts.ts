@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { isIPv4 } from "node:net";
 import { type SQL, sql } from "drizzle-orm";
 import { usage } from "./db/schema";
-import { db, rows, type Database } from "./db/store";
+import { db, limit, rows, type Database } from "./db/store";
 
 // Each rule allows `max` events per fixed window of `seconds`. Counters live in
 // the shared usage table, so every web process and serverless instance sees
@@ -164,6 +164,60 @@ export async function requestGate(
   if (counted.length === 2) return null;
   for (const { key } of counted) await release(conn, key);
   return Math.max(account.wait, client.wait);
+}
+
+// Free datasets uploaded without an account, per UTC day. A network
+// address gets a few, so one person can't fill the free try, and the site
+// a fixed number, so free data stays small whatever the traffic.
+const DAY = 24 * 60 * 60;
+export const guestRules = {
+  guestClient: { name: "guest-client", max: 5, seconds: DAY },
+  guestSite: { name: "guest-site", max: 500, seconds: DAY },
+} satisfies Record<string, Rule>;
+
+// Reserve one free dataset for this address and for the site. A refusal
+// leaves both counters unchanged and says which limit was reached. An
+// allowed upload that then fails gives its reservation back.
+export async function guestGate(
+  ip: string | null,
+  conn: Database | null = db,
+  now = Date.now(),
+): Promise<
+  | { release: () => Promise<void> }
+  | { refused: "client" | "site"; retryAfter: number }
+> {
+  if (!conn) return { release: async () => {} };
+  const { guestClient } = guestRules;
+  const guestSite = {
+    ...guestRules.guestSite,
+    max: limit("GUEST_DAILY_LIMIT", guestRules.guestSite.max),
+  };
+  const client = slot(guestClient, clientSubject(ip), now);
+  const site = slot(guestSite, "site", now);
+  const counted = await rows<{ key: string }>(
+    conn,
+    sql`insert into ${usage} as u ("key", "used")
+    values (${client.key}, 1), (${site.key}, 1)
+    on conflict ("key") do update set "used" = u."used" + 1
+    where u."used" < case when u."key" = ${client.key}
+      then ${guestClient.max}::int else ${guestSite.max}::int end
+    returning u."key"`,
+  );
+  await sweepSometimes(conn, now);
+  if (counted.length === 2)
+    return {
+      release: async () => {
+        await release(conn, client.key);
+        await release(conn, site.key);
+      },
+    };
+  for (const { key } of counted) await release(conn, key);
+  // When both are full, the site's limit is the one to report.
+  const siteFull = !counted.some((c) => c.key === site.key);
+  return {
+    refused: siteFull ? "site" : "client",
+    retryAfter: (siteFull ? site : client).wait,
+  };
 }
 
 // After a successful password reset the owner may sign in again at once.

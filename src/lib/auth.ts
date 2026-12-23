@@ -1,6 +1,9 @@
 import { cache } from "react";
 import { isIP } from "node:net";
 import { workspaceAccess } from "./access";
+import { claimGuest, guestDataset } from "./db/guests";
+import { db } from "./db/store";
+import { GUEST_COOKIE, guestAccess, guestOwner } from "./guest";
 import { cookies, headers } from "next/headers";
 import { createClient, type SupportedStorage } from "@supabase/supabase-js";
 import { redirect } from "next/navigation";
@@ -96,12 +99,23 @@ type Tokens = { access_token: string; refresh_token: string };
 export async function startSession(session: {
   access_token: string;
   expires_in: number;
+  user?: { id: string };
 }) {
-  (await cookies()).set(sessionName, session.access_token, {
+  const jar = await cookies();
+  jar.set(sessionName, session.access_token, {
     ...cookieBase,
     // setSession reports a fractional lifetime; Max-Age must be whole seconds.
     maxAge: Math.max(0, Math.floor(session.expires_in)),
   });
+  // A free try in this browser moves into the account, whichever way the
+  // person signed in. If moving fails, the cookie stays and the next
+  // sign-in tries again; signing in itself never fails because of it.
+  const guest = guestOwner(jar.get(GUEST_COOKIE)?.value);
+  if (guest && session.user)
+    try {
+      await claimGuest(guest, session.user.id);
+      jar.delete(GUEST_COOKIE);
+    } catch {}
 }
 // A reset link signs the person in only far enough to choose a new password.
 export async function saveRecovery({ access_token, refresh_token }: Tokens) {
@@ -203,4 +217,33 @@ export async function requiredAccount() {
   const user = await account();
   if (!user) redirect("/");
   return user;
+}
+
+// A visitor's free dataset, when no one is signed in and the cookie's
+// dataset still exists. ./guest.ts explains the free try.
+export const guestVisitor = cache(async () => {
+  const owner = guestOwner((await cookies()).get(GUEST_COOKIE)?.value);
+  const dataset = owner && db ? await guestDataset(owner) : null;
+  return owner && dataset ? { owner, dataset } : null;
+});
+// Who a page or action is for: the signed-in account or, only when no one
+// is signed in, a visitor's free try. Signed-in requests never read the
+// guest cookie.
+export async function viewer() {
+  const user = await account();
+  if (user) return { ...user, guest: null };
+  const visitor = await guestVisitor();
+  return visitor
+    ? {
+        id: visitor.owner,
+        email: undefined,
+        access: guestAccess,
+        guest: visitor.dataset,
+      }
+    : null;
+}
+export async function requiredViewer() {
+  const v = await viewer();
+  if (!v) redirect("/");
+  return v;
 }

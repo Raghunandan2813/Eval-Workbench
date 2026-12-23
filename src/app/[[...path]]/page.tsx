@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
+import { after } from "next/server";
 import Form from "next/form";
 import { WorkspaceLink as Link, CompareForm, PageJump } from "../navigation";
 import { Shell } from "../shell";
@@ -30,8 +31,11 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { account, googleEnabled, siteOrigin } from "@/lib/auth";
+import { account, googleEnabled, guestVisitor, siteOrigin } from "@/lib/auth";
 import { Login } from "../login";
+import { Landing } from "../landing";
+import { guestAccess, guestTimeLeft } from "@/lib/guest";
+import { sweepGuestsSometimes } from "@/lib/db/guests";
 import { signOut } from "../session";
 import {
   workspace,
@@ -126,6 +130,8 @@ const menu = [
     ],
   ],
 ] as const;
+// The pages a visitor's free try opens: the Evaluate group of the menu.
+const guestPages = ["", "datasets", "runs", "compare"];
 // A chatbot run shows the connection name saved when it started.
 const model = (r: Run) =>
   runModelName(r) +
@@ -716,24 +722,30 @@ export default async function Page({
   if (extra) notFound();
   const q = await searchParams;
   const user = await account();
-  if (!user)
-    return (
-      <Login
-        google={await googleEnabled()}
-        notice={
-          q.auth === "full"
-            ? accountsFullMessage
-            : q.auth === "cancelled"
-              ? "Google sign-in was cancelled."
-              : q.auth === "confirmation"
-                ? "We couldn't sign you in from this link. Try your email and password. If you still need confirmation, you can request a new link there."
-                : q.auth === "failed"
-                  ? "Google sign-in did not finish. Please try again."
-                  : ""
-        }
-      />
-    );
-  const { access, id: owner } = user;
+  // A visitor's free try, read only when no one is signed in. It opens the
+  // visitor's own dataset, its runs and the overview; other pages ask them
+  // to sign in. lib/guest.ts explains the free try.
+  const visitor = user ? null : await guestVisitor();
+  if (!user && (!visitor || q.auth || !guestPages.includes(section))) {
+    const google = await googleEnabled();
+    const notice =
+      q.auth === "full"
+        ? accountsFullMessage
+        : q.auth === "cancelled"
+          ? "Google sign-in was cancelled."
+          : q.auth === "confirmation"
+            ? "We couldn't sign you in from this link. Try your email and password. If you still need confirmation, you can request a new link there."
+            : q.auth === "failed"
+              ? "Google sign-in did not finish. Please try again."
+              : "";
+    if (section || visitor) return <Login google={google} notice={notice} />;
+    // Old free datasets are deleted after visits, a few times an hour.
+    after(() => sweepGuestsSometimes());
+    return <Landing google={google} notice={notice} />;
+  }
+  const guest = visitor?.dataset ?? null;
+  const owner = user ? user.id : visitor!.owner;
+  const access = user ? user.access : guestAccess;
   if (access.role === "disabled")
     return (
       <main>
@@ -746,10 +758,13 @@ export default async function Page({
         </form>
       </main>
     );
-  const canUpload = access.role === "member" && access.uploads !== 0;
-  const canRun = access.role === "member" && access.runs !== 0;
+  // A guest has its one dataset and grades it instantly: no other
+  // uploads, model or chatbot runs, connections or tokens.
+  const canUpload = !guest && access.role === "member" && access.uploads !== 0;
+  const canRun = !guest && access.role === "member" && access.runs !== 0;
   // Connections need a database. Members can add and test them.
-  const canConnect = !!db && owner !== "local" && access.role === "member";
+  const canConnect =
+    !guest && !!db && owner !== "local" && access.role === "member";
   // Access tokens too. Members make them; any account can delete its own.
   const ci = section === "ci" && !id && !!db && owner !== "local";
   if (
@@ -763,7 +778,7 @@ export default async function Page({
   // Only the Runs list is filtered.
   const filter: RunFilter = section === "runs" && !id ? readFilter(q) : {};
   const [view, quota, keys, chatbots, tokens, choices] = await Promise.all([
-    workspace(user.id, {
+    workspace(owner, {
       section,
       id,
       page,
@@ -784,7 +799,12 @@ export default async function Page({
     ci ? listTokens(db!, owner) : null,
     ci ? ciChoices(db!, owner) : null,
   ]);
-  const { ds, runs, more, changes, overview } = view;
+  const { ds, runs, more, changes } = view;
+  // A guest can't have connections, so its tile says an account is needed.
+  const overview =
+    guest && view.overview
+      ? { ...view.overview, connections: null, connection: null }
+      : view.overview;
   // The address GitHub calls. Only the CI/CD page needs it.
   const site = ci ? await siteOrigin() : "";
   const rates = providerRates();
@@ -795,7 +815,7 @@ export default async function Page({
       ? ds.find((d) => d.id === id)
       : undefined;
   const gradeRuns =
-    canRun && opened?.columns?.outputs.length
+    (canRun || !!guest) && opened?.columns?.outputs.length
       ? (await dailyQuota(owner, access)).runs
       : null;
   if (
@@ -1691,7 +1711,7 @@ export default async function Page({
       </>
     );
   }
-  const local = user.id === "local";
+  const local = owner === "local";
   // A page of the Runs or Datasets list. Runs pages keep the filter.
   const listPage = (n: number) =>
     "/" +
@@ -1707,24 +1727,47 @@ export default async function Page({
             <Layers />
             Eval Workbench
           </Link>
-          <span className="workspace">
-            {local ? <HardDrive aria-hidden /> : <LockKeyhole aria-hidden />}
-            {local ? "Local storage" : "Private workspace"}
-          </span>
-          {!local && (
-            <form action={signOut}>
-              <Submit
-                title={user.email}
-                className="secondary"
-                pending="Signing out…"
-              >
-                Sign out
-              </Submit>
-            </form>
+          {guest ? (
+            <>
+              <span className="workspace">
+                <Clock3 aria-hidden />
+                Free try
+              </span>
+              <span className="landing-actions">
+                <Link className="btn secondary" href="/sign-in">
+                  Sign in
+                </Link>
+                <Link className="btn phone-hidden" href="/create-account">
+                  Create account
+                </Link>
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="workspace">
+                {local ? (
+                  <HardDrive aria-hidden />
+                ) : (
+                  <LockKeyhole aria-hidden />
+                )}
+                {local ? "Local storage" : "Private workspace"}
+              </span>
+              {!local && (
+                <form action={signOut}>
+                  <Submit
+                    title={user?.email}
+                    className="secondary"
+                    pending="Signing out…"
+                  >
+                    Sign out
+                  </Submit>
+                </form>
+              )}
+            </>
           )}
         </>
       }
-      nav={menu.map(([group, items]) => (
+      nav={(guest ? menu.slice(0, 1) : menu).map(([group, items]) => (
         <div key={group} role="group" aria-labelledby={"menu-" + group}>
           <p className="nav-group" id={"menu-" + group}>
             {group}
@@ -1748,6 +1791,17 @@ export default async function Page({
           Read-only access · You can view and compare your existing results.
         </p>
       )}
+      {guest && (
+        <div className="guest-note" role="note">
+          <p>
+            <b>Free try.</b> {guest.name} and its results are deleted{" "}
+            {guestTimeLeft(guest.createdAt)}.{" "}
+            <Link href="/create-account">Create an account</Link> or{" "}
+            <Link href="/sign-in">sign in</Link> to keep them, and to run
+            models, test a chatbot or check runs from CI/CD.
+          </p>
+        </div>
+      )}
       {content()}
       {!id && ["runs", "datasets"].includes(section) && (
         <div className="flex gap-4 mt-5">
@@ -1767,7 +1821,9 @@ export default async function Page({
         Sample runs use simulated outputs and metrics.{" "}
         {local
           ? "Local demo · Single user"
-          : "Private workspace · " + user.email}
+          : guest
+            ? "Free try · No account"
+            : "Private workspace · " + user?.email}
       </footer>
     </Shell>
   );

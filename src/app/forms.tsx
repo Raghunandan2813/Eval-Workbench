@@ -3,6 +3,7 @@ import { useActionState, useState, useEffect, useRef } from "react";
 import { watchRun } from "@/lib/run-progress";
 import { useRouter } from "next/navigation";
 import { launch, upload } from "./actions";
+import { tryUpload } from "./guest-actions";
 import { gradeOutputs } from "./instant-actions";
 import {
   columnRoles,
@@ -48,6 +49,9 @@ import {
   CASE_RANGE,
   MAX_UPLOAD_BYTES,
   FILE_LIMIT,
+  GUEST_FILE_LIMIT,
+  GUEST_MAX_BYTES,
+  GUEST_MAX_ROWS,
 } from "@/lib/limits";
 import { UploadCloud, Play, Zap } from "lucide-react";
 export function RunProgress({
@@ -319,6 +323,72 @@ export function Upload({
       >
         <UploadCloud />
         {busy ? "Saving…" : "Create dataset"}
+      </button>
+    </form>
+  );
+}
+
+// The landing page's free try: a CSV with your app's answers, uploaded
+// without an account. Upload with the free try's limits. It needs an output
+// column, because a visitor can only grade answers they already have.
+export function TryUpload({ submission }: { submission: string }) {
+  const [error, action, busy] = useActionState(tryUpload, "");
+  // A file the free try can't take, said before uploading it.
+  const [wrongFile, setWrongFile] = useState(false);
+  const [columns, setColumns] = useState<CsvColumns | null>(null);
+  const chosen = useRef(0);
+  const problem = columns
+    ? rolesProblem(columns.names, columns.roles) ||
+      (columns.roles.includes("output")
+        ? ""
+        : "Mark the column with your app's answers as Output to grade.")
+    : "";
+  return (
+    <form action={action} className="try-form">
+      <Submission initial={submission} />
+      <label>
+        CSV file
+        <input
+          type="file"
+          accept=".csv"
+          required
+          name="file"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            const wrong =
+              !!file &&
+              (!/\.csv$/i.test(file.name) || file.size > GUEST_MAX_BYTES);
+            setWrongFile(wrong);
+            const ticket = ++chosen.current;
+            setColumns(null);
+            if (file && !wrong)
+              readColumns(file).then(
+                (found) => ticket === chosen.current && setColumns(found),
+                () => {},
+              );
+          }}
+        />
+      </label>
+      {columns && <ColumnRoles value={columns} onChange={setColumns} />}
+      <label>
+        Dataset name (optional)
+        <input name="name" maxLength={80} placeholder="The file name" />
+      </label>
+      <p>
+        Up to {GUEST_MAX_ROWS} rows and {GUEST_FILE_LIMIT}, with columns for the
+        question, the correct answer and your app&apos;s answer.{" "}
+        <a className="accent" download href="/sample-outputs.csv">
+          Download the sample CSV
+        </a>
+      </p>
+      <strong role="alert">
+        {wrongFile
+          ? `Choose a CSV file up to ${GUEST_FILE_LIMIT}.`
+          : problem || error}
+      </strong>
+      <button disabled={busy || wrongFile || !!problem}>
+        <UploadCloud />
+        {busy ? "Uploading…" : "Upload and continue"}
       </button>
     </form>
   );
