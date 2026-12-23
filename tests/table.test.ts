@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseTable, csvHeader } from "../src/lib/table";
+import { exportHeader } from "../src/lib/export";
 import { parseUpload } from "../src/lib/upload";
 import {
   guessRole,
@@ -238,6 +239,17 @@ test("role guesses", () => {
     ["throughput", "input"],
     ["", "ignore"],
     ["   ", "ignore"],
+    ["#", "ignore"],
+    [" # ", "ignore"],
+    ["latency_ms", "ignore"],
+    ["Latency", "ignore"],
+    ["tokens_in", "ignore"],
+    ["Tokens Out", "ignore"],
+    ["tokens", "input"],
+    ["latency_budget", "input"],
+    // Only a run's own export skips these; see the export test below.
+    ["result", "input"],
+    ["error", "input"],
   ];
   for (const [name, role] of cases) assert.equal(guessRole(name), role, name);
   assert.equal(primaryInput(["a", "input"], ["input", "input"]), 1);
@@ -256,4 +268,92 @@ test("role guesses", () => {
   assert.deepEqual(csvHeader("\uFEFF a ;b; c\n1;2;3"), ["a", "b", "c"]);
   assert.deepEqual(csvHeader("x\ty\n1\t2"), ["x", "y"]);
   assert.equal(csvHeader('"unclosed'), null);
+});
+
+test("a run's own export uploads again with its inputs, answers and output", () => {
+  const columns = {
+    inputs: ["question", "context"],
+    answers: ["expected", "expected_2"],
+    outputs: ["output_v1", "output_v2"],
+  };
+  const run = (model: string, cols = columns) => ({
+    id: "r-1",
+    model,
+    status: "completed",
+    datasetId: "d-1",
+    columns: cols,
+  });
+  // A model or chatbot run, a graded upload, and a run of an older
+  // input/expected dataset, as Export CSV writes them.
+  const header = exportHeader(run("groq:openai/gpt-oss-20b"));
+  assert.deepEqual(header, [
+    "#",
+    "question",
+    "context",
+    "expected",
+    "expected_2",
+    "output",
+    "result",
+    "error",
+    "latency_ms",
+    "tokens_in",
+    "tokens_out",
+  ]);
+  assert.deepEqual(guessRoles(header), [
+    "ignore",
+    "input",
+    "input",
+    "answer",
+    "answer",
+    "output",
+    "ignore",
+    "ignore",
+    "ignore",
+    "ignore",
+    "ignore",
+  ]);
+  assert.equal(primaryInput(header, guessRoles(header)), 1);
+  const graded = exportHeader(run("uploaded:output_v2"));
+  assert.deepEqual(guessRoles(graded), [
+    "ignore",
+    "input",
+    "input",
+    "answer",
+    "answer",
+    "output",
+    "ignore",
+  ]);
+  const old = exportHeader(run("groq:openai/gpt-oss-20b", null as never));
+  assert.deepEqual(guessRoles(old), [
+    "ignore",
+    "input",
+    "answer",
+    "output",
+    "ignore",
+    "ignore",
+    "ignore",
+    "ignore",
+    "ignore",
+  ]);
+  // The server reads the file the same way: the export's extra columns
+  // aren't stored, and the old run's output can be graded again.
+  const csv =
+    "\uFEFF" +
+    header.join(",") +
+    "\r\n1,What is 2 + 2?,Math,4,four,4,Passed,,120,10,2\r\n";
+  const table = parseTable("run-abc1234.csv", csv);
+  assert.deepEqual(table.columns, {
+    inputs: ["question", "context"],
+    answers: ["expected", "expected_2"],
+    outputs: ["output"],
+  });
+  assert.deepEqual(table.rows[0], {
+    input: "What is 2 + 2?",
+    expected: "4",
+    extra: { inputs: ["Math"], answers: ["4", "four"], outputs: ["4"] },
+  });
+  // Elsewhere "result" and "error" may be a dataset's own columns.
+  assert.deepEqual(guessRoles(["error", "label"]), ["input", "answer"]);
+  assert.deepEqual(guessRoles(["question", "result"]), ["input", "input"]);
+  assert.deepEqual(guessRoles(["result", "#"]), ["input", "ignore"]);
 });
