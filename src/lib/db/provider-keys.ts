@@ -6,7 +6,8 @@ import {
   randomUUID,
 } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { providers, type KeyOptions, type Provider } from "../eval";
+import type { KeyOptions, KeyProvider, Provider } from "../eval";
+import { keyProviders } from "../ai-test";
 import { providerKeys } from "./schema";
 import type { Database } from "./store";
 
@@ -51,8 +52,8 @@ export async function keyOptions(
       .from(providerKeys)
       .where(eq(providerKeys.owner, owner));
     for (const { id, provider, saved } of entries) {
-      if (providers.includes(provider as Provider))
-        personal[provider as Provider] = { id, saved: saved.slice(0, 10) };
+      if ((keyProviders as readonly string[]).includes(provider))
+        personal[provider as KeyProvider] = { id, saved: saved.slice(0, 10) };
     }
   }
   return {
@@ -67,22 +68,39 @@ export async function keyOptions(
 
 // Bind each ciphertext to the account, provider and immutable key version.
 // A database change cannot move a key to a different user or provider.
-function aad(owner: string, provider: Provider, id: string) {
+function aad(owner: string, provider: KeyProvider, id: string) {
   return Buffer.from(JSON.stringify(["v1", owner, provider, id]));
 }
 
-export function keyFormat(provider: Provider, value: string) {
+// Anthropic and OpenAI admin keys can control a whole organization, so
+// WorkBench never stores one, even encrypted. Prefixes from their docs.
+export const adminKey = (value: string) =>
+  value.startsWith("sk-ant-admin") || value.startsWith("sk-admin-");
+
+export function keyFormat(provider: KeyProvider, value: string) {
   if (!/^[!-~]{16,512}$/.test(value)) return false;
-  // Catch a key pasted into the other provider's field before any request.
-  return provider === "groq"
-    ? value.startsWith("gsk_")
-    : !value.startsWith("gsk_") && !value.startsWith("sk-");
+  // Catch a key pasted into another provider's field before any request.
+  // Anthropic keys start "sk-ant-"; other OpenAI keys start "sk-".
+  switch (provider) {
+    case "groq":
+      return value.startsWith("gsk_");
+    case "gemini":
+      return !value.startsWith("gsk_") && !value.startsWith("sk-");
+    case "anthropic":
+      return value.startsWith("sk-ant-") && !adminKey(value);
+    case "openai":
+      return (
+        value.startsWith("sk-") &&
+        !value.startsWith("sk-ant-") &&
+        !adminKey(value)
+      );
+  }
 }
 
 export async function saveKey(
   conn: Database,
   owner: string,
-  provider: Provider,
+  provider: KeyProvider,
   value: string,
   previous: string | null,
 ) {
@@ -130,7 +148,7 @@ export async function saveKey(
 export async function removeKey(
   conn: Database,
   owner: string,
-  provider: Provider,
+  provider: KeyProvider,
   id: string,
 ) {
   const removed = await conn
@@ -149,7 +167,7 @@ export async function removeKey(
 export async function personalKey(
   conn: Database,
   owner: string,
-  provider: Provider,
+  provider: KeyProvider,
   id: string,
 ) {
   const secret = masterKey();

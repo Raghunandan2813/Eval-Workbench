@@ -1,24 +1,71 @@
 "use client";
 import { useActionState } from "react";
 import { KeyRound, ShieldCheck } from "lucide-react";
-import {
-  providers,
-  providerLabel,
-  type Provider,
-  type KeyOptions,
-} from "@/lib/eval";
-import { updateKey } from "./key-actions";
+import type { KeyOptions, KeyProvider } from "@/lib/eval";
+import { aiModels, isAiProvider, keyLabel, keyProviders } from "@/lib/ai-test";
+import { testKey, updateKey } from "./key-actions";
 
-const links = {
+const links: Record<KeyProvider, string> = {
   gemini: "https://aistudio.google.com/apikey",
   groq: "https://console.groq.com/keys",
+  anthropic: aiModels.anthropic.keysUrl,
+  openai: aiModels.openai.keysUrl,
 };
+const uses: Record<KeyProvider, string> = {
+  groq: "GPT-OSS 20B and 120B",
+  gemini: "Gemini 3.5 Flash-Lite",
+  anthropic: aiModels.anthropic.name,
+  openai: aiModels.openai.name,
+};
+
+// Keyed by the saved key's ID, so a new key starts without the last key's
+// result.
+function KeyTestForm({
+  provider,
+  version,
+}: {
+  provider: KeyProvider;
+  version: string;
+}) {
+  const [result, action, busy] = useActionState(testKey, {
+    ok: false,
+    message: "",
+  });
+  return (
+    <form action={action}>
+      <input type="hidden" name="provider" value={provider} />
+      <input type="hidden" name="version" value={version} />
+      <p>
+        Asks {uses[provider]} “What is 17 × 23?” at low effort and shows the
+        answer, tokens and cost. It usually costs well under a cent.
+      </p>
+      <div>
+        <button className="secondary" disabled={busy}>
+          Send a test question
+        </button>
+      </div>
+      {busy ? (
+        <p role="status">Asking {uses[provider]}…</p>
+      ) : (
+        result.message &&
+        (result.ok ? (
+          <p role="status">
+            {result.message} <span className="muted">{result.detail}</span>
+          </p>
+        ) : (
+          <strong role="alert">{result.message}</strong>
+        ))
+      )}
+    </form>
+  );
+}
+
 function ProviderCard({
   provider,
   options,
   member,
 }: {
-  provider: Provider;
+  provider: KeyProvider;
   options: KeyOptions;
   member: boolean;
 }) {
@@ -27,7 +74,9 @@ function ProviderCard({
     message: "",
   });
   const saved = options.personal[provider];
-  const name = providerLabel[provider];
+  const name = keyLabel[provider];
+  // Claude and OpenAI keys are only ever personal: there's no workspace key.
+  const ai = isAiProvider(provider);
   const fields = (
     <>
       <input type="hidden" name="provider" value={provider} />
@@ -43,16 +92,16 @@ function ProviderCard({
         </span>
       </div>
       <p>
-        {provider === "groq" ? "GPT-OSS 20B and 120B" : "Gemini 3.5 Flash-Lite"}{" "}
-        ·{" "}
-        {options.workspace[provider]
+        {uses[provider]} ·{" "}
+        {!ai && options.workspace[provider]
           ? "Workspace key available"
           : "Personal key required"}
       </p>
       {saved && (
         <p>
-          Saved on {saved.saved} UTC. Replacing or removing this key stops
-          unfinished runs using it after any requests already in flight.
+          Saved on {saved.saved} UTC.
+          {!ai &&
+            " Replacing or removing this key stops unfinished runs using it after any requests already in flight."}
         </p>
       )}
       {member && options.enabled && (
@@ -86,7 +135,7 @@ function ProviderCard({
               target="_blank"
               rel="noopener noreferrer"
             >
-              Get a {name} key ↗
+              Get {/^[AEIOU]/.test(name) ? "an" : "a"} {name} key ↗
             </a>
             <button disabled={busy}>
               <KeyRound size={16} />
@@ -94,6 +143,14 @@ function ProviderCard({
             </button>
           </div>
         </form>
+      )}
+      {ai && saved && member && options.enabled && (
+        // Not plain saved.id: the remove section below already uses that key.
+        <KeyTestForm
+          key={"test:" + saved.id}
+          provider={provider}
+          version={saved.id}
+        />
       )}
       {saved && (
         <details key={saved.id}>
@@ -139,9 +196,9 @@ export function KeySettings({
       <div className="key-intro">
         <ShieldCheck aria-hidden size={22} />
         <p>
-          Personal keys are encrypted on the server and used only for your runs.
-          Your provider may charge you for usage. WorkBench’s daily limits still
-          apply.
+          Personal keys are encrypted on the server and used only for your runs
+          and tests. Your provider may charge you for usage. WorkBench’s daily
+          limits still apply.
         </p>
       </div>
       {local ? (
@@ -158,7 +215,7 @@ export function KeySettings({
         )
       )}
       <div className="key-grid">
-        {providers.map((provider) => (
+        {keyProviders.map((provider) => (
           <ProviderCard
             key={provider}
             member={member}

@@ -166,6 +166,33 @@ export async function requestGate(
   return Math.max(account.wait, client.wait);
 }
 
+// A key test asks one tiny paid question with the account's own key. The cap
+// keeps a stuck button or a stolen session to a few cents an hour.
+export const keyTestRule = {
+  name: "key-test",
+  max: 20,
+  seconds: 60 * 60,
+} satisfies Rule;
+
+// Null when allowed, otherwise the seconds to wait. A refusal changes nothing.
+export async function keyTestGate(
+  owner: string,
+  conn: Database | null = db,
+  now = Date.now(),
+) {
+  if (!conn) return null;
+  const { key, wait } = slot(keyTestRule, owner, now);
+  const counted = await rows<{ used: number }>(
+    conn,
+    sql`insert into ${usage} as u ("key", "used") values (${key}, 1)
+    on conflict ("key") do update set "used" = u."used" + 1
+    where u."used" < ${keyTestRule.max}
+    returning u."used"`,
+  );
+  await sweepSometimes(conn, now);
+  return counted.length ? null : wait;
+}
+
 // Free datasets uploaded without an account, per UTC day. A network
 // address gets a few, so one person can't fill the free try, and the site
 // a fixed number, so free data stays small whatever the traffic.

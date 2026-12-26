@@ -1,4 +1,5 @@
 import type { Measures, Run } from "./db/schema";
+import type { AiProvider } from "./ai-test";
 export const geminiModel = "gemini-3.5-flash-lite";
 export const decisionModel = "gemini-decision-2";
 export const models = [
@@ -47,10 +48,12 @@ export const runModelName = (r: Pick<Run, "model" | "settings">) =>
   isChatbot(r.model)
     ? "Chatbot · " + (r.settings?.connection?.name ?? "Deleted connection")
     : modelLabel(r.model);
+// Personal keys also cover Test against AI. Runs use only Provider.
+export type KeyProvider = Provider | AiProvider;
 export type KeyOptions = {
   enabled: boolean;
   workspace: Record<Provider, boolean>;
-  personal: Partial<Record<Provider, { id: string; saved: string }>>;
+  personal: Partial<Record<KeyProvider, { id: string; saved: string }>>;
 };
 export const graders = {
   exact: "Exact match",

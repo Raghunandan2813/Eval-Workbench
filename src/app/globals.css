@@ -736,6 +736,10 @@ summary {
   justify-content: space-between;
   flex-wrap: wrap;
 }
+/* A button that wraps below its link stays on the right. */
+.key-controls {
+  justify-content: flex-end;
+}
 .key-title h2,
 .key-card summary {
   margin: 0;
