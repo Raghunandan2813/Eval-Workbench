@@ -50,4 +50,22 @@ test("the run form fills in the dataset's columns and needs a key to start", asy
     page.getByText("Add a key or choose another model."),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Start run" })).toBeDisabled();
+
+  // OpenAI and Claude models are offered too, with the same modes.
+  const mode = field("Evaluation mode");
+  for (const [model, key] of [
+    ["OpenAI · GPT-6 Luna", "Select an OpenAI key"],
+    ["OpenAI · GPT-6.2 Sol", "Select an OpenAI key"],
+    ["Anthropic · Claude Haiku 5.5", "Select an Anthropic key"],
+    ["Anthropic · Claude Opus 5.6", "Select an Anthropic key"],
+  ]) {
+    await field("Model").selectOption({ label: model });
+    await expect(field("API key").locator("option:checked")).toHaveText(key);
+    await expect(mode).toHaveValue("independent");
+    await expect(
+      page.getByRole("button", { name: "Start run" }),
+    ).toBeDisabled();
+  }
+  await mode.selectOption("large");
+  await expect(page.getByText("can take up to 4 minutes")).toBeVisible();
 });

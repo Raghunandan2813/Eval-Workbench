@@ -3,6 +3,24 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Layers } from "lucide-react";
 import {
+  aiModelNames,
+  haiku,
+  luna,
+  opus,
+  groupLimits,
+  rowLimits,
+  sol,
+  typicalRowUsd,
+} from "@/lib/ai-models";
+import {
+  codeFee,
+  judgeModel,
+  MAX_QUESTION,
+  MAX_TRIES,
+  tryLimits,
+  typicalTry,
+} from "@/lib/ai-test";
+import {
   API_RPM,
   CHECK_INTERVAL,
   checkOutcome,
@@ -25,6 +43,7 @@ import {
   decisionModel,
   instantGraders,
   MAX_LABEL_LENGTH,
+  formatCost,
   verdict,
 } from "@/lib/eval";
 import {
@@ -57,6 +76,7 @@ const sections = [
   ["model-runs", "Test a model with a prompt"],
   ["results", "Read the results"],
   ["compare", "Compare two runs"],
+  ["test-against-ai", "Test against AI"],
   ["connections", "Connect your chatbot"],
   ["chatbot-runs", "Test your chatbot"],
   ["ci-cd", "CI/CD: test every pull request"],
@@ -231,10 +251,10 @@ export default function Guide() {
                 [
                   "A prompt you want to try on a model",
                   <>
-                    <a href="#model-runs">Start a model run</a> with GPT-OSS or
-                    Gemini.
+                    <a href="#model-runs">Start a model run</a> with GPT,
+                    Claude, Gemini or GPT-OSS.
                   </>,
-                  "An account and a Groq or Gemini key",
+                  "An account and a key from the model’s company",
                 ],
                 [
                   "A chatbot with a web address",
@@ -596,10 +616,10 @@ Which planet is the largest?,Jupiter,Saturn,Jupiter`}</Code>
           <Section id="model-runs">
             <p>
               WorkBench sends every row to a model with your prompt, then grades
-              the answers. You need an account and a key for the model’s
-              provider: Groq for GPT-OSS 20B and 120B, Gemini for Gemini 3.5
-              Flash-Lite and Gemini Decision 2. Your workspace may already have
-              one. If not, add your own in <a href="#api-keys">API keys</a>.
+              the answers. You need an account and a key for the model you
+              choose. <a href="#api-keys">API keys</a> lists which key each
+              model needs. Your workspace may already have a Groq or Gemini key.
+              If not, add your own.
             </p>
             <ol className="guide-steps">
               <li>
@@ -660,16 +680,43 @@ Question: {{question}}`}</Code>
                 [
                   "Large group",
                   `Up to ${n(LARGE_GROUP_SIZE)} questions per request (${n(groupLimit("large", decisionModel))} with Gemini Decision 2).`,
-                  "Short, trusted inputs. A response can take up to 3 minutes and may miss answers.",
+                  "Short, trusted inputs. A response can take minutes and may miss answers.",
                 ],
               ]}
             />
             <p>
               Questions in the same request can influence each other. If your
               Groq plan allows only 8,000 tokens a minute, use Grouped rather
-              than Large group. Chatbot runs always send one question per
-              message.
+              than Large group. Chatbots always get one question at a time.
             </p>
+            <h3>OpenAI and Claude models</h3>
+            <ul>
+              <li>
+                They use your own key, and OpenAI or Anthropic charges your
+                account. 100 short questions cost about{" "}
+                {formatCost(100 * typicalRowUsd(luna))} on {luna.name} or{" "}
+                {haiku.name}, {formatCost(100 * typicalRowUsd(sol))} on{" "}
+                {sol.name} and {formatCost(100 * typicalRowUsd(opus))} on{" "}
+                {opus.name}. Long or hard questions cost more.
+              </li>
+              <li>
+                New run shows a rough cost before you start, and the run’s page
+                shows the estimated cost of what it used.
+              </li>
+              <li>
+                A run stops before it could pass your monthly limit.{" "}
+                <a href="#test-against-ai">Test against AI</a> counts toward the
+                same limit.
+              </li>
+              <li>
+                These models think before they answer. A row on its own gets up
+                to {n(rowLimits.maxTokens)} tokens and{" "}
+                {rowLimits.timeoutMs / 60_000} minutes, and a group{" "}
+                {n(groupLimits.maxTokens)} tokens and{" "}
+                {groupLimits.timeoutMs / 60_000} minutes. Test very hard
+                questions with Test against AI instead.
+              </li>
+            </ul>
             <h3>Run status</h3>
             <Table
               head={["Status", "Meaning"]}
@@ -808,6 +855,85 @@ Reply: Yes, you can return them any time."`}</Code>
               The other verdicts are No regressions, No changes and Check the
               errors.
             </p>
+          </Section>
+
+          <Section id="test-against-ai">
+            <p>
+              Write a question from your own field with one exact answer, and
+              see if the newest AI models can solve it. If they can’t, you’ve
+              found something AI can’t do yet.
+            </p>
+            <ol>
+              <li>
+                Save an OpenAI key, an Anthropic key or both on the{" "}
+                <b>API keys</b> page.
+              </li>
+              <li>
+                Open <b>Test against AI</b>. Write the question with every
+                detail needed to work it out, then its exact answer.
+              </li>
+              <li>
+                Click <b>Test against AI</b>. {sol.name} tries first.{" "}
+                {opus.name} costs more, so it only tries if {sol.name} doesn’t
+                solve it.
+              </li>
+              <li>
+                Wait for the result, or leave the page and come back. A model
+                needs about {typicalTry.openai.minutes} minutes, and{" "}
+                {tryLimits.timeoutMs / 60_000} at most.
+              </li>
+            </ol>
+            <Table
+              head={["Result", "Meaning"]}
+              rows={[
+                [
+                  "Solved",
+                  "A model’s answer is the same as yours. To make the question harder, click Edit as a new question.",
+                ],
+                [
+                  "Stumped",
+                  "The model gave a wrong answer. One try can be luck, so test it again before you rely on it.",
+                ],
+                [
+                  "Needs your check",
+                  "WorkBench couldn’t tell if the two answers mean the same. You decide.",
+                ],
+                [
+                  "No result yet",
+                  "No model gave an answer. The page says why, such as no credit left.",
+                ],
+              ]}
+            />
+            <ul>
+              <li>
+                The models being tested never see your answer. They only get
+                your question.
+              </li>
+              <li>
+                <b>AI may run code</b> is on to start. A model then gets a small
+                computer without internet access, so a long calculation doesn’t
+                stop it. Open its reply to see the code it ran. Turn this off to
+                test thinking alone.
+              </li>
+              <li>
+                Numbers and fractions are compared by exact value: 0.5, 1/2 and
+                50% are the same. Formulas and words are compared by{" "}
+                {judgeModel.name} if you have an Anthropic key, or by you.
+              </li>
+              <li>
+                You have the last word. <b>Mark as right</b>,{" "}
+                <b>Mark as wrong</b> and <b>It gave no answer</b> change a
+                result. A model that gave no answer isn’t counted as stumped.
+              </li>
+              <li>
+                OpenAI and Anthropic charge your own accounts, usually about{" "}
+                {formatCost(typicalTry.openai.usd)} for {sol.name} and{" "}
+                {formatCost(typicalTry.anthropic.usd)} for {opus.name}. OpenAI
+                adds {formatCost(codeFee.openai)} when it runs code. The page
+                shows what you’ve used this month and stops at your monthly
+                limit, which your runs on these models share.
+              </li>
+            </ul>
           </Section>
 
           <Section id="connections">
@@ -1127,18 +1253,23 @@ Authorization: Bearer <your key>
               rows={[
                 ["Groq", "GPT-OSS 20B and GPT-OSS 120B"],
                 ["Gemini", "Gemini 3.5 Flash-Lite and Gemini Decision 2"],
+                ["OpenAI", `${aiModelNames("openai")}, and Test against AI`],
+                [
+                  "Anthropic",
+                  `${aiModelNames("anthropic")}, and Test against AI`,
+                ],
               ]}
             />
             <ul>
               <li>
                 A <b>workspace key</b> is set up by your administrator for
-                everyone.
+                everyone. OpenAI and Anthropic keys are only ever personal.
               </li>
               <li>
                 A <b>personal key</b> is yours. Add it on the <b>API keys</b>{" "}
                 page; the “Get a key” link there opens the provider’s site. It’s
-                encrypted on the server and used only for your runs. Your
-                provider may charge you for it.
+                encrypted on the server and used only for your runs and tests.
+                Your provider may charge you for it.
               </li>
               <li>
                 Replacing or removing a key stops unfinished runs using it.
@@ -1188,6 +1319,10 @@ Authorization: Bearer <your key>
                   `${MAX_COLUMNS} in use, ${MAX_FILE_COLUMNS} in the file, names up to ${MAX_COLUMN_NAME} characters`,
                 ],
                 ["Prompt or message", "4,000 characters"],
+                [
+                  "Test against AI",
+                  `Questions up to ${n(MAX_QUESTION)} characters, ${MAX_TRIES} tries per model`,
+                ],
                 ["Version label", `${MAX_LABEL_LENGTH} characters`],
                 ["Chatbot connections", `${MAX_CONNECTIONS} per account`],
                 [
@@ -1255,6 +1390,14 @@ Authorization: Bearer <your key>
                 [
                   "You have no runs left today.",
                   "Your allowance resets at midnight UTC.",
+                ],
+                [
+                  "This run stopped because it could pass your $20 limit for this month.",
+                  "The limit starts again on the 1st. Until then, use a cheaper model or fewer rows, or ask your administrator to raise it.",
+                ],
+                [
+                  `${luna.name} reached its limit before finishing its answer.`,
+                  "The question needs more thinking than a run allows. Try it in Test against AI.",
                 ],
                 [
                   "Could not start the run (HTTP 401) in GitHub",

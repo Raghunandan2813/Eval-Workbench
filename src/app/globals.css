@@ -32,6 +32,11 @@
   --track: #263247;
   --bar-h: 57px;
 }
+/* A page or a part of one that scrolls into view stops under the top bar,
+   not behind it. */
+html {
+  scroll-padding-top: var(--bar-h);
+}
 body {
   background: var(--bg);
   color: var(--ink);
@@ -146,6 +151,8 @@ svg {
   padding: 8px 16px 6px;
   color: var(--muted);
   font-size: 12px;
+  /* Whole pixels, so a scrolled menu can show its last link in full. */
+  line-height: 19px;
   font-weight: 500;
 }
 .sidenav a {
@@ -252,10 +259,10 @@ main {
     font-weight: 500;
   }
 }
-@media (min-width: 761px) and (max-height: 520px) {
+@media (min-width: 761px) and (max-height: 590px) {
   /* A short screen, such as a phone on its side: the menu scrolls with the
      page, so no link is ever out of reach. A closed menu's icons need about
-     500px under the top bar's top edge. */
+     570px under the top bar's top edge. */
   .sidenav {
     position: static;
     align-self: stretch;
@@ -407,6 +414,13 @@ i {
 }
 .metrics.dense div {
   flex-basis: 120px;
+}
+/* Too narrow for eight in a row: four, or as many as a phone has room for,
+   instead of leaving the last one alone. */
+@media (max-width: 1420px) {
+  .metrics.dense div {
+    flex-basis: max(120px, 22%);
+  }
 }
 .metrics small {
   font-size: 12px;
@@ -736,6 +750,10 @@ summary {
   justify-content: space-between;
   flex-wrap: wrap;
 }
+/* A button that wraps below its link stays on the right. */
+.key-controls {
+  justify-content: flex-end;
+}
 .key-title h2,
 .key-card summary {
   margin: 0;
@@ -1042,7 +1060,7 @@ button[aria-busy="true"] {
 /* A link to the free try or the sign-in form scrolls it to just under the
    top bar, not behind it. */
 :is(#try, #sign-in) {
-  scroll-margin-top: calc(var(--bar-h) + 16px);
+  scroll-margin-top: 16px;
 }
 .landing-grid {
   display: flex;
@@ -2090,7 +2108,7 @@ th small {
   }
 }
 #ci-tokens {
-  scroll-margin-top: calc(var(--bar-h) + 16px);
+  scroll-margin-top: 16px;
 }
 .ci-help {
   display: grid;
@@ -2786,7 +2804,7 @@ th small {
 }
 .guide-body section,
 .guide-body h3 {
-  scroll-margin-top: calc(var(--bar-h) + 16px);
+  scroll-margin-top: 16px;
 }
 .guide-body h2 {
   margin: 48px 0 14px;
@@ -2999,5 +3017,228 @@ th small {
   }
   .guide-terms dd {
     margin-bottom: 10px;
+  }
+}
+
+/* V2 Test against AI: the form with its steps beside it, the list of
+   questions, and one question's page. */
+.ai-start,
+.ai-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  align-items: start;
+  gap: 20px;
+}
+.ai-columns {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.ai-form {
+  max-width: none;
+  margin: 0;
+}
+.ai-form > button {
+  align-self: flex-start;
+}
+.ai-example {
+  margin-top: 10px;
+  min-height: 32px;
+  padding: 4px 14px;
+  font-size: 13px;
+}
+.ai-start .empty-state {
+  height: 100%;
+  justify-content: center;
+}
+.ai-steps,
+.ai-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 24px;
+}
+.ai-steps h2,
+.ai-card h2 {
+  margin: 0;
+}
+.ai-steps ol {
+  display: grid;
+  gap: 14px;
+  counter-reset: step;
+}
+.ai-steps li {
+  position: relative;
+  padding-left: 38px;
+  counter-increment: step;
+}
+.ai-steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: var(--select);
+  color: var(--select-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.ai-steps li a {
+  color: var(--primary);
+  text-decoration: underline;
+}
+.ai-spent {
+  padding-top: 14px;
+  border-top: 1px solid var(--line-soft);
+}
+.ai-spent b {
+  color: var(--ink);
+}
+.ai-list {
+  display: grid;
+  gap: 10px;
+}
+.ai-list .tile > div {
+  flex: 1;
+  min-width: 0;
+}
+/* Two lines of a long question. Its own page shows all of it. */
+.ai-list b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--ink);
+  font-weight: 500;
+}
+.ai-list small {
+  display: block;
+  margin-top: 2px;
+}
+.ai-state {
+  flex: none;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #2a2c30;
+  color: var(--soft);
+  font-size: 12px;
+  font-weight: 500;
+}
+.ai-state.good {
+  background: var(--good-bg);
+  color: var(--good);
+}
+.ai-state.warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.ai-state.busy {
+  background: var(--select);
+  color: var(--select-ink);
+}
+.ai-card h2 small {
+  font-weight: 450;
+  letter-spacing: 0;
+}
+.ai-card .reply {
+  max-height: 24rem;
+  overflow: auto;
+}
+.ai-tries {
+  display: grid;
+  gap: 16px;
+}
+.ai-answers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 12px;
+}
+.ai-answers > div {
+  min-width: 0;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--raised);
+}
+.ai-answers dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.ai-answers dd {
+  max-height: 12rem;
+  overflow: auto;
+  font-weight: 500;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ai-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.ai-buttons > b {
+  flex-basis: 100%;
+  font-weight: 500;
+}
+.ai-buttons strong,
+.ai-delete strong {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 6px 12px;
+  border-radius: 8px;
+}
+.ai-card summary {
+  margin: 0;
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 500;
+}
+.ai-card details .reply {
+  margin-top: 10px;
+}
+.ai-time {
+  font-variant-numeric: tabular-nums;
+}
+.ai-delete {
+  margin-top: 22px;
+}
+.ai-delete summary {
+  margin: 0;
+  color: var(--bad);
+  font-size: 13px;
+}
+.ai-delete p {
+  margin: 10px 0;
+}
+.ai-spin {
+  animation: ai-spin 1.2s linear infinite;
+}
+@keyframes ai-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-spin {
+    animation: none;
+  }
+}
+@media (max-width: 960px) {
+  .ai-start,
+  .ai-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 560px) {
+  .ai-list .tile {
+    flex-wrap: wrap;
+  }
+  .ai-list .tile > div {
+    flex-basis: 100%;
+  }
+  .ai-list .tile > svg {
+    margin-left: auto;
   }
 }

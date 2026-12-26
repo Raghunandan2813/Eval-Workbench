@@ -1,18 +1,73 @@
 "use client";
 import { useActionState } from "react";
 import { KeyRound, ShieldCheck } from "lucide-react";
+import { aiModelNames, isAiProvider, type AiProvider } from "@/lib/ai-models";
+import { aiModels } from "@/lib/ai-test";
 import {
-  providers,
+  aKey,
   providerLabel,
-  type Provider,
+  providers,
   type KeyOptions,
+  type Provider,
 } from "@/lib/eval";
-import { updateKey } from "./key-actions";
+import { testKey, updateKey } from "./key-actions";
 
-const links = {
+const links: Record<Provider, string> = {
   gemini: "https://aistudio.google.com/apikey",
   groq: "https://console.groq.com/keys",
+  anthropic: "https://platform.claude.com/keys/api-keys",
+  openai: "https://platform.openai.com/settings/organization/api-keys",
 };
+const uses: Record<Provider, string> = {
+  groq: "GPT-OSS 20B and 120B",
+  gemini: "Gemini 3.5 Flash-Lite",
+  anthropic: aiModelNames("anthropic"),
+  openai: aiModelNames("openai"),
+};
+
+// Keyed by the saved key's ID, so a new key starts without the last key's
+// result.
+function KeyTestForm({
+  provider,
+  version,
+}: {
+  provider: AiProvider;
+  version: string;
+}) {
+  const [result, action, busy] = useActionState(testKey, {
+    ok: false,
+    message: "",
+  });
+  const { name } = aiModels[provider];
+  return (
+    <form action={action}>
+      <input type="hidden" name="provider" value={provider} />
+      <input type="hidden" name="version" value={version} />
+      <p>
+        Asks {name} “What is 17 × 23?” at low effort and shows the answer,
+        tokens and cost. It usually costs well under a cent.
+      </p>
+      <div>
+        <button className="secondary" disabled={busy}>
+          Send a test question
+        </button>
+      </div>
+      {busy ? (
+        <p role="status">Asking {name}…</p>
+      ) : (
+        result.message &&
+        (result.ok ? (
+          <p role="status">
+            {result.message} <span className="muted">{result.detail}</span>
+          </p>
+        ) : (
+          <strong role="alert">{result.message}</strong>
+        ))
+      )}
+    </form>
+  );
+}
+
 function ProviderCard({
   provider,
   options,
@@ -28,6 +83,8 @@ function ProviderCard({
   });
   const saved = options.personal[provider];
   const name = providerLabel[provider];
+  // Claude and OpenAI keys are only ever personal: there's no workspace key.
+  const ai = isAiProvider(provider);
   const fields = (
     <>
       <input type="hidden" name="provider" value={provider} />
@@ -43,9 +100,8 @@ function ProviderCard({
         </span>
       </div>
       <p>
-        {provider === "groq" ? "GPT-OSS 20B and 120B" : "Gemini 3.5 Flash-Lite"}{" "}
-        ·{" "}
-        {options.workspace[provider]
+        {uses[provider]} ·{" "}
+        {!ai && options.workspace[provider]
           ? "Workspace key available"
           : "Personal key required"}
       </p>
@@ -86,7 +142,7 @@ function ProviderCard({
               target="_blank"
               rel="noopener noreferrer"
             >
-              Get a {name} key ↗
+              Get {aKey(provider)} ↗
             </a>
             <button disabled={busy}>
               <KeyRound size={16} />
@@ -94,6 +150,14 @@ function ProviderCard({
             </button>
           </div>
         </form>
+      )}
+      {ai && saved && member && options.enabled && (
+        // Not plain saved.id: the remove section below already uses that key.
+        <KeyTestForm
+          key={"test:" + saved.id}
+          provider={provider}
+          version={saved.id}
+        />
       )}
       {saved && (
         <details key={saved.id}>
@@ -139,9 +203,9 @@ export function KeySettings({
       <div className="key-intro">
         <ShieldCheck aria-hidden size={22} />
         <p>
-          Personal keys are encrypted on the server and used only for your runs.
-          Your provider may charge you for usage. WorkBench’s daily limits still
-          apply.
+          Personal keys are encrypted on the server and used only for your runs
+          and tests. Your provider may charge you for usage. WorkBench’s daily
+          limits still apply.
         </p>
       </div>
       {local ? (

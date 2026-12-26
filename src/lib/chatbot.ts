@@ -28,7 +28,8 @@ export type Reply =
   | { answer: string; tokensIn: number; tokensOut: number; latency: number }
   | { failure: Failure; latency: number };
 
-function waitSeconds(raw: string | null, fallback: number) {
+// A Retry-After header, in seconds or as a date.
+export function waitSeconds(raw: string | null, fallback: number) {
   const value = raw?.trim();
   const seconds =
     value && /^\d+(\.\d+)?$/.test(value)

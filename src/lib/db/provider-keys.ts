@@ -6,7 +6,12 @@ import {
   randomUUID,
 } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { providers, type KeyOptions, type Provider } from "../eval";
+import {
+  providers,
+  type KeyOptions,
+  type Provider,
+  type WorkspaceProvider,
+} from "../eval";
 import { providerKeys } from "./schema";
 import type { Database } from "./store";
 
@@ -24,16 +29,15 @@ export function keysEnabled() {
   return masterKey() !== null;
 }
 
-export function workspaceKey(provider: Provider) {
+export function workspaceKey(provider: WorkspaceProvider) {
   // Keep the web form and server action in sync with personal-only workers.
   const scope = process.env.WORKER_SCOPE?.trim();
   if (scope && scope !== "all") return null;
-  return (
-    (provider === "groq"
-      ? process.env.GROQ_API_KEY
-      : process.env.GEMINI_API_KEY
-    )?.trim() || null
-  );
+  const keys: Record<WorkspaceProvider, string | undefined> = {
+    groq: process.env.GROQ_API_KEY,
+    gemini: process.env.GEMINI_API_KEY,
+  };
+  return keys[provider]?.trim() || null;
 }
 
 export async function keyOptions(
@@ -51,7 +55,7 @@ export async function keyOptions(
       .from(providerKeys)
       .where(eq(providerKeys.owner, owner));
     for (const { id, provider, saved } of entries) {
-      if (providers.includes(provider as Provider))
+      if ((providers as readonly string[]).includes(provider))
         personal[provider as Provider] = { id, saved: saved.slice(0, 10) };
     }
   }
@@ -71,12 +75,29 @@ function aad(owner: string, provider: Provider, id: string) {
   return Buffer.from(JSON.stringify(["v1", owner, provider, id]));
 }
 
+// Anthropic and OpenAI admin keys can control a whole organization, so
+// WorkBench never stores one, even encrypted. Prefixes from their docs.
+export const adminKey = (value: string) =>
+  value.startsWith("sk-ant-admin") || value.startsWith("sk-admin-");
+
 export function keyFormat(provider: Provider, value: string) {
   if (!/^[!-~]{16,512}$/.test(value)) return false;
-  // Catch a key pasted into the other provider's field before any request.
-  return provider === "groq"
-    ? value.startsWith("gsk_")
-    : !value.startsWith("gsk_") && !value.startsWith("sk-");
+  // Catch a key pasted into another provider's field before any request.
+  // Anthropic keys start "sk-ant-"; other OpenAI keys start "sk-".
+  switch (provider) {
+    case "groq":
+      return value.startsWith("gsk_");
+    case "gemini":
+      return !value.startsWith("gsk_") && !value.startsWith("sk-");
+    case "anthropic":
+      return value.startsWith("sk-ant-") && !adminKey(value);
+    case "openai":
+      return (
+        value.startsWith("sk-") &&
+        !value.startsWith("sk-ant-") &&
+        !adminKey(value)
+      );
+  }
 }
 
 export async function saveKey(

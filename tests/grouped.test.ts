@@ -252,6 +252,18 @@ test("request limits count calls, long questions split and a duplicate answer ca
     ),
     [1, 1],
   );
+  // How many questions of 1,000 characters fit in one request.
+  const long = dataset(150).cases.map((x) => ({
+    ...x,
+    input: "x".repeat(1000),
+  }));
+  const fit = (model: string) =>
+    (["grouped", "large"] as const).map(
+      (mode) => requestSizes({ ...run, model, mode }, long, 1)[0],
+    );
+  assert.deepEqual(fit(geminiModel), [20, 124]);
+  assert.deepEqual(fit("gpt-6-luna"), [20, 87]);
+  assert.deepEqual(fit(models[0]), [5, 87]);
   const mock = t.mock.method(globalThis, "fetch", async () =>
     gemini(
       JSON.stringify({

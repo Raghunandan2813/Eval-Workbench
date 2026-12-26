@@ -28,7 +28,7 @@ import {
 
 // React clears a form after its action finishes, even when the server
 // refuses it. Handling the submit here keeps what the person typed.
-function keepFields(dispatch: (data: FormData) => void) {
+export function keepFields(dispatch: (data: FormData) => void) {
   return (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);

@@ -10,6 +10,7 @@ import {
 } from "./decisions";
 import { workspaceKey } from "./db/provider-keys";
 import { compilePrompt } from "./prompt";
+import { isAiProvider } from "./ai-models";
 import {
   geminiModel,
   decisionModel,
@@ -183,7 +184,8 @@ function tokenCount(value: unknown) {
     : 0;
 }
 
-const { $schema: _dialect, ...answerSchema } = z.toJSONSchema(groupedSchema);
+export const { $schema: _dialect, ...answerSchema } =
+  z.toJSONSchema(groupedSchema);
 
 async function postGemini(
   model: typeof geminiModel | typeof decisionModel,
@@ -327,15 +329,16 @@ export async function evaluate(
     latency: 0,
   };
   // A queued job may have outlived its model. Finish the lease without
-  // sending data to another model or retrying a permanent error.
-  if (!supportsModel(r.model))
+  // sending data to another model or retrying a permanent error. OpenAI and
+  // Claude rows never get here: db/ai-runs.ts answers them.
+  const provider = supportsModel(r.model) ? providerFor(r.model) : null;
+  if (!provider || isAiProvider(provider))
     return {
       ...row,
       stopRun: true,
       error:
         "This model is no longer available. Choose a supported model and start a new run.",
     };
-  const provider = providerFor(r.model);
   const name = providerLabel[provider];
   const key = r.providerKeyId != null ? personal : workspaceKey(provider);
   if (!key)

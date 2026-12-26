@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 // alone is client controlled, so never use it as a database key. Retain the
 // existing UUID-shaped public IDs for redirects and saved links.
 export function submissionId(
-  kind: "d" | "r",
+  kind: "d" | "r" | "q",
   owner: string,
   nonce: string,
   payload: unknown,

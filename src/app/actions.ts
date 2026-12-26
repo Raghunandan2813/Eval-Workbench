@@ -15,8 +15,10 @@ import {
   db,
   providerRates,
 } from "@/lib/db/store";
-import type { Run } from "@/lib/db/schema";
+import type { Run, RunSettings } from "@/lib/db/schema";
+import { aiRunModel, isAiProvider, requestMostUsd } from "@/lib/ai-models";
 import {
+  aKey,
   chatbotPattern,
   cleanLabel,
   decisionModel,
@@ -31,9 +33,15 @@ import { startChatbotRun } from "@/lib/chatbot-runs";
 import { decisionForm, decisionLabels } from "@/lib/decisions";
 import { datasetPlaceholders, promptProblem } from "@/lib/prompt";
 import { keysEnabled, workspaceKey } from "@/lib/db/provider-keys";
+import { budgetProblem } from "@/lib/db/spend";
 import { parseTable } from "@/lib/table";
 import { submissionId } from "@/lib/submission";
-import { evaluationModes, MAX_UPLOAD_BYTES, FILE_LIMIT } from "@/lib/limits";
+import {
+  evaluationModes,
+  FILE_LIMIT,
+  groupLimit,
+  MAX_UPLOAD_BYTES,
+} from "@/lib/limits";
 export async function upload(_: string, form: FormData) {
   const { id: owner, access } = await requiredAccount();
   if (access.role !== "member" || access.uploads === 0)
@@ -120,6 +128,7 @@ export async function launch(_: string, form: FormData) {
     if (invalid) return invalid;
   }
   const provider = providerFor(config.data.model);
+  const ai = aiRunModel(config.data.model);
   const choice = z
     .union([z.literal("workspace"), z.string().uuid()])
     .safeParse(form.get("credential"));
@@ -132,8 +141,20 @@ export async function launch(_: string, form: FormData) {
   if (providerKeyId !== null) {
     if (!db || !keysEnabled())
       return "Personal keys are unavailable. Contact your workspace administrator.";
-  } else if (!workspaceKey(provider))
+    // Say so now if this month's limit has no room for even one request. The
+    // worker checks each one again, so a failed check here can wait.
+    const most = ai && requestMostUsd(ai, 0, groupLimit(mode.data));
+    const problem =
+      most && (await budgetProblem(db, owner, most, "run").catch(() => null));
+    if (problem) return problem;
+  } else if (isAiProvider(provider))
+    return `Save ${aKey(provider)} on the API keys page first.`;
+  else if (!workspaceKey(provider))
     return `No workspace ${providerLabel[provider]} key is configured. Choose a personal key or a different provider.`;
+  const settings: RunSettings = {
+    ...(ai && { price: { input: ai.price.input, output: ai.price.output } }),
+    ...(label && { label }),
+  };
   const values = {
     ...config.data,
     prompt: decision ? JSON.stringify(decision) : config.data.prompt,
@@ -144,8 +165,8 @@ export async function launch(_: string, form: FormData) {
       : config.data.grader,
     mode: mode.data,
     providerKeyId,
-    // Unlabeled runs keep the shape and ID they had before labels existed.
-    ...(label ? { settings: { label } } : {}),
+    // Runs without settings keep the shape and ID they had before labels.
+    ...(Object.keys(settings).length ? { settings } : {}),
   };
   const r: Run = {
     ...values,

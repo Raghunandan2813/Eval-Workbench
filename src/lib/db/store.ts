@@ -121,6 +121,10 @@ export function providerRates() {
     groq,
     gemini,
     decision: limit("GEMINI_DECISION_CALLS_PER_MINUTE", gemini),
+    // Per account, because these only use its own keys. Even a new paid
+    // account may send far more.
+    openai: limit("OPENAI_CALLS_PER_MINUTE", 60),
+    anthropic: limit("ANTHROPIC_CALLS_PER_MINUTE", 60),
   };
 }
 function localOnly(owner: string) {
@@ -258,7 +262,7 @@ export async function workspace(
   conn = db,
 ): Promise<WorkspaceView> {
   // These pages load their own data.
-  if (["keys", "connections", "ci"].includes(v.section))
+  if (["keys", "connections", "ci", "ai-tests"].includes(v.section))
     return { ds: [], runs: [], more: false, changes: null, overview: null };
   const caseOffset = (v.page - 1) * BATCH_SIZE;
   const filter =
@@ -588,8 +592,8 @@ export async function workspace(
   for (const run of history) {
     run.mode = statusMode(run.status);
     run.status = displayStatus(run.status);
-    // Only chatbot and labeled runs have settings, and only the runs a page
-    // is about have measures. Other runs keep their shape.
+    // Many runs have no settings, and only the runs a page is about have
+    // measures. Other runs keep their shape.
     if (run.settings == null) delete run.settings;
     if (run.measures == null) delete run.measures;
   }
@@ -626,15 +630,17 @@ type ViewRow = {
   overview: Overview | null;
 };
 
-// Run one statement and return its rows.
+// Run one statement and return its rows. In a transaction, pass the
+// transaction, or the statement would run outside it.
 export async function rows<T extends Record<string, unknown>>(
-  conn: Database,
+  conn: Pick<Database, "execute"> & { $client?: Database["$client"] },
   query: SQL,
 ): Promise<T[]> {
   const statement = conn.execute<T>(query);
   const client = conn.$client;
-  if (!client.typed) {
-    // The embedded PGlite test driver wraps rows in a result object.
+  if (!client?.typed) {
+    // A transaction has no client of its own. The embedded PGlite test
+    // driver wraps rows in a result object.
     const result = (await statement) as unknown as T[] | { rows: T[] };
     return Array.isArray(result) ? result : result.rows;
   }

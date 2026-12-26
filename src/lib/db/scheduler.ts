@@ -44,7 +44,7 @@ function workerWake() {
 // Do not print URLs, keys, query parameters or error messages: drizzle puts
 // the query and its values in the message. A bare code such as ECONNREFUSED,
 // ENETUNREACH or 28P01 is safe and enough to diagnose a new host.
-function codeOf(error: unknown) {
+export function codeOf(error: unknown) {
   const { code, cause } = Object(error);
   const value = typeof code === "string" ? code : Object(cause).code;
   return typeof value === "string" && /^[A-Z0-9_]{2,40}$/.test(value)

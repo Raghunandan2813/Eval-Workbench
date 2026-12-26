@@ -4,6 +4,7 @@
 import { type SQL, type SQLWrapper, and, sql } from "drizzle-orm";
 import { runs, type Run } from "./db/schema";
 import { displayStatus } from "./db/queue-status";
+import { aiRunModels } from "./ai-models";
 import { demo } from "./demo";
 import {
   chatbotPrefix,
@@ -100,7 +101,7 @@ export function runMatches(r: Run, dataset: string, f: RunFilter) {
 // displayStatus() in SQL: without the worker prefix, then without the
 // mode or v2 prefix.
 export const shownStatus = (status: SQLWrapper) =>
-  sql`regexp_replace(${status}, '^(decision:|chatbot:)?(large:|grouped:|v2:)?', '')`;
+  sql`regexp_replace(${status}, '^(decision:|chatbot:|ai:)?(large:|grouped:|v2:)?', '')`;
 
 // The same rules as runMatches, for a query on the runs table.
 export function filterSql(f: RunFilter): SQL | undefined {
@@ -123,6 +124,12 @@ export function filterSql(f: RunFilter): SQL | undefined {
           then 'Uploaded · ' || substr(${runs.model}, ${sql.raw(String(uploadedPrefix.length + 1))})
         when ${runs.model} = ${decisionModel}::text then ${modelLabel(decisionModel)}::text
         when ${runs.model} = ${geminiModel}::text then ${modelLabel(geminiModel)}::text
+        ${sql.join(
+          aiRunModels.map(
+            (m) => sql`when ${runs.model} = ${m.id}::text then ${m.name}::text`,
+          ),
+          sql` `,
+        )}
         else upper(replace(${runs.model}, 'openai/gpt-oss-', 'GPT-OSS '))
       end
     )), lower(${f.text}::text)) > 0`;
