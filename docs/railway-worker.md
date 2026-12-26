@@ -39,6 +39,7 @@ In Railway, open **Usage** and set a hard limit of $10, the lowest Railway allow
    - The first two lines are Railway settings. The first builds the worker image. The second gives a stopping worker 60 seconds to finish the calls it has started.
    - `PROVIDER_KEY_ENCRYPTION_KEY` and the three `*_PER_MINUTE` limits must match Vercel exactly. With a different key, the worker can't read saved personal keys or chatbot keys. With different limits, the two workers would pace calls differently.
    - The worker needs nothing else. The Supabase keys, `SITE_URL` and `WORKER_MONITOR_TOKEN` stay on Vercel only.
+   - Optional: `AI_MONTHLY_USD`, `OPENAI_CALLS_PER_MINUTE` and `ANTHROPIC_CALLS_PER_MINUTE`, only if Vercel has them, with the same values. The first is each account's monthly limit for OpenAI and Claude calls. Without them, both use $20 and 60 calls a minute.
    - Optional: `WORKER_LISTEN_URL` makes a new run start at once instead of within about a second. Use the `DATABASE_URL` value with `:6543` changed to `:5432`. Port 5432 is Supabase's session pooler, which allows the listening connection.
 3. Open **Settings**:
    - **Source:** connect the GitHub repository `Raghunandan2813/Eval-Workbench`. Use the branch `v2-railway-worker` for the first test, and `main` after this pull request is merged.
@@ -65,7 +66,7 @@ In Railway, open **Usage** and set a hard limit of $10, the lowest Railway allow
 
 1. Merge this pull request. Then, in Railway, change the branch to `main`. After that, every merge to main redeploys the worker:
    - Calls already started get 60 seconds to finish.
-   - Anything left over is picked up again within about 4 minutes.
+   - Anything left over is picked up again within about 4 minutes, or 5 for a group on an OpenAI or Claude model.
 2. After a day of normal runs, a second pull request removes the `daemons` block from `vercel.json`. Then only Railway runs the worker, and Vercel stops building the 370 MB worker image on every push.
 3. Check again with one model run and one chatbot run. If they stay queued, revert that pull request, and the Vercel worker comes back with the next deploy.
 4. Subscribe to Hobby before the trial ends, then set the restart policy to **Always**.

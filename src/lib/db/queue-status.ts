@@ -1,3 +1,4 @@
+import { aiRunModel } from "../ai-models";
 import { decisionModel, isChatbot, models } from "../eval";
 import type { EvaluationMode } from "../limits";
 import type { Run } from "./schema";
@@ -19,12 +20,13 @@ const decisionPrefix = "decision:";
 // A worker without connection support must never claim a chatbot job.
 // Chatbot runs send one message per request.
 const chatbotPrefix = "chatbot:";
+// Nor may one that can't call OpenAI and Claude claim their jobs.
+const aiPrefix = "ai:";
 function stripWorkerPrefix(status: string) {
-  return status.startsWith(decisionPrefix)
-    ? status.slice(decisionPrefix.length)
-    : status.startsWith(chatbotPrefix)
-      ? status.slice(chatbotPrefix.length)
-      : status;
+  const own = [decisionPrefix, chatbotPrefix, aiPrefix].find((p) =>
+    status.startsWith(p),
+  );
+  return own ? status.slice(own.length) : status;
 }
 export function statusMode(status: string): EvaluationMode {
   status = stripWorkerPrefix(status);
@@ -32,14 +34,13 @@ export function statusMode(status: string): EvaluationMode {
   return status.startsWith(groupedPrefix) ? "grouped" : "independent";
 }
 export const claimableStatuses = active.flatMap((s) => [
-  s,
   prefix + s,
-  groupedPrefix + s,
-  largePrefix + s,
-  decisionPrefix + s,
-  decisionPrefix + groupedPrefix + s,
-  decisionPrefix + largePrefix + s,
   chatbotPrefix + s,
+  ...["", groupedPrefix, largePrefix].flatMap((group) => [
+    group + s,
+    decisionPrefix + group + s,
+    aiPrefix + group + s,
+  ]),
 ]);
 export const completedStatuses = [
   "completed",
@@ -51,23 +52,15 @@ export function queueStatus(
   run: Pick<Run, "model" | "providerKeyId" | "status" | "mode">,
   state: Active | "completed" | "failed",
 ) {
+  const ended = state === "completed" || state === "failed";
+  if (isChatbot(run.model)) return ended ? state : chatbotPrefix + state;
   const mode = run.mode ?? statusMode(run.status);
-  if (isChatbot(run.model))
-    return state === "completed" || state === "failed"
-      ? state
-      : chatbotPrefix + state;
-  if (
-    run.model === decisionModel &&
-    state !== "completed" &&
-    state !== "failed"
-  ) {
-    const group =
-      mode === "large" ? largePrefix : mode === "grouped" ? groupedPrefix : "";
+  const group =
+    mode === "large" ? largePrefix : mode === "grouped" ? groupedPrefix : "";
+  if (!ended && run.model === decisionModel)
     return decisionPrefix + group + state;
-  }
-  if (mode === "large") return largePrefix + state;
-  if (mode === "grouped") return groupedPrefix + state;
-  if (state === "completed" || state === "failed") return state;
+  if (!ended && aiRunModel(run.model)) return aiPrefix + group + state;
+  if (ended || group) return group + state;
   const legacyGroq = run.model === models[0] || run.model === models[1];
   return legacyGroq &&
     run.providerKeyId == null &&

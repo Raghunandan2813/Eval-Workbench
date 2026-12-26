@@ -1,6 +1,7 @@
 import { db, limit } from "./lib/db/store";
 import { runWorker } from "./lib/db/scheduler";
 import { runImporter } from "./lib/db/imports";
+import { runAiTests } from "./lib/db/ai-worker";
 import { MAX_PARALLEL } from "./lib/limits";
 import { keysEnabled, workspaceKey } from "./lib/db/provider-keys";
 import { workerScope } from "./lib/db/worker-health";
@@ -32,6 +33,12 @@ Promise.all([
     listenUrl: process.env.WORKER_LISTEN_URL,
     log,
   }),
+  // Test against AI needs personal keys and a host that stays up. One try
+  // can take 20 minutes, and Vercel's monthly quota can stop its worker
+  // partway through a call that is being paid for.
+  keysEnabled() && !process.env.VERCEL
+    ? runAiTests(conn, { signal: shutdown.signal, log })
+    : null,
 ]).finally(() => {
   log("Worker stopped.");
   return conn.$client.end();

@@ -60,11 +60,12 @@ test("the Runs filter finds the same runs in SQL as in memory", async (t) => {
       ('r-ffff6666-0000', 'd-wx', 'me', 'uploaded:answer_col', 'regex', '{}', 'completed', null, '2026-05-01T10:05Z'),
       ('r-gggg7777-0000', 'support', 'me', 'openai/gpt-oss-20b', 'exact', '{{input}}', 'v2:running', null, '2026-05-01T10:06Z'),
       ('r-hhhh8888-0000', 'd-bill', 'me', 'llama-3.1-8b-instant', 'exact', '{{input}}', 'failed', null, '2026-05-01T10:07Z'),
+      ('r-jjjj0000-0000', 'd-wx', 'me', 'claude-haiku-5-5', 'exact', '{{input}}', 'ai:running', '{"price":{"input":0.1,"output":0.5}}', '2026-05-01T10:09Z'),
       ('r-iiii9999-0000', 'd-theirs', 'other', 'openai/gpt-oss-20b', 'exact', '{{input}}', 'completed', '{"label":"v2 · shorter prompt"}', '2026-05-01T10:08Z');
   `);
   const all = await workspace("me", { section: "runs", page: 1 }, conn);
   const mine = all.runs.filter((r) => r.id.startsWith("r-"));
-  assert.equal(mine.length, 8);
+  assert.equal(mine.length, 9);
   const named = (id: string) =>
     all.ds.find((d) => d.id === id)?.name ?? (id === demo.id ? demo.name : "");
   const cases: RunFilter[] = [
@@ -98,6 +99,8 @@ test("the Runs filter finds the same runs in SQL as in memory", async (t) => {
       "bbbb222",
       "r-cccc",
       "llama",
+      "claude haiku 5.5",
+      "haiku-5",
       "zzz",
       "tickets\nWeather",
     ].map((text) => ({ text })),
@@ -139,12 +142,18 @@ test("the Runs filter finds the same runs in SQL as in memory", async (t) => {
     "bbbb",
     "aaaa",
   ]);
-  assert.deepEqual(await ids({ status: "active" }), ["gggg", "eeee", "dddd"]);
+  assert.deepEqual(await ids({ status: "active" }), [
+    "jjjj",
+    "gggg",
+    "eeee",
+    "dddd",
+  ]);
   assert.deepEqual(await ids({ status: "failed" }), ["hhhh", "cccc"]);
   assert.deepEqual(await ids({ text: "GPT-OSS 20B" }), ["gggg", "aaaa"]);
   assert.deepEqual(await ids({ text: "chatbot · support" }), ["eeee"]);
   assert.deepEqual(await ids({ text: "Support ticket" }), ["gggg"]);
-  assert.deepEqual(await ids({ text: "%" }), ["ffff", "dddd", "cccc"]);
+  assert.deepEqual(await ids({ text: "Claude Haiku 5.5" }), ["jjjj"]);
+  assert.deepEqual(await ids({ text: "%" }), ["jjjj", "ffff", "dddd", "cccc"]);
   assert.deepEqual(await ids({ text: "_" }), ["ffff"]);
   assert.deepEqual(await ids({ text: "run aaaa111" }), ["aaaa"]);
   assert.deepEqual(await ids({ text: "zzz" }), []);

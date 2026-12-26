@@ -6,8 +6,12 @@ import {
   randomUUID,
 } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import type { KeyOptions, KeyProvider, Provider } from "../eval";
-import { keyProviders } from "../ai-test";
+import {
+  providers,
+  type KeyOptions,
+  type Provider,
+  type WorkspaceProvider,
+} from "../eval";
 import { providerKeys } from "./schema";
 import type { Database } from "./store";
 
@@ -25,16 +29,15 @@ export function keysEnabled() {
   return masterKey() !== null;
 }
 
-export function workspaceKey(provider: Provider) {
+export function workspaceKey(provider: WorkspaceProvider) {
   // Keep the web form and server action in sync with personal-only workers.
   const scope = process.env.WORKER_SCOPE?.trim();
   if (scope && scope !== "all") return null;
-  return (
-    (provider === "groq"
-      ? process.env.GROQ_API_KEY
-      : process.env.GEMINI_API_KEY
-    )?.trim() || null
-  );
+  const keys: Record<WorkspaceProvider, string | undefined> = {
+    groq: process.env.GROQ_API_KEY,
+    gemini: process.env.GEMINI_API_KEY,
+  };
+  return keys[provider]?.trim() || null;
 }
 
 export async function keyOptions(
@@ -52,8 +55,8 @@ export async function keyOptions(
       .from(providerKeys)
       .where(eq(providerKeys.owner, owner));
     for (const { id, provider, saved } of entries) {
-      if ((keyProviders as readonly string[]).includes(provider))
-        personal[provider as KeyProvider] = { id, saved: saved.slice(0, 10) };
+      if ((providers as readonly string[]).includes(provider))
+        personal[provider as Provider] = { id, saved: saved.slice(0, 10) };
     }
   }
   return {
@@ -68,7 +71,7 @@ export async function keyOptions(
 
 // Bind each ciphertext to the account, provider and immutable key version.
 // A database change cannot move a key to a different user or provider.
-function aad(owner: string, provider: KeyProvider, id: string) {
+function aad(owner: string, provider: Provider, id: string) {
   return Buffer.from(JSON.stringify(["v1", owner, provider, id]));
 }
 
@@ -77,7 +80,7 @@ function aad(owner: string, provider: KeyProvider, id: string) {
 export const adminKey = (value: string) =>
   value.startsWith("sk-ant-admin") || value.startsWith("sk-admin-");
 
-export function keyFormat(provider: KeyProvider, value: string) {
+export function keyFormat(provider: Provider, value: string) {
   if (!/^[!-~]{16,512}$/.test(value)) return false;
   // Catch a key pasted into another provider's field before any request.
   // Anthropic keys start "sk-ant-"; other OpenAI keys start "sk-".
@@ -100,7 +103,7 @@ export function keyFormat(provider: KeyProvider, value: string) {
 export async function saveKey(
   conn: Database,
   owner: string,
-  provider: KeyProvider,
+  provider: Provider,
   value: string,
   previous: string | null,
 ) {
@@ -148,7 +151,7 @@ export async function saveKey(
 export async function removeKey(
   conn: Database,
   owner: string,
-  provider: KeyProvider,
+  provider: Provider,
   id: string,
 ) {
   const removed = await conn
@@ -167,7 +170,7 @@ export async function removeKey(
 export async function personalKey(
   conn: Database,
   owner: string,
-  provider: KeyProvider,
+  provider: Provider,
   id: string,
 ) {
   const secret = masterKey();

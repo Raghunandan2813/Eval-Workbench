@@ -8,6 +8,7 @@ import {
   isNull,
   isNotNull,
   getTableColumns,
+  type SQL,
 } from "drizzle-orm";
 import {
   runs,
@@ -26,6 +27,14 @@ import { personalKey } from "./provider-keys";
 import { chatbotTarget } from "./connections";
 import type { QuestionCache } from "./question-cache";
 import { claimableStatuses, statusMode, queueStatus } from "./queue-status";
+import {
+  aiProviders,
+  aiRunModel,
+  aiRunModels,
+  requestLimits,
+  type AiProvider,
+} from "../ai-models";
+import { aiRows } from "./ai-runs";
 import {
   providerFor,
   decisionModel,
@@ -64,9 +73,22 @@ const personalScope = sql`case when ${runs.providerKeyId} is null then '' else '
 // A chatbot's allowance and pause belong to its connection, shared by
 // every run that uses it. Chatbot runs never have a provider key.
 const chatbot = sql`${runs.model} like 'chatbot:%'`;
-const minuteKey = sql<string>`'rpm:' || case when ${chatbot} then ${runs.model} || ':' when ${runs.model}=${decisionModel} then 'decision:' when ${runs.model}=${geminiModel} then 'gemini:' else '' end
+// OpenAI and Claude runs, a CASE branch for each company. Its models share
+// one allowance.
+const eachAi = (value: (provider: AiProvider) => SQL) =>
+  sql.join(
+    aiProviders.map((provider) => {
+      const ids = aiRunModels
+        .filter((m) => m.provider === provider)
+        .map((m) => sql`${m.id}`);
+      return sql`when ${runs.model} in (${sql.join(ids, sql`,`)}) then ${value(provider)}`;
+    }),
+    sql` `,
+  );
+const aiPrefix = eachAi((provider) => sql.raw(`'${provider}:'`));
+const minuteKey = sql<string>`'rpm:' || case when ${chatbot} then ${runs.model} || ':' when ${runs.model}=${decisionModel} then 'decision:' when ${runs.model}=${geminiModel} then 'gemini:' ${aiPrefix} else '' end
   || ${personalScope} || floor(extract(epoch from now())/60)::text`;
-const cooldownKey = sql<string>`case when ${chatbot} then 'chatbot:' when ${runs.model} in (${geminiModel},${decisionModel}) then 'gemini:' else 'groq:' end
+const cooldownKey = sql<string>`case when ${chatbot} then 'chatbot:' when ${runs.model} in (${geminiModel},${decisionModel}) then 'gemini:' ${aiPrefix} else 'groq:' end
   || 'resume:' || ${personalScope} || ${runs.model}`;
 // The rate saved with the run, within the limits the form allows.
 const chatbotRpm = sql`least(greatest(coalesce(case when ${runs.settings}->'connection'->>'rpm' ~ '^[0-9]{1,6}$'
@@ -87,7 +109,7 @@ export type WorkerScope = "all" | "personal";
 
 function eligibility(scope: WorkerScope = "all") {
   const rates = providerRates();
-  const rpm = sql<number>`case when ${chatbot} then ${chatbotRpm} when ${runs.model}=${decisionModel} then ${rates.decision}::int when ${runs.model}=${geminiModel} then ${rates.gemini}::int else ${rates.groq}::int end`;
+  const rpm = sql<number>`case when ${chatbot} then ${chatbotRpm} when ${runs.model}=${decisionModel} then ${rates.decision}::int when ${runs.model}=${geminiModel} then ${rates.gemini}::int ${eachAi((provider) => sql`${rates[provider]}::int`)} else ${rates.groq}::int end`;
   const ready = and(
     inArray(runs.status, claimableStatuses),
     // A personal-key worker has no workspace credentials. Leave those
@@ -307,14 +329,12 @@ export async function claim(
     const work = next.slice(0, size);
     const lease = crypto.randomUUID();
     // Leave time for key lookup and committing results after inference.
-    const leaseSeconds = Math.max(
-      90,
-      (isChatbot(run.model)
-        ? chatbotTimeoutMs(run)
-        : requestTimeoutMs(Math.max(...sizes))) /
-        1000 +
-        60,
-    );
+    const timeoutMs = isChatbot(run.model)
+      ? chatbotTimeoutMs(run)
+      : aiRunModel(run.model)
+        ? requestLimits(Math.max(...sizes)).timeoutMs
+        : requestTimeoutMs(Math.max(...sizes));
+    const leaseSeconds = Math.max(90, timeoutMs / 1000 + 60);
     // Recheck the budget atomically against competing workers. A lost
     // race leaves the run untouched so the next claim can take fewer slots.
     const reserved = tx.$with("reserved").as(
@@ -525,16 +545,16 @@ export async function processJob(
     const answers = await Promise.all(job.work.map(({ item }) => ask(item)));
     return finish(conn, job, answers, cache);
   }
+  const items = job.work.map(({ item }) => item);
+  const ai = aiRunModel(model);
+  if (ai) {
+    const rows = await aiRows(conn, job.run, ai, items, job.sizes);
+    return finish(conn, job, rows, cache);
+  }
   const key =
     providerKeyId == null || !supportsModel(model)
       ? undefined
       : await personalKey(conn, owner, providerFor(model), providerKeyId);
-  const rows = await evaluateRequests(
-    job.run,
-    job.work.map(({ item }) => item),
-    job.sizes,
-    infer,
-    key,
-  );
+  const rows = await evaluateRequests(job.run, items, job.sizes, infer, key);
   return finish(conn, job, rows, cache);
 }

@@ -1,21 +1,28 @@
 "use client";
 import { useActionState } from "react";
 import { KeyRound, ShieldCheck } from "lucide-react";
-import type { KeyOptions, KeyProvider } from "@/lib/eval";
-import { aiModels, isAiProvider, keyLabel, keyProviders } from "@/lib/ai-test";
+import { aiModelNames, isAiProvider, type AiProvider } from "@/lib/ai-models";
+import { aiModels } from "@/lib/ai-test";
+import {
+  aKey,
+  providerLabel,
+  providers,
+  type KeyOptions,
+  type Provider,
+} from "@/lib/eval";
 import { testKey, updateKey } from "./key-actions";
 
-const links: Record<KeyProvider, string> = {
+const links: Record<Provider, string> = {
   gemini: "https://aistudio.google.com/apikey",
   groq: "https://console.groq.com/keys",
-  anthropic: aiModels.anthropic.keysUrl,
-  openai: aiModels.openai.keysUrl,
+  anthropic: "https://platform.claude.com/keys/api-keys",
+  openai: "https://platform.openai.com/settings/organization/api-keys",
 };
-const uses: Record<KeyProvider, string> = {
+const uses: Record<Provider, string> = {
   groq: "GPT-OSS 20B and 120B",
   gemini: "Gemini 3.5 Flash-Lite",
-  anthropic: aiModels.anthropic.name,
-  openai: aiModels.openai.name,
+  anthropic: aiModelNames("anthropic"),
+  openai: aiModelNames("openai"),
 };
 
 // Keyed by the saved key's ID, so a new key starts without the last key's
@@ -24,20 +31,21 @@ function KeyTestForm({
   provider,
   version,
 }: {
-  provider: KeyProvider;
+  provider: AiProvider;
   version: string;
 }) {
   const [result, action, busy] = useActionState(testKey, {
     ok: false,
     message: "",
   });
+  const { name } = aiModels[provider];
   return (
     <form action={action}>
       <input type="hidden" name="provider" value={provider} />
       <input type="hidden" name="version" value={version} />
       <p>
-        Asks {uses[provider]} “What is 17 × 23?” at low effort and shows the
-        answer, tokens and cost. It usually costs well under a cent.
+        Asks {name} “What is 17 × 23?” at low effort and shows the answer,
+        tokens and cost. It usually costs well under a cent.
       </p>
       <div>
         <button className="secondary" disabled={busy}>
@@ -45,7 +53,7 @@ function KeyTestForm({
         </button>
       </div>
       {busy ? (
-        <p role="status">Asking {uses[provider]}…</p>
+        <p role="status">Asking {name}…</p>
       ) : (
         result.message &&
         (result.ok ? (
@@ -65,7 +73,7 @@ function ProviderCard({
   options,
   member,
 }: {
-  provider: KeyProvider;
+  provider: Provider;
   options: KeyOptions;
   member: boolean;
 }) {
@@ -74,7 +82,7 @@ function ProviderCard({
     message: "",
   });
   const saved = options.personal[provider];
-  const name = keyLabel[provider];
+  const name = providerLabel[provider];
   // Claude and OpenAI keys are only ever personal: there's no workspace key.
   const ai = isAiProvider(provider);
   const fields = (
@@ -99,9 +107,8 @@ function ProviderCard({
       </p>
       {saved && (
         <p>
-          Saved on {saved.saved} UTC.
-          {!ai &&
-            " Replacing or removing this key stops unfinished runs using it after any requests already in flight."}
+          Saved on {saved.saved} UTC. Replacing or removing this key stops
+          unfinished runs using it after any requests already in flight.
         </p>
       )}
       {member && options.enabled && (
@@ -135,7 +142,7 @@ function ProviderCard({
               target="_blank"
               rel="noopener noreferrer"
             >
-              Get {/^[AEIOU]/.test(name) ? "an" : "a"} {name} key ↗
+              Get {aKey(provider)} ↗
             </a>
             <button disabled={busy}>
               <KeyRound size={16} />
@@ -215,7 +222,7 @@ export function KeySettings({
         )
       )}
       <div className="key-grid">
-        {keyProviders.map((provider) => (
+        {providers.map((provider) => (
           <ProviderCard
             key={provider}
             member={member}

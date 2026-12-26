@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { aiRunModel } from "./ai-models";
 import type { Dataset, Run } from "./db/schema";
 import { decisionModel, geminiModel } from "./eval";
 import {
@@ -102,8 +103,8 @@ export function requestSizes(
   const decision =
     run.model === decisionModel ? readDecision(run.prompt) : null;
   const gemini = run.model === geminiModel || !!decision;
-  const budget =
-    large && !attempt ? (gemini ? 128000 : 90000) : gemini ? 24000 : 6500;
+  const small = gemini || aiRunModel(run.model) ? 24000 : 6500;
+  const budget = large && !attempt ? (gemini ? 128000 : 90000) : small;
   // Parse the template once for every row of this window.
   const template = compilePrompt(
     decision ? decision.prompt : run.prompt,

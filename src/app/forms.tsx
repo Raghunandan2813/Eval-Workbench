@@ -15,6 +15,8 @@ import {
   type ColumnRole,
 } from "@/lib/columns";
 import {
+  aKey,
+  formatCost,
   models,
   decisionModel,
   modelRate,
@@ -31,6 +33,7 @@ import {
   type Provider,
   type KeyOptions,
 } from "@/lib/eval";
+import { aiRunModel, groupLimits, typicalRowUsd } from "@/lib/ai-models";
 import { CHATBOT_GRADER, type ChatbotOption } from "@/lib/connections";
 import { WorkspaceLink } from "./navigation";
 import { placeholderList, placeholderNames, rowSlots } from "@/lib/prompt";
@@ -642,6 +645,7 @@ export function NewRun({
   keys,
   quota,
   rates,
+  spend,
 }: {
   submission: string;
   options: {
@@ -659,6 +663,9 @@ export function NewRun({
   keys: KeyOptions;
   quota: DailyQuota;
   rates: ModelRates;
+  // Dollars this month's OpenAI and Claude calls cost, and may cost. Null
+  // without an account.
+  spend: { used: number; limit: number } | null;
 }) {
   const [selected, set] = useState(initial);
   const note = options.find((d) => d.id === selected)?.note;
@@ -685,9 +692,11 @@ export function NewRun({
   const live = !provider
     ? !!chatbot
     : credential === "workspace"
-      ? keys.workspace[provider]
+      ? !!keys.workspace[provider]
       : !!personal && personal.id === credential;
   const native = model === decisionModel;
+  // An OpenAI or Claude model, always on a personal key.
+  const ai = aiRunModel(model);
   const rpm = chatbot ? chatbot.rpm : modelRate(model, rates);
   const [error, action, busy] = useActionState(launch, "");
   const count = options.find((d) => d.id === selected)?.count ?? 0;
@@ -699,10 +708,12 @@ export function NewRun({
   const calls = Math.ceil(count / groupLimit(mode, model));
   const modelOptions = models.map((m) => (
     <option value={m} key={m}>
-      {providerFor(m) === "groq" ? "Groq · " : "Google · "}
-      {modelLabel(m)}
+      {providerFor(m) === "gemini" ? "Google" : providerLabel[providerFor(m)]}
+      {" · " + modelLabel(m)}
     </option>
   ));
+  const cost = ai ? typicalRowUsd(ai) * count : 0;
+  const left = spend ? Math.max(0, spend.limit - spend.used) : Infinity;
   const problem = [
     runProblem(quota.runs.remaining),
     caseProblem(quota.cases, count),
@@ -790,7 +801,7 @@ export function NewRun({
             >
               {!live && (
                 <option disabled value="">
-                  Select a {providerLabel[provider]} key
+                  Select {aKey(provider)}
                 </option>
               )}
               {personal && (
@@ -809,12 +820,26 @@ export function NewRun({
             {live
               ? credential === "workspace"
                 ? "Uses the workspace provider account."
-                : "Uses your personal provider account and its quota."
+                : ai
+                  ? `${providerLabel[provider]} charges your own account.`
+                  : "Uses your personal provider account and its quota."
               : "Add a key or choose another model."}{" "}
             <WorkspaceLink className="accent" href="/keys">
               Manage API keys
             </WorkspaceLink>
           </p>
+          {live && ai && (
+            <p className="mt-2" aria-live="polite">
+              <b>About {formatCost(cost)}</b> for{" "}
+              {count.toLocaleString("en-US")} short{" "}
+              {count === 1 ? "question" : "questions"} with short answers. Long
+              or hard questions cost more.{" "}
+              {spend &&
+                (cost > left
+                  ? `You have ${formatCost(left)} left of your ${formatCost(spend.limit)} limit this month, so this run would stop partway.`
+                  : `You’ve used ${formatCost(spend.used)} of your ${formatCost(spend.limit)} limit this month. A run stops before it could pass the limit.`)}
+            </p>
+          )}
         </div>
       )}
       <div>
@@ -952,10 +977,12 @@ export function NewRun({
         </p>
         <p>
           {mode === "large"
-            ? "Each response can take up to 3 minutes before a timeout. Longer inputs and retries can require more requests."
+            ? `Each response can take up to ${ai ? groupLimits.timeoutMs / 60_000 : 3} minutes before a timeout. Longer inputs and retries can require more requests.`
             : grouped && calls === 1
               ? "The first request can start as soon as a worker and quota are available."
-              : `About ${timeEstimate(calls, rpm)} at ${rpm} ${chatbot ? "messages" : "calls"} per minute, plus queue time and retries.`}{" "}
+              : ai
+                ? `${grouped ? "" : `About ${timeEstimate(calls, rpm)} or longer, at up to ${rpm} calls a minute. `}The model thinks before it answers, so hard questions take more time.`
+                : `About ${timeEstimate(calls, rpm)} at ${rpm} ${chatbot ? "messages" : "calls"} per minute, plus queue time and retries.`}{" "}
           {mode === "grouped" && "Long inputs can require more calls. "}
           {quota.cases === null
             ? "Keep the local server running."

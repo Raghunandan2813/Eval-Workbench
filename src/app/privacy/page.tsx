@@ -16,7 +16,7 @@ export default function Privacy() {
       </Link>
       <article className="panel mx-auto max-w-[720px] space-y-4 p-6 sm:p-8">
         <h1>Privacy policy</h1>
-        <p>Last updated 23 December 2026</p>
+        <p>Last updated 26 December 2026</p>
         <p>
           Eval Workbench lets you test AI prompts and models against your own
           datasets. This page explains what the site collects, why, and who it
@@ -35,12 +35,14 @@ export default function Privacy() {
           </li>
           <li>
             <b>What you add.</b> The datasets you upload, the prompts and
-            settings you choose, and the results of your runs.
+            settings you choose, the questions you test against AI, and the
+            results.
           </li>
           <li>
-            <b>Your API keys.</b> If you save your own Groq or Google Gemini
-            key, it is encrypted (AES-256-GCM) before it is stored and is used
-            only for your runs. You can remove it at any time.
+            <b>Your API keys.</b> If you save your own Groq, Google Gemini,
+            OpenAI or Anthropic key, it is encrypted (AES-256-GCM) before it is
+            stored and is used only for your runs and tests. You can remove it
+            at any time.
           </li>
           <li>
             <b>Abuse protection.</b> We count sign-in, sign-up and
@@ -86,6 +88,16 @@ export default function Privacy() {
             <b>Groq or Google Gemini.</b> When you start a model run, your
             prompt and the dataset inputs are sent to the provider you pick so
             it can generate answers. They handle that data under their own
+            terms.
+          </li>
+          <li>
+            <b>OpenAI and Anthropic.</b> When you start a run on one of their
+            models, your prompt and the dataset inputs are sent to that company
+            with your own key. When you use Test against AI, your question is
+            sent to them with your own key. When the two answers aren’t numbers,
+            both answers are also sent to Anthropic to compare them. If you let
+            AI run code, it runs on their computers, and Anthropic can keep its
+            files for up to 30 days. They handle that data under their own
             terms.
           </li>
         </ul>

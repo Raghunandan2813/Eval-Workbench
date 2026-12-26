@@ -12,14 +12,9 @@ import {
   saveKey,
 } from "@/lib/db/provider-keys";
 import { keyTestGate } from "@/lib/attempts";
-import {
-  aiModels,
-  aiProviders,
-  isAiProvider,
-  keyLabel,
-  keyProviders,
-} from "@/lib/ai-test";
-import { formatCost } from "@/lib/eval";
+import { aiProviders, isAiProvider } from "@/lib/ai-models";
+import { aiModels } from "@/lib/ai-test";
+import { formatCost, providerLabel, providers } from "@/lib/eval";
 
 type Result = { ok: boolean; message: string };
 const problem = (message: string) => ({ ok: false, message });
@@ -29,7 +24,7 @@ export async function updateKey(_: Result, form: FormData): Promise<Result> {
     return problem("A private WorkBench account is required.");
   const input = z
     .object({
-      provider: z.enum(keyProviders),
+      provider: z.enum(providers),
       operation: z.enum(["save", "remove"]),
       version: z.union([z.literal(""), z.string().uuid()]),
     })
@@ -40,7 +35,7 @@ export async function updateKey(_: Result, form: FormData): Promise<Result> {
     });
   if (!input.success) return problem("Refresh this page and try again.");
   const { provider, operation, version } = input.data;
-  const name = keyLabel[provider];
+  const name = providerLabel[provider];
   try {
     let changed = false;
     if (operation === "remove" && version) {
@@ -128,7 +123,7 @@ export async function testKey(_: KeyTest, form: FormData): Promise<KeyTest> {
             : shown
               ? `Your key works. ${model} answered “${shown}” in ${(reply.ms / 1000).toFixed(1)} s.`
               : `Your key works, but ${model} sent an empty answer.`,
-      detail: `${n(u.input + u.cached + u.cacheWrite)} input and ${n(u.output)} output tokens · ${formatCost(reply.costUsd)}, billed to your ${keyLabel[provider]} account.`,
+      detail: `${n(u.input + u.cached + u.cacheWrite)} input and ${n(u.output)} output tokens · ${formatCost(reply.costUsd)}, billed to your ${providerLabel[provider]} account.`,
     };
   } catch {
     // Never forward database, crypto or provider details into a form response.

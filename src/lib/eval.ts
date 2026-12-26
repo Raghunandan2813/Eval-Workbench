@@ -1,5 +1,5 @@
 import type { Measures, Run } from "./db/schema";
-import type { AiProvider } from "./ai-test";
+import { aiRunModel, aiRunModels, type AiProvider } from "./ai-models";
 export const geminiModel = "gemini-3.5-flash-lite";
 export const decisionModel = "gemini-decision-2";
 export const models = [
@@ -7,16 +7,29 @@ export const models = [
   "openai/gpt-oss-120b",
   geminiModel,
   decisionModel,
+  ...aiRunModels.map((m) => m.id),
 ] as const;
-export const providers = ["groq", "gemini"] as const;
+export const providers = ["groq", "gemini", "anthropic", "openai"] as const;
 export type Provider = (typeof providers)[number];
-export const providerLabel = { groq: "Groq", gemini: "Gemini" };
+// OpenAI and Claude models only ever use a person's own key.
+export type WorkspaceProvider = Exclude<Provider, AiProvider>;
+export const providerLabel: Record<Provider, string> = {
+  groq: "Groq",
+  gemini: "Gemini",
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+};
+// "a Groq key" or "an OpenAI key".
+export const aKey = (provider: Provider) =>
+  `${/^[AEIOU]/.test(providerLabel[provider]) ? "an" : "a"} ${providerLabel[provider]} key`;
 export function supportsModel(model: string) {
   return models.some((id) => id === model);
 }
 export function providerFor(model: string): Provider {
   if (model === geminiModel || model === decisionModel) return "gemini";
   if (model === models[0] || model === models[1]) return "groq";
+  const ai = aiRunModel(model);
+  if (ai) return ai.provider;
   throw Error("Unsupported model.");
 }
 // A run that grades an uploaded output column stores "uploaded:<column>".
@@ -41,19 +54,19 @@ export const modelLabel = (model: string) =>
         ? "Gemini Decision 2"
         : model === geminiModel
           ? "Gemini 3.5 Flash-Lite"
-          : model.replace("openai/gpt-oss-", "GPT-OSS ").toUpperCase();
+          : (aiRunModel(model)?.name ??
+            model.replace("openai/gpt-oss-", "GPT-OSS ").toUpperCase());
 // The model a run's pages show. A chatbot run shows the connection name
 // saved when it started, so renaming or deleting it later changes nothing.
 export const runModelName = (r: Pick<Run, "model" | "settings">) =>
   isChatbot(r.model)
     ? "Chatbot · " + (r.settings?.connection?.name ?? "Deleted connection")
     : modelLabel(r.model);
-// Personal keys also cover Test against AI. Runs use only Provider.
-export type KeyProvider = Provider | AiProvider;
 export type KeyOptions = {
   enabled: boolean;
-  workspace: Record<Provider, boolean>;
-  personal: Partial<Record<KeyProvider, { id: string; saved: string }>>;
+  // Only ever set for a WorkspaceProvider.
+  workspace: Partial<Record<Provider, boolean>>;
+  personal: Partial<Record<Provider, { id: string; saved: string }>>;
 };
 export const graders = {
   exact: "Exact match",
@@ -79,7 +92,7 @@ export function modelRate(model: string, rates: ModelRates) {
     ? rates.decision
     : model === geminiModel
       ? rates.gemini
-      : rates.groq;
+      : rates[aiRunModel(model)?.provider ?? "groq"];
 }
 export function grade(kind: string, output: string, expected: string | null) {
   if (kind === "json_valid") {
@@ -162,11 +175,11 @@ const price = (value: unknown) =>
     ? value
     : null;
 // The estimated cost in US dollars, from the token counts and the prices
-// saved with a chatbot run. Null without a price or token counts.
+// saved with the run. Null without a price or token counts.
 export function runCost(run: Run, m: Measures | null) {
-  const c = run.settings?.connection;
-  const input = price(c?.priceIn),
-    output = price(c?.priceOut);
+  const { price: own, connection: c } = run.settings ?? {};
+  const input = price(own?.input ?? c?.priceIn),
+    output = price(own?.output ?? c?.priceOut);
   if (!m || (input === null && output === null)) return null;
   if (!m.tokensIn && !m.tokensOut) return null;
   return (m.tokensIn * (input ?? 0) + m.tokensOut * (output ?? 0)) / 1e6;

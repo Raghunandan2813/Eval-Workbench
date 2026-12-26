@@ -30,6 +30,7 @@ import {
   LockKeyhole,
   HardDrive,
   Search,
+  Swords,
   X,
 } from "lucide-react";
 import { account, googleEnabled, guestVisitor, siteOrigin } from "@/lib/auth";
@@ -46,6 +47,8 @@ import {
   CHART_RUNS,
 } from "@/lib/db/store";
 import { accountsFullMessage } from "@/lib/db/accounts";
+import { monthlyLimitUsd, monthSpendUsd } from "@/lib/db/spend";
+import { aiRunModel } from "@/lib/ai-models";
 import { keyOptions, keysEnabled } from "@/lib/db/provider-keys";
 import { KeySettings } from "../keys";
 import { connectionList } from "@/lib/db/connections";
@@ -103,6 +106,7 @@ import {
 import { rowReason, type RowState } from "@/lib/why";
 import { Upload, NewRun, RunProgress, GradeOutputs } from "../forms";
 import { RowDialogs } from "../row-dialogs";
+import { AiTests } from "../ai-tests";
 import {
   LatencyChart,
   PassRateChart,
@@ -111,8 +115,8 @@ import {
 } from "../dashboard";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
-// The side menu: evaluation pages first, then the pages that connect
-// WorkBench to chatbots, providers and CI.
+// The side menu: evaluation pages first, then questions for the newest
+// models, then the pages that connect WorkBench to chatbots, providers and CI.
 const menu = [
   [
     "Evaluate",
@@ -123,6 +127,7 @@ const menu = [
       ["compare", "Compare", GitCompareArrows],
     ],
   ],
+  ["Write", [["ai-tests", "Test against AI", Swords]]],
   [
     "Connect",
     [
@@ -136,6 +141,8 @@ const menu = [
 ] as const;
 // The pages a visitor's free try opens: the Evaluate group of the menu.
 const guestPages = ["", "datasets", "runs", "compare"];
+// The menu groups it shows.
+const guestMenu = new Set(["Evaluate", "Help"]);
 // A chatbot run shows the connection name saved when it started.
 const model = (r: Run) =>
   runModelName(r) +
@@ -720,6 +727,7 @@ export default async function Page({
     saved?: string;
     status?: string;
     q?: string;
+    from?: string;
   }>;
 }) {
   const [section = "", id, extra] = (await params).path || [];
@@ -781,28 +789,32 @@ export default async function Page({
   const page = Math.max(1, Math.min(100000, Math.floor(Number(q.page) || 1)));
   // Only the Runs list is filtered.
   const filter: RunFilter = section === "runs" && !id ? readFilter(q) : {};
-  const [view, quota, keys, chatbots, tokens, choices] = await Promise.all([
-    workspace(owner, {
-      section,
-      id,
-      page,
-      dataset: q.dataset,
-      a: q.a,
-      b: q.b,
-      filter,
-    }),
-    id === "new" && (section === "runs" || section === "datasets")
-      ? dailyQuota(owner, access)
-      : null,
-    section === "keys" || (section === "runs" && id === "new")
-      ? keyOptions(db, owner)
-      : null,
-    section === "connections" || (section === "runs" && id === "new") || ci
-      ? connectionList(owner === "local" ? null : db, owner)
-      : null,
-    ci ? listTokens(db!, owner) : null,
-    ci ? ciChoices(db!, owner) : null,
-  ]);
+  const [view, quota, keys, chatbots, tokens, choices, spent] =
+    await Promise.all([
+      workspace(owner, {
+        section,
+        id,
+        page,
+        dataset: q.dataset,
+        a: q.a,
+        b: q.b,
+        filter,
+      }),
+      id === "new" && (section === "runs" || section === "datasets")
+        ? dailyQuota(owner, access)
+        : null,
+      section === "keys" || (section === "runs" && id === "new")
+        ? keyOptions(db, owner)
+        : null,
+      section === "connections" || (section === "runs" && id === "new") || ci
+        ? connectionList(owner === "local" ? null : db, owner)
+        : null,
+      ci ? listTokens(db!, owner) : null,
+      ci ? ciChoices(db!, owner) : null,
+      section === "runs" && id === "new" && db && owner !== "local"
+        ? monthSpendUsd(db, owner)
+        : null,
+    ]);
   const { ds, runs, more, changes } = view;
   // A guest can't have connections, so its tile says an account is needed.
   const overview =
@@ -1028,6 +1040,16 @@ export default async function Page({
     );
   }
   function content() {
+    if (section === "ai-tests")
+      return (
+        <AiTests
+          owner={owner}
+          member={!guest && access.role === "member"}
+          id={id}
+          page={page}
+          from={q.from}
+        />
+      );
     if (section === "connections") {
       const list = chatbots ?? [];
       if (!id)
@@ -1338,6 +1360,11 @@ export default async function Page({
               keys={keys!}
               quota={quota!}
               rates={rates}
+              spend={
+                spent === null
+                  ? null
+                  : { used: spent, limit: monthlyLimitUsd() }
+              }
             />
           </>
         );
@@ -1458,13 +1485,15 @@ export default async function Page({
                   ? "Queued until a worker with chatbot connection support is available."
                   : r.model === decisionModel
                     ? "Queued until a worker with Gemini Decision 2 support is available."
-                    : r.mode === "large"
-                      ? "Queued until a worker with large group support is available."
-                      : grouped
-                        ? "Queued until a worker with grouped evaluation support is available."
-                        : r.model === geminiModel || r.providerKeyId
-                          ? "Queued until a worker with Gemini and personal key support is available."
-                          : "Queued for evaluation."}{" "}
+                    : aiRunModel(r.model)
+                      ? "Queued until a worker with OpenAI and Claude support is available."
+                      : r.mode === "large"
+                        ? "Queued until a worker with large group support is available."
+                        : grouped
+                          ? "Queued until a worker with grouped evaluation support is available."
+                          : r.model === geminiModel || r.providerKeyId
+                            ? "Queued until a worker with Gemini and personal key support is available."
+                            : "Queued for evaluation."}{" "}
                 You can leave this page and return later.
               </p>
             </RunProgress>
@@ -1486,7 +1515,9 @@ export default async function Page({
                   Waiting for the first response. Up to{" "}
                   {Math.min(total, perRequest)} answers can appear together.
                 </small>
-              ) : grouped && total <= perRequest ? (
+              ) : grouped &&
+                (total <= perRequest ||
+                  (aiRunModel(r.model) && !s.completed)) ? (
                 <small>
                   Results appear as soon as the worker saves the answers.
                 </small>
@@ -1786,7 +1817,7 @@ export default async function Page({
           )}
         </>
       }
-      nav={(guest ? menu.filter(([group]) => group !== "Connect") : menu).map(
+      nav={(guest ? menu.filter(([group]) => guestMenu.has(group)) : menu).map(
         ([group, items]) => (
           <div key={group} role="group" aria-labelledby={"menu-" + group}>
             <p className="nav-group" id={"menu-" + group}>

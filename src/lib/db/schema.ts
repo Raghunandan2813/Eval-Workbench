@@ -1,5 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { EvaluationMode } from "../limits";
+import type { AiProvider } from "../ai-models";
+import type { TryStatus, TryVerdict } from "../ai-test";
 import {
   pgTable,
   text,
@@ -122,7 +124,7 @@ export const connections = pgTable(
   },
   (t) => [unique().on(t.owner, t.name)],
 ).enableRLS();
-// Fixed when a run starts. Null for a model run without a version label.
+// Fixed when a run starts. Null for a Groq or Gemini run without a label.
 export type RunSettings = {
   // Chatbot runs: the connection version the run uses, the name its pages
   // show, and the prices for its cost estimate, if any were entered.
@@ -135,6 +137,9 @@ export type RunSettings = {
     priceIn?: number;
     priceOut?: number;
   };
+  // OpenAI and Claude runs: dollars per million tokens on that day, for the
+  // cost estimate.
+  price?: { input: number; output: number };
   // A version label such as "v2", shown instead of the run ID.
   label?: string;
 };
@@ -218,6 +223,63 @@ export const apiTokens = pgTable(
     }),
   },
   (t) => [unique().on(t.owner, t.name)],
+).enableRLS();
+// Test against AI: a question with the expert's exact answer.
+export const aiQuestions = pgTable(
+  "ai_questions",
+  {
+    id: id(),
+    owner: text("owner_id").notNull(),
+    question: text().notNull(),
+    answer: text().notNull(),
+    // Whether the models may run programs on it.
+    runCode: boolean("run_code").notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [index("ai_question_history").on(t.owner, t.createdAt, t.id)],
+).enableRLS();
+// One model's try at a question. lib/ai-test.ts explains the statuses.
+export const aiTries = pgTable(
+  "ai_tries",
+  {
+    id: id(),
+    questionId: text("question_id")
+      .notNull()
+      .references(() => aiQuestions.id, { onDelete: "cascade" }),
+    owner: text("owner_id").notNull(),
+    provider: text().$type<AiProvider>().notNull(),
+    // The model and effort used, so an old result still says what it tested.
+    model: text().notNull(),
+    effort: text().notNull(),
+    status: text().$type<TryStatus>().notNull(),
+    verdict: text().$type<TryVerdict>(),
+    checkedBy: text("checked_by").$type<"code" | "judge" | "you">(),
+    // The model's final answer, the end of its whole reply with the code it
+    // ran, and how many programs that was.
+    final: text("final_answer"),
+    reply: text(),
+    codeRuns: integer("code_runs"),
+    // Why there is no answer: a fixed sentence, never a provider's message.
+    note: text(),
+    tokensIn: integer("tokens_in"),
+    tokensOut: integer("tokens_out"),
+    // Millionths of a dollar. While a try runs, and after one whose bill
+    // isn't known, this is the most it could cost.
+    cost: integer("cost_micros").notNull().default(0),
+    costKnown: boolean("cost_known").notNull().default(true),
+    latency: integer("latency_ms"),
+    startedAt: timestamp("started_at", { withTimezone: true, mode: "string" }),
+    // A running try's worker renews this. Once it passes, the worker is gone.
+    due: timestamp({ withTimezone: true, mode: "string" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("ai_question_tries").on(t.questionId, t.createdAt),
+    // Only the few tries in line or running, however many are finished.
+    index("ai_try_queue")
+      .on(t.createdAt, t.id)
+      .where(sql`${t.status} in ('queued', 'running')`),
+  ],
 ).enableRLS();
 export type Dataset = Omit<
   typeof datasets.$inferSelect,
