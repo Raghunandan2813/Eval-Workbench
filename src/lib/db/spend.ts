@@ -45,7 +45,7 @@ export const releaseSpend = (conn: Client, key: string, amount: number) =>
       where "key" = ${key}`,
   );
 
-type Spender = "try" | "run";
+type Spender = "try" | "run" | "check";
 export const limitProblem = (what: Spender) =>
   `This ${what} could pass your $${monthlyLimitUsd()} limit for this month, so it wasn’t started.`;
 // Why something that can cost this much can't start now. Null if it can.

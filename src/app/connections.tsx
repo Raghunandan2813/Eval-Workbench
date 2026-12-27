@@ -27,11 +27,13 @@ import {
 } from "@/lib/connections";
 
 // React clears a form after its action finishes, even when the server
-// refuses it. Handling the submit here keeps what the person typed.
+// refuses it. Handling the submit here keeps what the person typed. The
+// button they pressed goes along, as in an ordinary submit.
 export function keepFields(dispatch: (data: FormData) => void) {
   return (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
+    const { submitter } = event.nativeEvent as SubmitEvent;
+    const data = new FormData(event.currentTarget, submitter);
     startTransition(() => dispatch(data));
   };
 }

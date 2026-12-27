@@ -16,7 +16,7 @@ export default function Privacy() {
       </Link>
       <article className="panel mx-auto max-w-[720px] space-y-4 p-6 sm:p-8">
         <h1>Privacy policy</h1>
-        <p>Last updated 26 December 2026</p>
+        <p>Last updated 27 December 2026</p>
         <p>
           Eval Workbench lets you test AI prompts and models against your own
           datasets. This page explains what the site collects, why, and who it
@@ -35,8 +35,8 @@ export default function Privacy() {
           </li>
           <li>
             <b>What you add.</b> The datasets you upload, the prompts and
-            settings you choose, the questions you test against AI, and the
-            results.
+            settings you choose, the questions you test against AI, your tasks
+            with their answers and rubrics, and the results.
           </li>
           <li>
             <b>Your API keys.</b> If you save your own Groq, Google Gemini,
@@ -97,8 +97,9 @@ export default function Privacy() {
             sent to them with your own key. When the two answers aren’t numbers,
             both answers are also sent to Anthropic to compare them. If you let
             AI run code, it runs on their computers, and Anthropic can keep its
-            files for up to 30 days. They handle that data under their own
-            terms.
+            files for up to 30 days. When you check a task or let AI try it, its
+            text, your answer and your rubric are sent to them with your own
+            keys. They handle that data under their own terms.
           </li>
         </ul>
 

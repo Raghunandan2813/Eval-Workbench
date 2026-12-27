@@ -120,15 +120,16 @@ const list = (names: string[]) =>
     ? names.slice(0, -1).join(", ") + " and " + names.at(-1)
     : (names[0] ?? "");
 export type Outcome = {
-  state: "testing" | "solved" | "stumped" | "check" | "unknown";
+  // passed: only a task's check, in task.ts.
+  state: "testing" | "solved" | "stumped" | "passed" | "check" | "unknown";
   label: string;
   text: string;
 };
 // What all tries of a question add up to. Solved once is solved: a question
 // only stumps a model that has never got it right. A try that was cut off,
 // refused or failed says nothing about the question.
-export function outcome(tries: Try[]): Outcome {
-  const names = (picked: Try[]) => [...new Set(picked.map(modelName))];
+export function outcome(tries: Omit<Try, "id" | "checkedBy">[]): Outcome {
+  const names = (picked: typeof tries) => [...new Set(picked.map(modelName))];
   const done = tries.filter((t) => t.status === "done");
   const solved = names(done.filter((t) => t.verdict === "solved"));
   const open = tries.filter(isOpen);
@@ -173,6 +174,6 @@ export function outcome(tries: Try[]): Outcome {
   return {
     state: "unknown",
     label: "No result yet",
-    text: "No model has given an answer. See why below, then try again.",
+    text: "No try gave a result. See why below, then try again.",
   };
 }

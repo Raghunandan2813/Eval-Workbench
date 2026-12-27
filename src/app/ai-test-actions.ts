@@ -14,6 +14,8 @@ import {
   stopTest,
 } from "@/lib/db/ai-tests";
 import { db } from "@/lib/db/store";
+import * as tasks from "@/lib/db/tasks";
+import { isTaskId, taskProblem } from "@/lib/task";
 
 const num = (n: number) => n.toLocaleString("en-US");
 const text = (form: FormData, name: string) => {
@@ -53,7 +55,42 @@ export async function addTest(_: string, form: FormData): Promise<string> {
   redirect("/ai-tests/" + made.id);
 }
 
-// Every button on a question's own page.
+// Saves a task, and checks it when that button was pressed. `problem` is null
+// before the first save and "" after a good one. `seen` is the saved text the
+// form knows.
+export type Saved = { problem: string | null; seen: string };
+export async function saveTask(last: Saved, form: FormData): Promise<Saved> {
+  const no = (problem: string) => ({ ...last, problem });
+  const owner = await member();
+  if (!owner || !db) return no(noAccount);
+  const nonce = z.uuid().safeParse(form.get("submission"));
+  const id = text(form, "id");
+  if (!nonce.success || (id && !isTaskId(id)))
+    return no("Refresh the page, then try again.");
+  const task = {
+    title: text(form, "title"),
+    sector: text(form, "sector"),
+    prompt: text(form, "prompt"),
+    golden: text(form, "golden"),
+    rubric: text(form, "rubric"),
+  };
+  const check = form.has("check");
+  const problem = taskProblem(task, check);
+  if (problem) return no(problem);
+  const from = { id, seen: String(last.seen), nonce: nonce.data };
+  const saved = await tasks
+    .saveTask(db, owner, from, task, check)
+    .catch(() => null);
+  if (!saved) return no("Could not save this. Try again.");
+  if ("problem" in saved) return no(saved.problem);
+  revalidatePath("/tasks");
+  if (!id) redirect("/tasks/" + saved.id);
+  revalidatePath("/tasks/" + id);
+  return { problem: "", seen: saved.changedAt };
+}
+
+// Every button on a question's own page. A task's has "again", which lets AI
+// attempt it, "stop" and "delete".
 export async function changeTest(_: string, form: FormData): Promise<string> {
   const owner = await member();
   if (!owner || !db) return noAccount;
@@ -61,10 +98,13 @@ export async function changeTest(_: string, form: FormData): Promise<string> {
     target = text(form, "target"),
     operation = text(form, "operation");
   const refused = "Refresh this page and try again.";
-  if (!isTestId(id)) return refused;
+  if (!isTestId(id) && !isTaskId(id)) return refused;
+  const path = isTaskId(id) ? "/tasks" : "/ai-tests";
   let problem = "";
   try {
-    if (operation === "again" && isAiProvider(target))
+    if (operation === "again" && isTaskId(id))
+      problem = (await tasks.startAttempt(db, owner, id))?.problem ?? "";
+    else if (operation === "again" && isAiProvider(target))
       problem = (await startTry(db, owner, id, target))?.problem ?? "";
     else if (operation === "stop") await stopTest(db, owner, id);
     else if (
@@ -79,8 +119,8 @@ export async function changeTest(_: string, form: FormData): Promise<string> {
     // Never forward database details into a page.
     return "Could not save this. Try again.";
   }
-  revalidatePath("/ai-tests");
-  if (operation === "delete") redirect("/ai-tests");
-  revalidatePath("/ai-tests/" + id);
+  revalidatePath(path);
+  if (operation === "delete") redirect(path);
+  revalidatePath(path + "/" + id);
   return problem;
 }

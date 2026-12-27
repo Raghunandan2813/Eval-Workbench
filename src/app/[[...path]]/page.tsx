@@ -17,6 +17,7 @@ import {
   Layers,
   LayoutDashboard,
   History,
+  ClipboardCheck,
   Clock3,
   Boxes,
   KeyRound,
@@ -107,6 +108,7 @@ import { rowReason, type RowState } from "@/lib/why";
 import { Upload, NewRun, RunProgress, GradeOutputs } from "../forms";
 import { RowDialogs } from "../row-dialogs";
 import { AiTests } from "../ai-tests";
+import { Tasks } from "../tasks";
 import {
   LatencyChart,
   PassRateChart,
@@ -115,8 +117,8 @@ import {
 } from "../dashboard";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
-// The side menu: evaluation pages first, then questions for the newest
-// models, then the pages that connect WorkBench to chatbots, providers and CI.
+// The side menu: evaluation pages first, then questions and tasks to write,
+// then the pages that connect WorkBench to chatbots, providers and CI.
 const menu = [
   [
     "Evaluate",
@@ -127,7 +129,13 @@ const menu = [
       ["compare", "Compare", GitCompareArrows],
     ],
   ],
-  ["Write", [["ai-tests", "Test against AI", Swords]]],
+  [
+    "Write",
+    [
+      ["ai-tests", "Test against AI", Swords],
+      ["tasks", "Tasks", ClipboardCheck],
+    ],
+  ],
   [
     "Connect",
     [
@@ -1048,6 +1056,15 @@ export default async function Page({
           id={id}
           page={page}
           from={q.from}
+        />
+      );
+    if (section === "tasks")
+      return (
+        <Tasks
+          owner={owner}
+          member={!guest && access.role === "member"}
+          id={id}
+          page={page}
         />
       );
     if (section === "connections") {

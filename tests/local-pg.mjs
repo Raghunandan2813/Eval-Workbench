@@ -72,6 +72,7 @@ export async function withPostgres(count, run) {
       );
       await sql.unsafe(readFileSync("drizzle/0005_api_tokens.sql", "utf8"));
       await sql.unsafe(readFileSync("drizzle/0006_ai_tests.sql", "utf8"));
+      await sql.unsafe(readFileSync("drizzle/0007_tasks.sql", "utf8"));
       await sql`insert into datasets(id,owner_id,name) select 'd-'||n,'user-'||n,'Private set ['||n||']' from generate_series(1,${count}::int)n`;
       await sql`insert into cases(id,dataset_id,input,expected,position) select id||'-'||c,id,'Question '||c,'demo',c from datasets cross join generate_series(1,20)c`;
       await sql`insert into runs(id,dataset_id,owner_id,model,grader,prompt,status) select 'r-'||id||'-'||i,id,owner_id,'mock','exact','{{input}}','completed' from datasets cross join generate_series(1,2)i`;

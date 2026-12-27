@@ -12,13 +12,29 @@ const names = {
   "claude-opus-5-6": "opus",
 };
 // Test against AI asks for a line that starts with "Answer:". A dataset row
-// asks for the answer alone.
+// asks for the answer alone. A grading of a task sends the rubric, and an
+// attempt at a task asks for the finished work.
 const tested = (text) => text.includes('"Answer:"');
+const graded = (text) => text.includes("<rubric>");
+const attempted = (text) => text.includes("the finished work itself");
 
 const said = (question, name) =>
   new RegExp(`\\[${name}: ([^\\]]*)\\]`).exec(question)?.[1];
 const pause = (question) => 1000 * Number(said(question, "wait") ?? 1);
+// Grades by the words in quotes: `Says "$20"` is met if the answer has them.
+const grade = (text) => {
+  const lines = between(text, "rubric")
+    .split("\n")
+    .map((row, i) => {
+      const words = /"([^"]+)"/.exec(row)?.[1];
+      const met = between(text, "answer").includes(words);
+      const reason = `It ${met ? "says" : "doesn’t say"} ${words}.`;
+      return { line: i + 1, reason, met };
+    });
+  return JSON.stringify({ lines });
+};
 const reply = (question, name) => {
+  if (graded(question)) return grade(question);
   // A group of rows comes as JSON after the instructions, and goes back so.
   const group = /^\{"template":.*/m.exec(question);
   if (group) {
@@ -39,7 +55,11 @@ const paid = (model, question) =>
     process.env.MOCK_AI_LOG,
     JSON.stringify({
       model,
-      question: question.split("\n").at(tested(question) ? 0 : -1),
+      question: graded(question)
+        ? between(question, "task")
+        : question
+            .split("\n")
+            .at(tested(question) || attempted(question) ? 0 : -1),
     }) + "\n",
   );
 const between = (text, tag) =>
@@ -86,7 +106,7 @@ const response = (id, status, text, code, output_tokens = 10_000) =>
       : [],
     usage: text ? { input_tokens: 100, output_tokens } : null,
   });
-async function openai(path, method, body) {
+async function openai(path, method, body, signal) {
   if (method === "GET") {
     const job = running.get(path.split("/")[3]);
     return Date.now() < job.ready
@@ -102,7 +122,10 @@ async function openai(path, method, body) {
   const text =
     said(body.input, name) === "fail" ? null : reply(body.input, name);
   if (!body.background) {
-    await new Promise((done) => setTimeout(done, pause(body.input)));
+    await new Promise((done, stopped) => {
+      setTimeout(done, pause(body.input));
+      signal?.addEventListener("abort", () => stopped(signal.reason));
+    });
     return response(id, "completed", text, null, tokens(body.input));
   }
   const code = body.tools && said(body.input, "ran");
@@ -173,7 +196,7 @@ globalThis.fetch = async (input, init = {}) => {
   const { host, pathname } = new URL(String(input));
   const body = init.body ? JSON.parse(init.body) : null;
   if (host === "api.openai.com")
-    return openai(pathname, init.method.toUpperCase(), body);
+    return openai(pathname, init.method.toUpperCase(), body, init.signal);
   if (host === "api.anthropic.com") return anthropic(body, init.signal);
   throw Error("A test tried to reach " + host);
 };

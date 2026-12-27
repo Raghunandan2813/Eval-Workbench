@@ -238,14 +238,40 @@ export const aiQuestions = pgTable(
   },
   (t) => [index("ai_question_history").on(t.owner, t.createdAt, t.id)],
 ).enableRLS();
-// One model's try at a question. lib/ai-test.ts explains the statuses.
+// Tasks: a piece of real work, the expert's own answer and its rubric.
+export const aiTasks = pgTable(
+  "ai_tasks",
+  {
+    id: id(),
+    owner: text("owner_id").notNull(),
+    title: text().notNull(),
+    sector: text().notNull(),
+    prompt: text().notNull(),
+    golden: text().notNull(),
+    rubric: text().notNull(),
+    // The last change to a text that is graded. Older tries graded another.
+    changedAt: timestamp("changed_at", { withTimezone: true, mode: "string" })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [index("ai_task_history").on(t.owner, t.changedAt, t.id)],
+).enableRLS();
+// One model's try at a question or a task, or one grading of a task's golden
+// answer. lib/ai-test.ts explains the statuses.
 export const aiTries = pgTable(
   "ai_tries",
   {
     id: id(),
-    questionId: text("question_id")
-      .notNull()
-      .references(() => aiQuestions.id, { onDelete: "cascade" }),
+    // One of these two is set.
+    questionId: text("question_id").references(() => aiQuestions.id, {
+      onDelete: "cascade",
+    }),
+    taskId: text("task_id").references(() => aiTasks.id, {
+      onDelete: "cascade",
+    }),
+    // Of a task: the model does the work itself, instead of grading the
+    // golden answer.
+    attempt: boolean().default(false).notNull(),
     owner: text("owner_id").notNull(),
     provider: text().$type<AiProvider>().notNull(),
     // The model and effort used, so an old result still says what it tested.
@@ -275,6 +301,7 @@ export const aiTries = pgTable(
   },
   (t) => [
     index("ai_question_tries").on(t.questionId, t.createdAt),
+    index("ai_task_tries").on(t.taskId, t.createdAt),
     // Only the few tries in line or running, however many are finished.
     index("ai_try_queue")
       .on(t.createdAt, t.id)

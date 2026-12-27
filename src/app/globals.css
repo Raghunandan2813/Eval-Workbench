@@ -259,10 +259,10 @@ main {
     font-weight: 500;
   }
 }
-@media (min-width: 761px) and (max-height: 590px) {
+@media (min-width: 761px) and (max-height: 600px) {
   /* A short screen, such as a phone on its side: the menu scrolls with the
-     page, so no link is ever out of reach. A closed menu's icons need about
-     570px under the top bar's top edge. */
+     page, so no link is ever out of reach. A closed menu's last icon ends
+     590px below the top bar's top edge. */
   .sidenav {
     position: static;
     align-self: stretch;
@@ -3571,10 +3571,53 @@ th small {
     animation: none;
   }
 }
+/* Tasks: each line of a rubric with its grade. */
+.task-problem {
+  color: var(--bad);
+}
+.task-lines {
+  display: grid;
+  gap: 12px;
+  font-size: 13px;
+}
+.task-lines li {
+  display: flex;
+  gap: 10px;
+}
+.task-lines svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+}
+.task-lines div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.task-lines small {
+  display: block;
+}
+.ai-card details .task-lines {
+  margin-top: 12px;
+}
 @media (max-width: 960px) {
   .ai-start,
   .ai-columns {
     grid-template-columns: minmax(0, 1fr);
+  }
+  /* The grades come first here, under the banner. */
+  .task-graded .ai-tries {
+    order: -1;
+  }
+}
+@media (min-width: 961px) {
+  /* The grades stay in view while the text beside them is fixed. */
+  .task-graded .ai-tries {
+    position: sticky;
+    top: calc(var(--bar-h) + 24px);
+    max-height: calc(100dvh - var(--bar-h) - 48px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 }
 @media (max-width: 560px) {
