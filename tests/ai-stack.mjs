@@ -1,6 +1,7 @@
-// Test against AI and dataset runs on OpenAI and Claude models, end to end: a
-// browser saves keys, tests questions, stops, decides, tries again, deletes,
-// uploads and compares, with two workers on a real PostgreSQL.
+// Test against AI, tasks, and dataset runs on OpenAI and Claude models, end to
+// end: a browser saves keys, tests questions, stops, decides, tries again,
+// deletes, has answers graded and tasks attempted, uploads and compares, with
+// two workers on a real PostgreSQL.
 // The AI companies are tests/mock-ai.mjs, which also counts every paid call,
 // so nothing leaves this computer and nothing is charged. Build first.
 // Usage: node tests/ai-stack.mjs [folder for screenshots]
@@ -57,7 +58,7 @@ const started = (worker) =>
     once(worker, "exit").then(() => Promise.reject(Error("A worker stopped"))),
   ]);
 
-async function journeys(browser, sql) {
+async function journeys(browser, sql, auth) {
   const errors = [];
   async function signIn(n) {
     const context = await browser.newContext({
@@ -112,6 +113,15 @@ async function journeys(browser, sql) {
   const shot = (page, name) =>
     page.screenshot({ path: join(shots, name + ".png"), fullPage: true });
   const tries = (page) => page.locator(".ai-tries .ai-card");
+  const fits = async (page, path) =>
+    assert.ok(
+      await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth <=
+          document.documentElement.clientWidth,
+      ),
+      path + " is wider than a phone",
+    );
 
   async function firstQuestions() {
     const page = await signIn(1);
@@ -254,7 +264,7 @@ async function journeys(browser, sql) {
     await page.getByText("Thinking for").waitFor();
     await button(page, "Stop").click();
     await shows(page, "No result yet");
-    await page.getByText("You stopped this try.").waitFor();
+    await page.getByText("You stopped it.").waitFor();
     await page.getByText("It may have cost up to $0.97").waitFor();
     await shot(page, "stopped");
     done("Stop ends a try and says what it may have cost");
@@ -288,12 +298,7 @@ async function journeys(browser, sql) {
       await page.goto(address + path);
       if (path === withCode)
         await page.getByText("Show its whole reply and code").click();
-      const wider = await page.evaluate(
-        () =>
-          document.documentElement.scrollWidth -
-          document.documentElement.clientWidth,
-      );
-      assert.ok(wider <= 0, path + " is wider than a phone");
+      await fits(page, path);
       await shot(page, name);
     }
     // Opened from a list that was scrolled a little, a question starts at its
@@ -419,28 +424,194 @@ async function journeys(browser, sql) {
       ["phone-keys", "/keys"],
     ]) {
       await page.goto(address + path);
-      const wider = await page.evaluate(
-        () =>
-          document.documentElement.scrollWidth -
-          document.documentElement.clientWidth,
-      );
-      assert.ok(wider <= 0, path + " is wider than a phone");
+      await fits(page, path);
       await shot(page, name);
     }
     done("the run form, the run and the keys fit a phone");
   }
-  await Promise.all([firstQuestions(), everyResult(), datasetRuns()]);
+
+  async function tasks() {
+    const page = await signIn(5);
+    const box = (name, on = page) => on.locator(`[name="${name}"]`);
+    const save = button(page, "Save");
+    const check = button(page, "Check my answer");
+    const saved = page.getByText("Saved", { exact: true });
+    const spent = async () => {
+      const [limit] = await sql`select used from usage_limits
+        where key like 'ai-usd:%:user-5'`;
+      return limit.used;
+    };
+    await page
+      .getByRole("navigation", { name: "Main menu" })
+      .getByRole("link", { name: "Tasks" })
+      .click();
+    await page.getByRole("link", { name: "Add an API key to" }).waitFor();
+    // Enter keeps an unfinished task. It needs no key and starts nothing.
+    await box("title").fill("A draft");
+    await box("title").press("Enter");
+    await page.waitForURL(/\/tasks\/t-/);
+    await shows(page, "Not checked yet");
+    await shot(page, "task-draft");
+    await saveKey(page, "OpenAI", keys.OpenAI);
+    // With a task saved, the list comes first.
+    await page.goto(address + "/tasks");
+    await page.getByRole("link", { name: "New task" }).click();
+    await button(page, "Use an example").click();
+    await page.getByText("30 points to reach, 3 mistakes to avoid").waitFor();
+    await shot(page, "task-form");
+    done("a task can be saved unfinished and without a key");
+
+    // Long enough for the page, which asks every 5 seconds, to see it run.
+    const prompt = "Order soil for spring. [wait: 8] [sol: Order 14 pallets.]";
+    await box("title").fill("Soil");
+    await box("prompt").fill(prompt);
+    await box("golden").fill("Order 14 pallets.");
+    await box("rubric").fill('+5 Says "15 pallets"\n5 Says "a fee"');
+    await page.getByText('“5 Says "a fee"” needs points').waitFor();
+    await box("rubric").fill('+5 Says "15 pallets"\n-3 Says "a fee"');
+    await check.dblclick();
+    await page.waitForURL(/\/tasks\/t-/);
+    await page.evaluate(() => (window.untouched = true));
+    await shows(page, "Grading your answer");
+    await page.getByText("Thinking for").first().waitFor();
+    await shot(page, "task-checking");
+    await shows(page, "Full marks 0 of 3 times");
+    const lost = tries(page).getByText("It doesn’t say 15 pallets.");
+    assert.equal(await lost.filter({ visible: true }).count(), 3);
+    assert.equal(paid(prompt), "sol sol sol", "a double click checks once");
+    await shot(page, "task-lost");
+
+    // A link and Back ask first while a change isn't saved.
+    await box("golden").click();
+    await box("golden").fill("Order 15 pallets.");
+    for (const leave of [
+      () => page.getByRole("link", { name: "All tasks" }).click(),
+      () => page.evaluate(() => history.back()),
+    ]) {
+      const asked = page.waitForEvent("dialog");
+      const left = leave();
+      assert.equal((await asked).message(), "Leave without saving?");
+      await (await asked).dismiss();
+      await left;
+    }
+    assert.equal(await box("golden").inputValue(), "Order 15 pallets.");
+    await save.click();
+    await saved.waitFor();
+    await shows(page, "Changed since its check");
+    await check.click();
+    await shows(page, "Full marks 3 of 3 times");
+    assert.equal(await page.evaluate(() => window.untouched), true);
+    assert.equal(paid(prompt), "sol sol sol sol sol sol");
+    // 100 input and 300 output tokens each.
+    assert.equal(await spent(), 6 * 3200);
+    await shot(page, "task-passed");
+    done("a golden answer is graded three times, fixed and graded again");
+
+    // Then the model does the task, and the same rubric grades its answer.
+    await button(page, "Let AI try it").click();
+    await shows(page, "GPT-6.2 Sol is working on it");
+    await shot(page, "task-attempt");
+    await shows(page, "Stumped GPT-6.2 Sol");
+    const work = tries(page).nth(1);
+    await work.getByText("0 of 5 points").waitFor();
+    await work.getByText("It doesn’t say 15 pallets.").first().waitFor();
+    await work.getByText("Show its whole answer").click();
+    await work.getByText("Order 14 pallets.").waitFor();
+    assert.equal(await page.evaluate(() => window.untouched), true);
+    assert.equal(paid(prompt), Array(8).fill("sol").join(" "));
+    // Seven gradings, and an answer of 100 input and 10,000 output tokens.
+    assert.equal(await spent(), 7 * 3200 + 100_200);
+    await shot(page, "task-stumped");
+    done("AI does the task itself, and loses points with the same rubric");
+
+    const path = new URL(page.url()).pathname;
+    const other = await page.context().newPage();
+    await other.goto(address + path);
+    await box("golden").fill("Order 15 pallets now.");
+    await save.click();
+    await saved.waitFor();
+    await box("golden", other).fill("Order 2 pallets.");
+    await button(other, "Save").click();
+    await other.getByText("was changed in another tab").waitFor();
+    assert.equal(await box("golden", other).inputValue(), "Order 2 pallets.");
+    await other.close();
+    const stranger = await signIn(3);
+    for (const to of [path, "/api/ai-tests" + path.slice(6)]) {
+      assert.equal((await stranger.request.get(address + to)).status(), 404);
+      assert.equal((await page.request.get(address + to)).status(), 200);
+    }
+    done("no tab overwrites newer text, and nobody else can open a task");
+
+    // GPT-6.2 Sol does this one right, so Claude tries it too.
+    await saveKey(page, "Anthropic", keys.Anthropic);
+    await page.goto(address + path);
+    const easy = "Order! [sol: Order 15 pallets.] [opus: Order 14 pallets.]";
+    await box("prompt").fill(easy);
+    await check.click();
+    await shows(page, "Full marks 3 of 3 times");
+    await button(page, "Let AI try it").click();
+    await shows(page, "Stumped Claude Opus 5.6");
+    await tries(page).nth(1).getByText("Full marks").waitFor();
+    assert.equal(paid(easy), "sol sol sol sol sol opus sol");
+    await shot(page, "task-both");
+    await page.goto(address + "/tasks");
+    await page.getByText("Stumped Claude Opus 5.6").waitFor();
+    await page.goto(address + path);
+    done("a task that the first model solves goes to the next one");
+
+    await box("prompt").fill("Order soil. [wait: 600]");
+    await check.click();
+    await page.getByText("Thinking for").nth(2).waitFor();
+    await button(page, "Stop").click();
+    await shows(page, "Not finished");
+    await page.getByText("It may have cost up to").first().waitFor();
+    await shot(page, "task-stopped");
+    assert.ok((await spent()) > 500_000, "an unknown bill stays counted");
+    await page.goto(address + "/tasks");
+    await shot(page, "task-list");
+
+    await page.setViewportSize({ width: 375, height: 800 });
+    for (const [name, to] of [
+      ["phone-tasks", "/tasks"],
+      ["phone-new-task", "/tasks/new"],
+      ["phone-task", path],
+    ]) {
+      await page.goto(address + to);
+      await fits(page, to);
+      await shot(page, name);
+    }
+    const top = async (part) => (await part.boundingBox()).y;
+    assert.ok((await top(tries(page).last())) < (await top(box("title"))));
+    // A read-only account sees the text and can't change it.
+    const account = auth.find("user-5@example.invalid");
+    account.workbench = { role: "viewer" };
+    await page.reload();
+    await page.getByText("Read-only").first().waitFor();
+    assert.equal(await box("golden").isDisabled(), true);
+    assert.equal(await page.locator("main button").count(), 0);
+    account.workbench = undefined;
+    await page.reload();
+    await page.getByText("Delete this task").click();
+    await button(page, "Confirm delete").click();
+    await page.waitForURL((url) => url.pathname === "/tasks");
+    assert.equal(await page.locator(".ai-list li").count(), 1, "the draft");
+    const [left] = await sql`select count(*)::int as n from ai_tries
+      where owner_id = 'user-5'`;
+    assert.equal(left.n, 0);
+    done("a check stops, tasks fit a phone, and a deleted one is gone");
+  }
+  await Promise.all([firstQuestions(), everyResult(), datasetRuns(), tasks()]);
   assert.deepEqual(errors, []);
 }
 
 await withLocalStack(
-  4,
-  async ({ url, sql }) => {
+  5,
+  async ({ url, sql, auth }) => {
     const workers = [startWorker(url), startWorker(url)];
     const browser = await chromium.launch();
     try {
       await Promise.all(workers.map(started));
-      await journeys(browser, sql);
+      await journeys(browser, sql, auth);
     } finally {
       await browser.close();
       for (const worker of workers) {

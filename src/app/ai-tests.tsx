@@ -1,5 +1,7 @@
 // Test against AI: the form with the account's questions, and one question's
-// own page. Each view loads only its own data.
+// own page. Each view loads only its own data. The Tasks page (tasks.tsx)
+// uses the exported parts too.
+import type { ReactNode } from "react";
 import { notFound } from "next/navigation";
 import {
   ChevronRight,
@@ -30,6 +32,7 @@ import {
   typicalTry,
   worstCaseUsd,
   type Outcome,
+  type TryStatus,
 } from "@/lib/ai-test";
 import {
   getTest,
@@ -45,19 +48,19 @@ import { aKey, formatCost } from "@/lib/eval";
 
 const num = (n: number) => n.toLocaleString("en-US");
 const usd = (micros: number) => formatCost(micros / 1e6);
-const day = (iso: string) =>
+export const day = (iso: string) =>
   new Date(iso).toLocaleDateString("en-US", {
     dateStyle: "medium",
     timeZone: "UTC",
   });
 const minutes = tryLimits.timeoutMs / 60_000;
 
-function Head({
+export function Head({
   title,
   children,
 }: {
   title: string;
-  children?: React.ReactNode;
+  children?: ReactNode;
 }) {
   return (
     <div className="flex justify-between items-center flex-wrap gap-4 mb-6">
@@ -77,6 +80,35 @@ const intro = (
   </div>
 );
 
+// A page that needs an account and its own tables. In local mode there are no
+// accounts, and a missing table or column (42P01, 42703) means that the
+// database update, which is run by hand, is still to come.
+export async function accountPage(
+  title: string,
+  about: ReactNode,
+  { owner, id }: { owner: string; id?: string },
+  page: () => Promise<ReactNode>,
+) {
+  let note = "This page requires a signed-in account.";
+  if (db && owner !== "local")
+    try {
+      return await page();
+    } catch (e) {
+      const codes = [Object(e).code, Object(Object(e).cause).code];
+      if (!codes.includes("42P01") && !codes.includes("42703")) throw e;
+      note =
+        "This page isn’t ready yet: its database update hasn’t been applied. Run the newest file in the drizzle folder, then reload.";
+    }
+  else if (id) notFound();
+  return (
+    <>
+      <Head title={title} />
+      {about}
+      <p>{note}</p>
+    </>
+  );
+}
+
 export async function AiTests(props: {
   owner: string;
   // Members test questions. Read-only accounts only open them.
@@ -86,36 +118,11 @@ export async function AiTests(props: {
   // A question to start from, for "Edit and test again".
   from?: string;
 }) {
-  const { owner, id } = props;
+  const { id } = props;
   if (id && !isTestId(id)) notFound();
-  // Questions live in the database, so local mode has none.
-  if (!db || owner === "local") {
-    if (id) notFound();
-    return (
-      <>
-        <Head title="Test against AI" />
-        {intro}
-        <p>Test against AI requires a signed-in account.</p>
-      </>
-    );
-  }
-  try {
-    return id ? await question({ ...props, id }) : await overview(props);
-  } catch (e) {
-    // 42P01: the tables are missing. They're made by hand, before a deploy.
-    const codes = [Object(e).code, Object(Object(e).cause).code];
-    if (!codes.includes("42P01")) throw e;
-    return (
-      <>
-        <Head title="Test against AI" />
-        {intro}
-        <p>
-          This page isn’t ready yet: its database update hasn’t been applied.
-          Run drizzle/0006_ai_tests.sql, then reload.
-        </p>
-      </>
-    );
-  }
+  return accountPage("Test against AI", intro, props, () =>
+    id ? question({ ...props, id }) : overview(props),
+  );
 }
 
 async function overview({
@@ -135,7 +142,6 @@ async function overview({
     monthSpendUsd(db!, owner),
     from && isTestId(from) ? getTest(db!, owner, from) : null,
   ]);
-  const link = (n: number) => "/ai-tests" + (n > 1 ? "?page=" + n : "");
   return (
     <>
       <Head title="Test against AI" />
@@ -167,36 +173,74 @@ async function overview({
         </div>
       )}
       <h2>Your questions</h2>
-      {tests.length ? (
+      <Entries
+        path="/ai-tests"
+        page={page}
+        more={more}
+        none="None yet. Each question you test is kept here with its result."
+        items={tests.map((t) => ({
+          ...t,
+          title: t.question,
+          facts: [
+            "Your answer: " + t.answer,
+            !t.runCode && "Without code",
+            spentOn(t.tries),
+            day(t.createdAt),
+          ],
+          result: outcome(t.tries),
+        }))}
+      />
+    </>
+  );
+}
+
+// What an entry's finished tries cost, or nothing yet.
+export function spentOn(tries: { status: TryStatus; cost: number }[]) {
+  const cost = tries
+    .filter((t) => !isOpen(t))
+    .reduce((sum, t) => sum + t.cost, 0);
+  return cost > 0 && usd(cost);
+}
+// The saved questions or tasks, a page at a time.
+export function Entries({
+  path,
+  page,
+  more,
+  none,
+  items,
+}: {
+  path: string;
+  page: number;
+  more: boolean;
+  // Shown before there is one.
+  none: string;
+  items: {
+    id: string;
+    title: string;
+    facts: (string | false)[];
+    result: Outcome;
+  }[];
+}) {
+  const link = (n: number) => path + (n > 1 ? "?page=" + n : "");
+  return (
+    <>
+      {items.length ? (
         <ul className="ai-list">
-          {tests.map((t) => {
-            const cost = t.tries
-              .filter((x) => !isOpen(x))
-              .reduce((sum, x) => sum + x.cost, 0);
-            return (
-              <li key={t.id}>
-                <Link className="panel tile" href={"/ai-tests/" + t.id}>
-                  <div>
-                    <b>{t.question}</b>
-                    <small>
-                      Your answer: {t.answer}
-                      {!t.runCode && " · Without code"}
-                      {cost > 0 && " · " + usd(cost)} · {day(t.createdAt)}
-                    </small>
-                  </div>
-                  <State {...outcome(t.tries)} />
-                  <ChevronRight aria-hidden />
-                </Link>
-              </li>
-            );
-          })}
+          {items.map(({ id, title, facts, result }) => (
+            <li key={id}>
+              <Link className="panel tile" href={path + "/" + id}>
+                <div>
+                  <b>{title}</b>
+                  <small>{facts.filter(Boolean).join(" · ")}</small>
+                </div>
+                <State {...result} />
+                <ChevronRight aria-hidden />
+              </Link>
+            </li>
+          ))}
         </ul>
       ) : (
-        <p>
-          {page > 1
-            ? "No more questions."
-            : "None yet. Each question you test is kept here with its result."}
-        </p>
+        <p>{page > 1 ? "Nothing more." : none}</p>
       )}
       <div className="flex gap-4 mt-5">
         {page > 1 && (
@@ -218,6 +262,7 @@ const tones: Record<Outcome["state"], string> = {
   testing: "busy",
   solved: "",
   stumped: "good",
+  passed: "good",
   check: "warn",
   unknown: "",
 };
@@ -267,11 +312,37 @@ function Steps({ keys, spent }: { keys: AiProvider[]; spent: number }) {
         A model needs about {typicalTry.openai.minutes} minutes, {minutes} at
         most. OpenAI and Anthropic charge your own accounts.
       </p>
-      <p className="ai-spent">
-        <b>{formatCost(spent)}</b> of your {formatCost(monthlyLimitUsd())} limit
-        used this month, with runs on OpenAI and Claude models included
-      </p>
+      <Spent usd={spent} />
     </aside>
+  );
+}
+export const Spent = ({ usd }: { usd: number }) => (
+  <p className="ai-spent">
+    <b>{formatCost(usd)}</b> of your {formatCost(monthlyLimitUsd())} limit used
+    this month, with runs on OpenAI and Claude models included
+  </p>
+);
+
+// What the tries add up to, at the top of a question's or task's page.
+export function Banner({ result }: { result: Outcome }) {
+  const { state, label, text } = result;
+  const tone = { good: "good", warn: "warn" }[tones[state]] ?? "same";
+  const testing = state === "testing";
+  const Icon = testing
+    ? LoaderCircle
+    : tone === "good"
+      ? CircleCheck
+      : state === "solved"
+        ? Swords
+        : CircleAlert;
+  return (
+    <div className={"verdict " + tone} role="status">
+      <Icon aria-hidden className={testing ? "ai-spin" : undefined} />
+      <div>
+        <b>{label}</b>
+        <p>{text}</p>
+      </div>
+    </div>
   );
 }
 
@@ -290,16 +361,7 @@ async function question({
   ]);
   if (!test) notFound();
   const { tries } = test;
-  const result = outcome(tries);
   const testing = tries.some(isOpen);
-  const tone = { good: "good", warn: "warn" }[tones[result.state]] ?? "same";
-  const Icon = testing
-    ? LoaderCircle
-    : result.state === "stumped"
-      ? CircleCheck
-      : result.state === "solved"
-        ? Swords
-        : CircleAlert;
   return (
     <>
       <Head title="Your question">
@@ -307,13 +369,7 @@ async function question({
           All questions
         </Link>
       </Head>
-      <div className={"verdict " + tone} role="status">
-        <Icon aria-hidden className={testing ? "ai-spin" : undefined} />
-        <div>
-          <b>{result.label}</b>
-          <p>{result.text}</p>
-        </div>
-      </div>
+      <Banner result={outcome(tries)} />
       {testing && <Watch id={id} stamp={stampOf(tries)} />}
       <div className="ai-columns">
         <section className="panel ai-card">
@@ -358,17 +414,30 @@ async function question({
         </div>
       </div>
       {member && (
-        <details className="ai-delete">
-          <summary>Delete this question</summary>
-          <p>It and every reply to it are deleted for good.</p>
-          <ActionButton id={id} operation="delete" pending="Deleting…">
-            Confirm delete
-          </ActionButton>
-        </details>
+        <Delete id={id} what="question">
+          It and every reply to it are deleted for good.
+        </Delete>
       )}
     </>
   );
 }
+export const Delete = ({
+  id,
+  what,
+  children,
+}: {
+  id: string;
+  what: string;
+  children: ReactNode;
+}) => (
+  <details className="ai-delete">
+    <summary>Delete this {what}</summary>
+    <p>{children}</p>
+    <ActionButton id={id} operation="delete" pending="Deleting…">
+      Confirm delete
+    </ActionButton>
+  </details>
+);
 
 // A button for each model that isn't at work, or how to make it ready.
 function Again({
@@ -413,7 +482,7 @@ const checkedBy = {
   judge: `Compared by ${judgeModel.name}`,
   you: "Decided by you",
 };
-function status(t: TryView): [string, string] {
+export function status(t: TryView): [string, string] {
   if (t.status === "waiting") return ["Not started", ""];
   if (t.status === "queued") return ["In line", "busy"];
   if (t.status === "running") return ["Working", "busy"];
@@ -435,19 +504,9 @@ function TryCard({
   count: number;
   member: boolean;
 }) {
-  const [label, tone] = status(t);
   // A reply that was cut off, refused or empty was never compared.
   const compared =
     t.status === "done" && (t.verdict !== "none" || !!t.checkedBy);
-  const facts = [
-    t.checkedBy && checkedBy[t.checkedBy],
-    t.latency !== null && duration(t.latency),
-    !!t.codeRuns &&
-      `ran code ${t.codeRuns === 1 ? "once" : t.codeRuns + " times"}`,
-    t.tokensOut !== null && num((t.tokensIn ?? 0) + t.tokensOut) + " tokens",
-    t.costKnown && t.cost > 0 && usd(t.cost),
-  ].filter(Boolean);
-  const whole = t.codeRuns ? "reply and code" : "reply";
   const mark = (operation: "solved" | "wrong" | "none", text: string) => (
     <ActionButton
       id={test.id}
@@ -459,62 +518,40 @@ function TryCard({
     </ActionButton>
   );
   return (
-    <section className="panel ai-card">
-      <div className="key-title">
-        <h2>
+    <TryPanel
+      t={t}
+      title={
+        <>
           {modelName(t)}
           {count > 1 && <small>try {count}</small>}
-        </h2>
-        <span className={"ai-state " + tone}>{label}</span>
-      </div>
-      {t.status === "waiting" && (
-        <p>It runs only if {aiModels[tryOrder[0]].name} doesn’t solve it.</p>
-      )}
-      {t.status === "queued" && (
-        <p>
-          Starts within seconds. In line for <Elapsed ms={t.elapsed} />
-          {t.elapsed > 60_000 &&
-            ". WorkBench’s worker may be busy or restarting"}
-          .
-        </p>
-      )}
-      {t.status === "running" && (
-        <p>
-          Thinking for <Elapsed ms={t.elapsed} />. It has {minutes} minutes at
-          most.
-        </p>
-      )}
-      {compared && (
-        <dl className="ai-answers">
-          <div>
-            <dt>Its answer</dt>
-            <dd>{t.final ?? "It named no final answer. See its reply."}</dd>
-          </div>
-          <div>
-            <dt>Your answer</dt>
-            <dd>{test.answer}</dd>
-          </div>
-        </dl>
-      )}
-      {t.note && <p>{t.note}</p>}
-      {!isOpen(t) && !t.costKnown && (
-        <p>
-          It may have cost up to {usd(t.cost)}. The bill of an unfinished try
-          isn’t known, so that much counts toward your limit.
-        </p>
-      )}
-      {!isOpen(t) && facts.length > 0 && <small>{facts.join(" · ")}</small>}
+        </>
+      }
+      state={status(t)}
+      minutes={minutes}
+      result={
+        <>
+          {t.status === "waiting" && (
+            <p>
+              It runs only if {aiModels[tryOrder[0]].name} doesn’t solve it.
+            </p>
+          )}
+          {compared && (
+            <dl className="ai-answers">
+              <div>
+                <dt>Its answer</dt>
+                <dd>{t.final ?? "It named no final answer. See its reply."}</dd>
+              </div>
+              <div>
+                <dt>Your answer</dt>
+                <dd>{test.answer}</dd>
+              </div>
+            </dl>
+          )}
+        </>
+      }
+    >
       {t.reply && (
-        <details>
-          <summary>
-            {t.reply.length < MAX_REPLY
-              ? `Show its whole ${whole}`
-              : `Show the end of its ${whole}`}
-          </summary>
-          <p className="reply" tabIndex={0}>
-            {t.reply}
-          </p>
-        </details>
+        <Reply text={t.reply} what={t.codeRuns ? "reply and code" : "reply"} />
       )}
       {member && t.verdict === "check" && (
         <div className="ai-buttons">
@@ -531,6 +568,80 @@ function TryCard({
           {t.verdict === "wrong" && mark("none", "It gave no answer")}
         </div>
       )}
+    </TryPanel>
+  );
+}
+
+// What a model wrote, for those who want to read it.
+export const Reply = ({ text, what }: { text: string; what: string }) => (
+  <details>
+    <summary>
+      {text.length < MAX_REPLY
+        ? `Show its whole ${what}`
+        : `Show the end of its ${what}`}
+    </summary>
+    <p className="reply" tabIndex={0}>
+      {text}
+    </p>
+  </details>
+);
+
+// One try or grading: its name and state, how far it is, what came out and
+// what it used. The rest goes below.
+export function TryPanel({
+  t,
+  title,
+  state: [label, tone],
+  minutes,
+  result,
+  children,
+}: {
+  t: TryView;
+  title: ReactNode;
+  state: [string, string];
+  // The most it can take.
+  minutes: number;
+  result: ReactNode;
+  children: ReactNode;
+}) {
+  const facts = [
+    t.checkedBy && checkedBy[t.checkedBy],
+    t.latency !== null && duration(t.latency),
+    !!t.codeRuns &&
+      `ran code ${t.codeRuns === 1 ? "once" : t.codeRuns + " times"}`,
+    t.tokensOut !== null && num((t.tokensIn ?? 0) + t.tokensOut) + " tokens",
+    t.costKnown && t.cost > 0 && usd(t.cost),
+  ].filter(Boolean);
+  return (
+    <section className="panel ai-card">
+      <div className="key-title">
+        <h2>{title}</h2>
+        <span className={"ai-state " + tone}>{label}</span>
+      </div>
+      {t.status === "queued" && (
+        <p>
+          Starts within seconds. In line for <Elapsed ms={t.elapsed} />
+          {t.elapsed > 60_000 &&
+            ". WorkBench’s worker may be busy or restarting"}
+          .
+        </p>
+      )}
+      {t.status === "running" && (
+        <p>
+          Thinking for <Elapsed ms={t.elapsed} />. It has {minutes} minutes at
+          most.
+        </p>
+      )}
+      {result}
+      {t.note && <p>{t.note}</p>}
+      {!isOpen(t) && !t.costKnown && (
+        <p>
+          It may have cost up to {usd(t.cost)}. Its bill isn’t known, so that
+          much counts toward your limit.
+        </p>
+      )}
+      {!isOpen(t) && facts.length > 0 && <small>{facts.join(" · ")}</small>}
+      {children}
     </section>
   );
 }

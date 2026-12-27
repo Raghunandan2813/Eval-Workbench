@@ -1,11 +1,13 @@
-// Worker only. Runs the tries of Test against AI, on each account's own keys.
-// A queued try is paid for at most once: nothing here retries a model call.
+// Worker only. Runs the tries of Test against AI, and the gradings of tasks and
+// attempts at them, on each account's own keys. A queued try is paid for at most
+// once: nothing here retries a model call.
 import { setTimeout as wait } from "node:timers/promises";
 import { and, eq, or, sql } from "drizzle-orm";
 import { askModel, type Reply } from "../ai-call";
 import { checkReply } from "../ai-check";
 import type { AiProvider } from "../ai-models";
 import {
+  aiModels,
   askText,
   judgeModel,
   MAX_REPLY,
@@ -14,7 +16,15 @@ import {
   type TryVerdict,
 } from "../ai-test";
 import { providerLabel } from "../eval";
-import { advance } from "./ai-tests";
+import {
+  attemptRequest,
+  gradeRequest,
+  isLost,
+  readGrades,
+  readRubric,
+  score,
+} from "../task";
+import { advance, savedProviders } from "./ai-tests";
 import { personalKey } from "./provider-keys";
 import { codeOf } from "./scheduler";
 import { aiTries, providerKeys } from "./schema";
@@ -29,8 +39,9 @@ import { rows, type Database } from "./store";
 
 // Tries at once in one worker, and for one account. They only wait for the
 // provider, so they take none of the evaluation runs' slots.
+// Three, so the gradings of a task run side by side.
 const WIDTH = 8;
-const PER_OWNER = 2;
+const PER_OWNER = 3;
 // A running try is renewed this often. Without news for the lease time, its
 // worker is gone.
 const RENEW_MS = 15_000;
@@ -40,11 +51,18 @@ const LOST = "WorkBench’s worker stopped during this try. Try again.";
 type Job = {
   id: string;
   owner: string;
-  questionId: string;
+  // One of these two is set. For a task, the question is its text and the
+  // answer the expert's golden answer.
+  questionId: string | null;
+  taskId: string | null;
+  // The model does the task itself, instead of grading the golden answer.
+  attempt: boolean;
   provider: AiProvider;
   question: string;
   answer: string;
   runCode: boolean;
+  // Only of a task.
+  rubric: string | null;
   spend: { key: string; reserved: number };
 };
 type Result = {
@@ -52,10 +70,31 @@ type Result = {
   verdict?: TryVerdict;
   checkedBy?: "code" | "judge";
   final?: string | null;
+  // What to keep of the reply. Left out: the end of it.
+  reply?: string;
   note?: string | null;
   // Null when the bill isn't known. The reserved amount then stays counted.
   costUsd: number | null;
 };
+
+// What to ask, and the most it can cost.
+const request = ({ provider, ...job }: Omit<Job, "spend">) =>
+  job.rubric === null
+    ? {
+        ask: {
+          ...tryLimits,
+          codeRuns: job.runCode ? tryLimits.codeRuns : 0,
+          question: askText(job.question, job.runCode),
+        },
+        mostUsd: worstCaseUsd(provider, job.question, job.runCode),
+      }
+    : job.attempt
+      ? attemptRequest(provider, { prompt: job.question, rubric: job.rubric })
+      : gradeRequest(aiModels[provider], {
+          prompt: job.question,
+          golden: job.answer,
+          rubric: job.rubric,
+        });
 
 // Take the oldest try in line and set its money aside in one transaction, so
 // no try runs without a reservation. "over" is a try the limit has refused.
@@ -64,7 +103,11 @@ export async function claimTry(conn: Database): Promise<Job | "over" | null> {
     const [job] = await rows<Omit<Job, "spend">>(
       tx,
       sql`with next as (
-        select t.id from ai_tries t where t.status = 'queued' and (
+        select t.id, coalesce(q.question, k.prompt) as question,
+          coalesce(q.answer, k.golden) as answer, q.run_code, k.rubric
+        from ai_tries t left join ai_questions q on q.id = t.question_id
+          left join ai_tasks k on k.id = t.task_id
+        where t.status = 'queued' and (
           select count(*) from ai_tries r
           where r.owner_id = t.owner_id and r.status = 'running'
         ) < ${PER_OWNER}
@@ -72,23 +115,24 @@ export async function claimTry(conn: Database): Promise<Job | "over" | null> {
       )
       update ai_tries t set status = 'running', started_at = now(),
         due = ${lease}
-      from next, ai_questions q
-      where t.id = next.id and q.id = t.question_id
+      from next where t.id = next.id
       returning t.id, t.owner_id as owner, t.question_id as "questionId",
-        t.provider, q.question, q.answer, q.run_code as "runCode"`,
+        t.task_id as "taskId", t.attempt, t.provider, next.question,
+        next.answer, next.run_code as "runCode", next.rubric`,
     );
     if (!job) return null;
     const spend = {
       key: spendKey(job.owner),
-      reserved: micros(worstCaseUsd(job.provider, job.question, job.runCode)),
+      reserved: micros(request(job).mostUsd),
     };
     const ok = await reserveSpend(tx, spend.key, spend.reserved);
+    const what = job.rubric === null || job.attempt ? "try" : "check";
     await tx
       .update(aiTries)
       .set(
         ok
           ? { cost: spend.reserved, costKnown: false }
-          : { status: "failed", note: limitProblem("try"), due: null },
+          : { status: "failed", note: limitProblem(what), due: null },
       )
       .where(eq(aiTries.id, job.id));
     return ok ? { ...job, spend } : "over";
@@ -103,6 +147,23 @@ async function savedKey(conn: Database, owner: string, provider: AiProvider) {
       and(eq(providerKeys.owner, owner), eq(providerKeys.provider, provider)),
     );
   return saved ? personalKey(conn, owner, provider, saved.id) : null;
+}
+
+// Grades a model's own answer to a task: the same request as for the golden
+// answer, to the same model.
+async function gradeAttempt(
+  conn: Database,
+  job: Job,
+  answer: string,
+  signal: AbortSignal,
+  ask: typeof askModel,
+) {
+  const [by = job.provider] = await savedProviders(conn, job.owner);
+  const key = await savedKey(conn, job.owner, by);
+  const text = { prompt: job.question, golden: answer, rubric: job.rubric! };
+  return key
+    ? ask(by, key, { ...gradeRequest(aiModels[by], text).ask, signal })
+    : { ok: false as const, error: "No API key is saved.", costUsd: 0 };
 }
 
 const judgePrompt = (job: Job, given: string) =>
@@ -135,7 +196,7 @@ async function judge(
   reply: Extract<Reply, { ok: true }>,
   signal: AbortSignal,
   ask: typeof askModel,
-): Promise<Omit<Result, "status">> {
+): Promise<Omit<Result, "status"> & Partial<Pick<Result, "status">>> {
   const { costUsd } = reply;
   const none = (note: string) => ({ verdict: "none" as const, note, costUsd });
   if (reply.finish === "refused")
@@ -143,6 +204,35 @@ async function judge(
   if (reply.finish === "cut_off")
     return none("It reached its limit before finishing its answer.");
   if (!reply.answer.trim()) return none("It sent an empty reply.");
+  if (job.rubric !== null) {
+    const graded = job.attempt
+      ? await gradeAttempt(conn, job, reply.answer, signal, ask).catch(() => ({
+          ok: false as const,
+          error: "Try again.",
+          costUsd: 0,
+        }))
+      : { ...reply, costUsd: 0 };
+    const { lines } = readRubric(job.rubric);
+    const grades = graded.ok ? readGrades(graded.answer, lines) : null;
+    const total = graded.costUsd === null ? null : costUsd + graded.costUsd;
+    if (!grades)
+      return job.attempt
+        ? {
+            status: "failed",
+            note: `Its answer couldn’t be graded. ${graded.ok ? "Try again." : graded.error}`,
+            costUsd: total,
+          }
+        : none("It didn’t grade every line of the rubric.");
+    return {
+      verdict: grades.some(isLost) ? "wrong" : "solved",
+      final: score(grades),
+      reply: JSON.stringify({
+        grades,
+        ...(job.attempt && { answer: reply.answer.slice(-MAX_REPLY) }),
+      }),
+      costUsd: total,
+    };
+  }
   const { final, match } = checkReply(job.answer, reply.answer);
   if (match === "none") return none("It said it couldn’t find the answer.");
   if (match !== "unsure")
@@ -207,7 +297,7 @@ async function save(
         verdict: result.verdict ?? null,
         checkedBy: result.checkedBy ?? null,
         final: result.final?.replaceAll("\0", "") ?? null,
-        reply: text.slice(-MAX_REPLY) || null,
+        reply: (result.reply ?? text.slice(-MAX_REPLY)) || null,
         codeRuns: reply?.ok ? reply.codeRuns : null,
         note: result.note ?? null,
         tokensIn: reply?.ok
@@ -230,7 +320,8 @@ async function save(
       .returning({ id: aiTries.id });
     if (!saved) return;
     if (known) await releaseSpend(tx, job.spend.key, job.spend.reserved - cost);
-    if (result.verdict) await advance(tx, job.questionId, result.verdict);
+    const id = job.attempt ? job.taskId : job.questionId;
+    if (result.verdict && id) await advance(tx, id, result.verdict);
   });
 }
 
@@ -265,12 +356,7 @@ export async function runTry(
         costUsd: 0,
       };
     else {
-      reply = await ask(job.provider, key, {
-        ...tryLimits,
-        codeRuns: job.runCode ? tryLimits.codeRuns : 0,
-        question: askText(job.question, job.runCode),
-        signal,
-      });
+      reply = await ask(job.provider, key, { ...request(job).ask, signal });
       result = reply.ok
         ? {
             status: "done",

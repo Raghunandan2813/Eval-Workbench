@@ -58,6 +58,14 @@ import {
   QUESTIONS_PER_REQUEST,
 } from "@/lib/limits";
 import { promptProblem, rowSlots } from "@/lib/prompt";
+import {
+  MAX_LINES,
+  MAX_PROMPT,
+  MAX_TASKS,
+  points,
+  typicalAttemptUsd,
+  typicalCheckUsd,
+} from "@/lib/task";
 import { rowReason } from "@/lib/why";
 
 export const metadata: Metadata = {
@@ -77,6 +85,7 @@ const sections = [
   ["results", "Read the results"],
   ["compare", "Compare two runs"],
   ["test-against-ai", "Test against AI"],
+  ["tasks", "Tasks"],
   ["connections", "Connect your chatbot"],
   ["chatbot-runs", "Test your chatbot"],
   ["ci-cd", "CI/CD: test every pull request"],
@@ -936,6 +945,89 @@ Reply: Yes, you can return them any time."`}</Code>
             </ul>
           </Section>
 
+          <Section id="tasks">
+            <p>
+              A task is a piece of real work from your own field, with your best
+              answer and the rubric it is graded with. An AI grades your answer
+              three times. Full marks every time show that the answer is
+              complete and the rubric is clear. Then AI does the task itself. If
+              it loses points, you’ve found work that AI can’t do perfectly yet.
+            </p>
+            <ol>
+              <li>
+                Open <b>Tasks</b>. Write the task with every fact a colleague
+                would need, in up to {n(MAX_PROMPT)} characters.
+              </li>
+              <li>Write your golden answer: the one you would call perfect.</li>
+              <li>
+                Write the rubric, one line for each thing to look for. Start a
+                line with its points, from 1 to 10: + for something the answer
+                must have, − for a mistake it must not make.
+              </li>
+              <li>
+                Click <b>Check my answer</b>. {sol.name} grades it three
+                separate times, with a reason for every line.
+              </li>
+              <li>
+                After full marks every time, click <b>Let AI try it</b>.{" "}
+                {sol.name} gets only the task and writes its own answer, which
+                is graded with your rubric. If it gets full marks and you have
+                an Anthropic key, {opus.name} tries too.
+              </li>
+            </ol>
+            <Code>{`+5 Gives $4,446 as the total to pay.
++2 Names at least one assumption.
+-3 Adds a fee that the task doesn't mention.`}</Code>
+            <Table
+              head={["Result", "Meaning"]}
+              rows={[
+                [
+                  "Full marks 3 of 3 times",
+                  "The answer is complete, and the rubric is clear.",
+                ],
+                [
+                  "Full marks 0, 1 or 2 of 3 times",
+                  "Look at the lost lines. A line that is lost every time is usually missing from the answer. A line that is lost only sometimes can be read in two ways, so write it more exactly.",
+                ],
+                [
+                  "Changed since its check",
+                  "The grades are for an earlier text. Check it again when it’s ready.",
+                ],
+                [
+                  "Not finished",
+                  "A grading failed or was stopped. When you check again, only the missing ones run.",
+                ],
+                [
+                  "Stumped",
+                  "A model lost points for its own answer, and one model is enough. One try can be luck, so let it try again before you rely on it.",
+                ],
+                [
+                  "Solved",
+                  "Every model that tried got full marks. Make the task harder and check it again.",
+                ],
+              ]}
+            />
+            <ul>
+              <li>
+                Saving is free, and an unfinished task only needs a title. Any
+                change to the task, the answer or the rubric needs a new check
+                and a new try by AI.
+              </li>
+              <li>
+                When AI does the task, it never sees your answer or your rubric.
+                It can run code in a small computer without internet access.
+              </li>
+              <li>
+                With {sol.name}, a check costs about{" "}
+                {formatCost(typicalCheckUsd(sol))} and a try by AI about{" "}
+                {formatCost(typicalAttemptUsd("openai"))}, which OpenAI charges
+                to your own account. If you only have an Anthropic key,{" "}
+                {opus.name} does both. They count toward the same monthly limit
+                as Test against AI.
+              </li>
+            </ul>
+          </Section>
+
           <Section id="connections">
             <p>
               A connection tells WorkBench where your chatbot is and how to send
@@ -1253,10 +1345,13 @@ Authorization: Bearer <your key>
               rows={[
                 ["Groq", "GPT-OSS 20B and GPT-OSS 120B"],
                 ["Gemini", "Gemini 3.5 Flash-Lite and Gemini Decision 2"],
-                ["OpenAI", `${aiModelNames("openai")}, and Test against AI`],
+                [
+                  "OpenAI",
+                  `${aiModelNames("openai")}, Test against AI and Tasks`,
+                ],
                 [
                   "Anthropic",
-                  `${aiModelNames("anthropic")}, and Test against AI`,
+                  `${aiModelNames("anthropic")}, Test against AI and Tasks`,
                 ],
               ]}
             />
@@ -1322,6 +1417,10 @@ Authorization: Bearer <your key>
                 [
                   "Test against AI",
                   `Questions up to ${n(MAX_QUESTION)} characters, ${MAX_TRIES} tries per model`,
+                ],
+                [
+                  "Tasks",
+                  `${MAX_TASKS} per account, with up to ${n(MAX_PROMPT)} characters and ${MAX_LINES} rubric lines each`,
                 ],
                 ["Version label", `${MAX_LABEL_LENGTH} characters`],
                 ["Chatbot connections", `${MAX_CONNECTIONS} per account`],

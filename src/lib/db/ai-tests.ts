@@ -1,8 +1,9 @@
 // Server only. Test against AI: saved questions, the tries at them and what
-// they cost this month. ai-worker.ts makes the model calls.
+// they cost this month. ai-worker.ts makes the model calls. A task's gradings
+// and attempts are tries too, and tasks.ts starts them.
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
-import { isAiProvider, type AiProvider } from "../ai-models";
+import { isAiProvider, type AiProvider, type Effort } from "../ai-models";
 import {
   aiModels,
   MAX_TRIES,
@@ -14,12 +15,13 @@ import {
 } from "../ai-test";
 import { aKey } from "../eval";
 import { submissionId } from "../submission";
-import { aiQuestions, aiTries, providerKeys } from "./schema";
+import { isTaskId } from "../task";
+import { aiQuestions, aiTasks, aiTries, providerKeys } from "./schema";
 import { budgetProblem } from "./spend";
 import { pageSize, rows, type Database } from "./store";
 
-type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
-type Problem = { problem: string };
+export type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+export type Problem = { problem: string };
 // Questions one account can have in line or running, and keep.
 export const MAX_OPEN_TESTS = 5;
 export const MAX_TESTS = 1000;
@@ -38,23 +40,24 @@ export async function savedProviders(conn: Database, owner: string) {
   return tryOrder.filter((p) => saved.some((s) => s.provider === p));
 }
 
-const newTry = (
-  questionId: string,
+export const newTry = (
+  of: { questionId: string } | { taskId: string; attempt?: boolean },
   owner: string,
   provider: AiProvider,
-  status: "queued" | "waiting",
+  status: "queued" | "waiting" = "queued",
+  effort: Effort = tryLimits.effort,
 ) => ({
   id: randomUUID(),
-  questionId,
+  ...of,
   owner,
   provider,
   model: aiModels[provider].id,
-  effort: tryLimits.effort,
+  effort,
   status,
 });
 
 // One change at a time per account, so its limits hold under double clicks.
-const lockOwner = (tx: Transaction, owner: string) =>
+export const lockOwner = (tx: Transaction, owner: string) =>
   tx.execute(
     sql`select pg_advisory_xact_lock(hashtext(${"ai-tests:" + owner}))`,
   );
@@ -100,7 +103,9 @@ export async function createTest(
     await tx
       .insert(aiTries)
       .values(
-        models.map((p, i) => newTry(id, owner, p, i ? "waiting" : "queued")),
+        models.map((p, i) =>
+          newTry({ questionId: id }, owner, p, i ? "waiting" : "queued"),
+        ),
       );
     return { id };
   });
@@ -144,25 +149,25 @@ export async function startTry(
         problem: `${aiModels[provider].name} has tried this question ${MAX_TRIES} times already.`,
       };
     else
-      await tx
-        .insert(aiTries)
-        .values(newTry(questionId, owner, provider, "queued"));
+      await tx.insert(aiTries).values(newTry({ questionId }, owner, provider));
     return null;
   });
 }
 
 // After a try is judged: a solved question needs no other model, and a wrong
-// or missing answer lets the waiting one run. "check" waits for the expert.
+// or missing answer lets the waiting one run. A task only has to beat one
+// model, so there it's the other way round. "check" waits for the expert.
 export async function advance(
   tx: Transaction,
-  questionId: string,
+  id: string,
   verdict: TryVerdict,
 ) {
   const waiting = and(
-    eq(aiTries.questionId, questionId),
+    or(eq(aiTries.questionId, id), eq(aiTries.taskId, id)),
     eq(aiTries.status, "waiting"),
   );
-  if (verdict === "solved") await tx.delete(aiTries).where(waiting);
+  if (verdict === (isTaskId(id) ? "wrong" : "solved"))
+    await tx.delete(aiTries).where(waiting);
   else if (verdict !== "check")
     await tx.update(aiTries).set({ status: "queued" }).where(waiting);
 }
@@ -184,27 +189,31 @@ export async function decideTry(
           eq(aiTries.id, id),
           eq(aiTries.owner, owner),
           eq(aiTries.status, "done"),
+          // Not a task's grading: only full marks from the AI can pass it.
+          isNotNull(aiTries.questionId),
           or(ne(aiTries.verdict, "none"), isNotNull(aiTries.checkedBy)),
         ),
       )
       .returning({ questionId: aiTries.questionId });
-    if (changed) await advance(tx, changed.questionId, verdict);
+    if (changed) await advance(tx, changed.questionId!, verdict);
     return !!changed;
   });
 }
 
-// The worker notices within seconds and cancels the call.
+// Stops the tries at a question or a task. The worker notices within seconds
+// and cancels the call.
 export async function stopTest(
-  conn: Database,
+  conn: Pick<Database, "update">,
   owner: string,
-  questionId: string,
+  id: string,
+  note = "You stopped it.",
 ) {
   const stopped = await conn
     .update(aiTries)
-    .set({ status: "failed", note: "You stopped this try.", due: null })
+    .set({ status: "failed", note, due: null })
     .where(
       and(
-        eq(aiTries.questionId, questionId),
+        or(eq(aiTries.questionId, id), eq(aiTries.taskId, id)),
         eq(aiTries.owner, owner),
         inArray(aiTries.status, ["queued", "running"]),
       ),
@@ -213,11 +222,13 @@ export async function stopTest(
   return stopped.length > 0;
 }
 
+// A question or a task, with its tries.
 export async function deleteTest(conn: Database, owner: string, id: string) {
+  const table = isTaskId(id) ? aiTasks : aiQuestions;
   const removed = await conn
-    .delete(aiQuestions)
-    .where(and(eq(aiQuestions.id, id), eq(aiQuestions.owner, owner)))
-    .returning({ id: aiQuestions.id });
+    .delete(table)
+    .where(and(eq(table.id, id), eq(table.owner, owner)))
+    .returning({ id: table.id });
   return removed.length === 1;
 }
 
@@ -264,7 +275,26 @@ export type TryView = Try & {
   latency: number | null;
   // Milliseconds since it started, or got in line, when the page was made.
   elapsed: number;
+  // It was about a text of the task that has been changed since.
+  old: boolean;
+  attempt: boolean;
 };
+export async function triesOf(conn: Pick<Database, "execute">, id: string) {
+  const tries = await rows<TryView>(
+    conn,
+    sql`select t.id, provider, model, effort, status, verdict,
+      checked_by as "checkedBy", final_answer as final, reply,
+      code_runs as "codeRuns", note,
+      tokens_in as "tokensIn", tokens_out as "tokensOut",
+      cost_micros as cost, cost_known as "costKnown", latency_ms as latency,
+      greatest(0, extract(epoch from
+        now() - coalesce(started_at, created_at)) * 1000)::float8 as elapsed,
+      coalesce(created_at < changed_at, false) as old, attempt
+    from ai_tries t left join ai_tasks k on k.id = task_id
+    where question_id = ${id} or task_id = ${id} order by ${inOrder}`,
+  );
+  return tries.filter((t) => isAiProvider(t.provider));
+}
 export type TestView = Omit<TestRow, "tries"> & { tries: TryView[] };
 export async function getTest(
   conn: Database,
@@ -278,28 +308,20 @@ export async function getTest(
     from ai_questions where id = ${id} and owner_id = ${owner}`,
   );
   if (!question) return null;
-  const tries = await rows<TryView>(
-    conn,
-    sql`select id, provider, model, effort, status, verdict,
-      checked_by as "checkedBy", final_answer as final, reply,
-      code_runs as "codeRuns", note,
-      tokens_in as "tokensIn", tokens_out as "tokensOut",
-      cost_micros as cost, cost_known as "costKnown", latency_ms as latency,
-      greatest(0, extract(epoch from
-        now() - coalesce(started_at, created_at)) * 1000)::float8 as elapsed
-    from ai_tries t where question_id = ${id} order by ${inOrder}`,
-  );
-  return { ...question, tries: tries.filter((t) => isAiProvider(t.provider)) };
+  return { ...question, tries: await triesOf(conn, id) };
 }
 
-// Changes whenever the page of a question would. Null once it's deleted.
+// Changes whenever the page of a question or task would. Null once deleted.
 export async function testStamp(conn: Database, owner: string, id: string) {
   const [row] = await rows<{ stamp: string }>(
     conn,
     sql`select coalesce((select string_agg(t.id || t.status
         || coalesce(t.verdict, ''), ',' order by ${inOrder})
-      from ai_tries t where t.question_id = q.id), '') as stamp
-    from ai_questions q where q.id = ${id} and q.owner_id = ${owner}`,
+      from ai_tries t where t.question_id = q.id or t.task_id = q.id), '')
+      as stamp
+    from (select id, owner_id from ai_questions
+      union all select id, owner_id from ai_tasks) q
+    where q.id = ${id} and q.owner_id = ${owner}`,
   );
   return row?.stamp ?? null;
 }

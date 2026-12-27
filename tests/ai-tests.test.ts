@@ -451,7 +451,7 @@ test("Stop and Delete cancel a call that is under way", async () => {
     if (how === stopTest) {
       const [first] = (await view(id)).tries;
       assert.equal(first.status, "failed");
-      assert.equal(first.note, "You stopped this try.");
+      assert.equal(first.note, "You stopped it.");
       assert.equal(first.costKnown, false);
       // What it used isn't known, so the most it could cost stays counted.
       assert.equal(await spent(), first.cost / 1e6);
@@ -548,7 +548,7 @@ test("trying again: one at a time per model, and not forever", async () => {
   );
 });
 
-test("only a few questions at once, and two tries per account", async () => {
+test("only a few questions at once, and three tries per account", async () => {
   for (let i = 0; i < MAX_OPEN_TESTS; i++) await add();
   const more = await createTest(conn, "a", "one-more", {
     question: "?",
@@ -562,7 +562,7 @@ test("only a few questions at once, and two tries per account", async () => {
     owners.push(job === "over" ? job : job.owner);
   assert.deepEqual(
     owners,
-    ["a", "a", "b"],
+    ["a", "a", "a", "b"],
     "one account can't fill the worker",
   );
 });
