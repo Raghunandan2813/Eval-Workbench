@@ -1,118 +1,60 @@
 import Link from "next/link";
-import {
-  Bot,
-  Database,
-  FileCheck2,
-  GitCompareArrows,
-  GitPullRequest,
-  History,
-  Layers,
-  PenLine,
-  Scale,
-  Workflow,
-  type LucideIcon,
-} from "lucide-react";
-import { GUEST_HOURS, GUEST_MAX_ROWS, MAX_CASES } from "@/lib/limits";
-import { Carousel } from "./carousel";
+import { ArrowRight, Layers } from "lucide-react";
+import { opus, sol } from "@/lib/ai-models";
+import { formatCost, instantGraderKinds, instantGraders } from "@/lib/eval";
+import { GUEST_HOURS, GUEST_MAX_ROWS } from "@/lib/limits";
+import { rowReason } from "@/lib/why";
 import { Demo } from "./demo";
 import { TryUpload } from "./forms";
+import { Checks } from "./landing-checks";
+import { dateRows, questions, runs, unbroken, wrongRows } from "./landing-data";
+import { Flow } from "./landing-flow";
+import { LandingRun } from "./landing-run";
 import { Login } from "./login";
 
-// The first page for anyone signed out: what Eval Workbench does, beside a
-// small example of its results, a demo that plays through the app, real
-// reasons to use it, how its parts work together, then the free try with
-// one dataset beside the usual sign-in form, so every link and redirect
-// that ends at "/" still finds it.
+// The first page for anyone signed out. What the app does stays on the left
+// with a real run (landing-run.tsx); on the right, that run's wrong answers,
+// how a test goes, the app itself, the ways to check an answer, what the run
+// found, and where to start. The free try and the usual sign-in form come
+// last, so every link and redirect that ends at "/" still finds them.
 
-// Three rows of public/sample-outputs.csv, graded as the app grades them
-// with Contains, in the words of its side panel (src/lib/why.ts).
-const example = [
+// What the two models are compared by.
+const measures = [
+  ["Right", (r) => `${r.right} of ${questions}`],
+  ["Time", (r) => r.seconds + " s"],
+  ["Cost", (r) => formatCost(r.usd)],
+] satisfies [string, (r: (typeof runs)[number]) => string][];
+
+const starts = [
   {
-    question: "What is the capital of France?",
-    expected: "Paris",
-    got: "Paris",
+    who: "You run a support chatbot",
+    text: `Put real questions and its answers in a CSV, and see which ones are wrong. The free try takes up to ${GUEST_MAX_ROWS} rows, with no account or API key. Connect your chatbot later, and Eval Workbench asks it the questions for you.`,
+    link: "Check a file",
+    href: "#try",
   },
   {
-    question: "Which planet is the largest?",
-    expected: "Jupiter",
-    got: "Saturn",
-    why: "Contains: the answer doesn’t include the expected answer.",
+    who: "You’re choosing a model or a prompt",
+    text: `Run two of them on the same questions and compare the answers side by side. It works with GPT, Claude, Gemini and ${unbroken("GPT-OSS")} models, with your own API key.`,
+    link: "Create account",
+    href: "/create-account",
   },
   {
-    question: "What is the boiling point of water in Celsius?",
-    expected: "100",
-    got: "100 degrees",
+    who: "You ship from GitHub",
+    text: "Add one workflow file. Every pull request then asks your chatbot the same questions, and the check fails if the pass rate drops below your minimum.",
+    link: "See how to set it up",
+    href: "/guide#ci-cd",
+  },
+  {
+    who: "You write hard questions for AI",
+    text: `Give a question and its one exact answer. If ${unbroken(sol.name)} can’t solve it, ${unbroken(opus.name)} tries. They never see your answer.`,
+    link: "Create account",
+    href: "/create-account",
   },
 ];
 
-type Use = {
-  production?: boolean;
-  icon: LucideIcon;
-  title: string;
-  text: string;
-  // The pages and buttons it goes through, named as the app names them,
-  // so a visitor finds them after signing up.
-  path: string[];
-};
-const uses: Use[] = [
-  {
-    icon: FileCheck2,
-    title: "You already have your app’s answers",
-    text: "Upload them in a CSV with the questions and the correct answers. Every answer is graded in seconds, with no model or API key. This works in the free try.",
-    path: ["Datasets", "Grade now", "Runs"],
-  },
-  {
-    icon: PenLine,
-    title: "You changed a prompt",
-    text: "Did the answers get better or worse? Grade the old and the new answers on the same questions and see each change side by side.",
-    path: ["Datasets", "Runs", "Compare"],
-  },
-  {
-    icon: Scale,
-    title: "You’re choosing a model",
-    text: "Send the same questions to GPT-OSS or Gemini, then compare pass rates and response times before you decide.",
-    path: ["Datasets", "New run", "Compare"],
-  },
-  {
-    production: true,
-    icon: Bot,
-    title: "You run a support chatbot",
-    text: "Connect it by its API address. Eval Workbench asks it your test questions, grades the replies and shows how fast it answered.",
-    path: ["Connections", "New run", "Runs"],
-  },
-  {
-    production: true,
-    icon: GitPullRequest,
-    title: "You ship changes every week",
-    text: "Add one workflow file to GitHub. Each pull request tests your chatbot, and the check fails when the pass rate drops below your minimum.",
-    path: ["Connections", "CI/CD", "GitHub"],
-  },
-];
-
-// The app's main parts in the order they feed each other, with the side
-// menu's icons, so the page and the app look alike.
-const parts: { icon: LucideIcon; name: string; text: string }[] = [
-  {
-    icon: Database,
-    name: "Datasets",
-    text: `Your questions and their correct answers, from a CSV or JSON file with up to ${MAX_CASES.toLocaleString("en-US")} rows. Add your app’s answers too, if you have them.`,
-  },
-  {
-    icon: History,
-    name: "Runs",
-    text: "Grade the answers in your file, or let a model or your chatbot answer first. Each run shows the pass rate and why each failed answer failed.",
-  },
-  {
-    icon: GitCompareArrows,
-    name: "Compare",
-    text: "Two runs side by side, such as the old and the new prompt, show which answers got better or worse.",
-  },
-  {
-    icon: Workflow,
-    name: "CI/CD",
-    text: "The same test runs on every GitHub pull request, and the check fails when the pass rate drops below your minimum.",
-  },
-];
+// Why a reply of that run passed or failed, as its own page says it.
+const why = (state: "Passed" | "Failed") =>
+  rowReason({ grader: "exact", model: "", prompt: "" }, state, 1);
 
 export function Landing({
   google,
@@ -123,11 +65,17 @@ export function Landing({
 }) {
   return (
     <>
-      <header className="topbar landing-bar">
+      <header className="topbar landing-bar landing-top">
         <span className="brand">
           <Layers />
           Eval Workbench
         </span>
+        <nav className="landing-nav" aria-label="On this page">
+          <a href="#how">How it works</a>
+          <a href="#results">Real results</a>
+          <a href="#who">Who it’s for</a>
+          <Link href="/guide">Guide</Link>
+        </nav>
         <span className="landing-actions">
           <a className="btn secondary phone-hidden" href="#sign-in">
             Sign in
@@ -137,152 +85,182 @@ export function Landing({
           </Link>
         </span>
       </header>
-      <main className="landing">
-        <div className="landing-intro">
-          <div className="landing-text">
-            <h1>Find the questions your chatbot gets wrong</h1>
-            <p className="landing-lead">
-              Upload a CSV of real questions and the answers you expect. Eval
-              Workbench grades every reply from your chatbot or a model, shows
-              which ones failed and why, and tells you when a new prompt makes
-              things worse.
+      <LandingRun
+        why={{ Passed: why("Passed"), Failed: why("Failed") }}
+        intro={
+          <div className="landing-intro">
+            <h1>Find your chatbot’s wrong answers before your customers do</h1>
+            <p>
+              Upload real questions with the answers you expect. Eval Workbench
+              asks your chatbot, checks every reply and shows you which ones are
+              wrong and why.
             </p>
+            <p>For support teams, developers and anyone choosing a model.</p>
             <div className="landing-cta">
               <a className="btn" href="#try">
                 Try it free
               </a>
               <Link className="btn secondary" href="/create-account">
-                Create account
+                Connect your chatbot
               </Link>
             </div>
-            <p className="landing-note">
-              The free try grades up to {GUEST_MAX_ROWS} rows you already have.
-              No account or API key needed.
-            </p>
-            {/* A phone's top bar has no room for Sign in, and the form is at
-                the bottom of the page. */}
-            <p className="landing-signin">
-              Already have an account? <a href="#sign-in">Sign in</a>
-            </p>
+            <small>
+              The free try checks a CSV you already have, with no account or API
+              key.
+              {/* A phone's top bar has no room for Sign in, and the form is
+                  at the bottom of the page. */}
+              <span className="landing-signin">
+                Already have an account? <a href="#sign-in">Sign in</a>
+              </span>
+            </small>
           </div>
-          <figure className="landing-example">
-            <figcaption>
-              <span>Example: the sample CSV, graded with Contains</span>
-              <b>4 of 5 passed</b>
-            </figcaption>
-            <ul>
-              {example.map(({ question, expected, got, why }) => (
-                <li key={question}>
-                  <p className="example-question">
-                    {question}
-                    <span className={why ? "Failed" : "Passed"}>
-                      {why ? "Failed" : "Passed"}
-                    </span>
-                  </p>
-                  <p>
-                    Expected <b>{expected}</b> · Your app said <b>{got}</b>
-                  </p>
-                  {why && <p className="example-why">{why}</p>}
-                </li>
-              ))}
-            </ul>
-          </figure>
-        </div>
-        <Demo />
-        <section className="uses reveal" aria-labelledby="uses-title">
-          <Carousel
-            label="Ways to use Eval Workbench"
-            back="Previous uses"
-            forward="More uses"
-            head={
-              <div className="landing-head">
-                <h2 id="uses-title">What you can use it for</h2>
-                <p>
-                  From a quick check while you build to a chatbot your customers
-                  use every day.
-                </p>
-              </div>
-            }
-          >
-            <ul className="use-list">
-              {uses.map(({ production, icon: Icon, title, text, path }) => (
-                <li key={title} className="use">
-                  <span
-                    className="use-tag"
-                    data-production={production ? "" : undefined}
-                  >
-                    {production ? "In production" : "Everyday"}
-                  </span>
-                  <h3>
-                    <Icon aria-hidden />
-                    {title}
-                  </h3>
-                  <p>{text}</p>
-                  <ol className="use-path" aria-label="Where in the app">
-                    {path.map((place) => (
-                      <li key={place}>
-                        <span>{place}</span>
-                      </li>
-                    ))}
-                  </ol>
-                </li>
-              ))}
-            </ul>
-          </Carousel>
-        </section>
-        <section className="flow reveal" aria-labelledby="flow-title">
-          <div className="landing-head center">
-            <h2 id="flow-title">How the parts work together</h2>
-            <p>
-              Each part uses the one before it, so your questions become a test
-              you can run again after every change.
-            </p>
-          </div>
-          <div className="flow-diagram">
-            <span className="flow-line" aria-hidden="true">
-              <span />
-            </span>
-            <ol className="flow-steps">
-              {parts.map(({ icon: Icon, name, text }) => (
-                <li key={name}>
-                  <span className="flow-node">
-                    <Icon aria-hidden />
-                  </span>
-                  <h3>{name}</h3>
-                  <p>{text}</p>
-                </li>
-              ))}
-            </ol>
-          </div>
-          <p className="flow-note">
-            The free try grades answers you already have, up to {GUEST_MAX_ROWS}{" "}
-            rows. Models, chatbots and CI/CD need an account.{" "}
-            <Link href="/guide">Read the guide</Link> for every step, with
-            examples.
+        }
+      >
+        <section aria-labelledby="how">
+          <h2 id="how">How it works</h2>
+          <p>
+            Eval Workbench sends every question in your file to your chatbot and
+            compares the reply with the answer you expect. Fix what was wrong,
+            ask the same questions again and see what changed. GitHub can do
+            that for you on every pull request.
           </p>
+          <Flow />
         </section>
-        <div className="landing-grid reveal">
-          <section id="try" className="panel try" aria-labelledby="try-title">
-            <h2 id="try-title">Try it without an account</h2>
-            <p>
-              Upload a CSV that already has your app&apos;s answers and grade it
-              right away, with no model or API key. We delete the file and its
-              results after {GUEST_HOURS} hours. Create an account or sign in to
-              keep them.
-            </p>
-            <TryUpload submission={crypto.randomUUID()} />
-          </section>
-          <Login google={google} notice={notice} embedded />
-        </div>
-        <footer className="landing-footer">
-          <Link className="accent" href="/guide">
-            Guide
-          </Link>
-          <Link className="accent" href="/privacy">
-            Privacy
-          </Link>
-        </footer>
-      </main>
+
+        <Demo />
+
+        <section aria-labelledby="checks">
+          <h2 id="checks">
+            {instantGraderKinds.length} ways to check an answer
+          </h2>
+          <p>
+            All of them work on a file that already has the replies. When Eval
+            Workbench asks your chatbot itself, use {instantGraders.exact},{" "}
+            {instantGraders.contains} or {instantGraders.json_valid}. A question
+            can have more than one right answer.
+          </p>
+          <Checks />
+        </section>
+
+        <section id="results" aria-labelledby="results-title">
+          <h2 id="results-title">
+            What the {wrongRows.length} wrong answers told us
+          </h2>
+          <div className="cells">
+            <div>
+              <h3>{dateRows.length} were our own mistake</h3>
+              <p>
+                The questions ask for a date as {unbroken(dateRows[0].got)}, but
+                our file had {unbroken(dateRows[0].expected)}. Both models were
+                marked wrong for {dateRows.length} correct replies. It was the
+                file that needed fixing, not the AI.
+              </p>
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Question</th>
+                    <th scope="col">Our file</th>
+                    <th scope="col">Both models</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {dateRows.slice(-4).map((r) => (
+                    <tr key={r.row}>
+                      <td>{r.row}</td>
+                      <td>{r.expected}</td>
+                      <td>{r.got}</td>
+                    </tr>
+                  ))}
+                  <tr>
+                    <td colSpan={3}>
+                      and {dateRows.length - 4} more like these
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div>
+              <h3>{wrongRows.length - dateRows.length} were real mistakes</h3>
+              <p>
+                {runs[0].name} picked the wrong highest total, miscounted
+                returned orders and added up units wrong. {runs[1].name} got all
+                three right, for {Math.round(runs[1].usd / runs[0].usd)} times
+                the price.
+              </p>
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">With the dates fixed</th>
+                    {runs.map((r) => (
+                      <th key={r.name} scope="col">
+                        {r.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {measures.map(([name, value]) => (
+                    <tr key={name}>
+                      <th scope="row">{name}</th>
+                      {runs.map((r) => (
+                        <td key={r.name}>{value(r)}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section aria-labelledby="who">
+          <h2 id="who">Who it’s for and where to start</h2>
+          <dl className="cells landing-who">
+            {starts.map(({ who, text, link, href }) => (
+              <div key={who}>
+                <dt>{who}</dt>
+                <dd>{text}</dd>
+                <dd>
+                  <Link href={href}>
+                    {link}
+                    <ArrowRight aria-hidden />
+                  </Link>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+
+        <section aria-labelledby="start">
+          <h2 id="start">Start with a file you already have</h2>
+          <div className="landing-grid">
+            <section id="try" className="panel try" aria-labelledby="try-title">
+              <h2 id="try-title">Try it without an account</h2>
+              <p>
+                Upload a CSV that already has your app&apos;s answers and grade
+                it right away, with no model or API key. We delete the file and
+                its results after {GUEST_HOURS} hours. Create an account or sign
+                in to keep them.
+              </p>
+              <TryUpload submission={crypto.randomUUID()} />
+            </section>
+            <Login google={google} notice={notice} embedded />
+          </div>
+        </section>
+      </LandingRun>
+      <footer className="landing-footer">
+        <span className="brand">
+          <Layers />
+          Eval Workbench
+        </span>
+        <nav aria-label="Footer">
+          <a href="#how">How it works</a>
+          <a href="#try">Free try, up to {GUEST_MAX_ROWS} rows</a>
+          <Link href="/guide">Guide</Link>
+          <Link href="/privacy">Privacy</Link>
+          <a href="#sign-in">Sign in</a>
+        </nav>
+      </footer>
     </>
   );
 }

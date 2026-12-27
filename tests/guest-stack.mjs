@@ -92,8 +92,10 @@ async function tryUpload(
   return { res: await request("/", { cookie, body }), hidden };
 }
 const landing = (html) =>
-  html.includes("<h1>Find the questions your chatbot gets wrong</h1>") &&
-  html.includes('class="landing-example"') &&
+  html.includes(
+    "<h1>Find your chatbot’s wrong answers before your customers do</h1>",
+  ) &&
+  html.includes('class="run-wall"') &&
   html.includes("Try it without an account") &&
   html.includes('name="file"') &&
   html.includes('id="sign-in"') &&
@@ -153,31 +155,25 @@ async function exercise({ sql }) {
     assert.ok(!home.html.includes("stat-tile"));
     time("landing", home.ms);
   }
-  // The demo comes with the page: one picture, loaded first, a dot and a
-  // caption per step, and a link to the free try below it.
+  // The example run, the demo with one picture and a dot and a caption per
+  // step, the free try and the sign-in form all come with the page, and
+  // every link to a part of it has that part.
   const home = (await request("/")).html;
+  assert.equal(home.match(/data-row="/g)?.length, 16);
   assert.ok(home.includes('aria-roledescription="carousel"'));
   assert.equal(home.match(/<picture/g)?.length, 1);
-  const firstImg = home.match(/<img [^>]*>/)?.[0] ?? "";
-  assert.ok(
-    firstImg.includes('src="/demo/datasets-0-desktop-1280.webp"') &&
-      firstImg.includes('fetchPriority="high"'),
-    "The demo's first picture isn't loaded first: " + firstImg,
-  );
-  assert.equal(home.match(/role="tab"/g)?.length, stepIds.length);
-  assert.ok(home.includes("Step " + stepIds.length + " of " + stepIds.length));
-  assert.ok(home.includes('href="#try"') && home.includes('id="try"'));
-  // Then five ways to use it in a row that scrolls, starting at the first,
-  // and the app's four parts as joined steps.
-  assert.equal(home.match(/<li class="use">/g)?.length, 5);
-  assert.ok(home.includes('aria-label="Ways to use Eval Workbench"'));
   assert.match(
     home,
-    /<button[^>]*aria-label="Previous uses"[^>]*aria-disabled="true"/,
+    /<img (?=[^>]*loading="lazy")[^>]*src="\/demo\/datasets-0-/,
   );
-  assert.equal(home.match(/class="flow-node"/g)?.length, 4);
-  assert.ok(home.includes("How the parts work together"));
-  assert.ok(home.includes('href="#sign-in"') && home.includes('id="sign-in"'));
+  assert.equal(home.match(/role="tab"/g)?.length, stepIds.length);
+  assert.ok(
+    home.includes("Screen " + stepIds.length + " of " + stepIds.length),
+  );
+  const parts = new Set(home.match(/(?<=href="#)[^"]+/g));
+  assert.ok(parts.has("try") && parts.has("sign-in"));
+  for (const part of parts)
+    assert.ok(home.includes(`id="${part}"`), "Nothing at #" + part);
   let swept = false;
   for (let i = 0; i < 40 && !swept; i++, await wait(100))
     swept = !(await sql`select 1 from datasets where id = 'd-stale'`).length;
@@ -617,12 +613,12 @@ async function demo(page, label, mobile) {
     until(
       async () => {
         const text = await caption();
-        assert.match(text, new RegExp(`^Step ${step} of ${n}\\b`));
+        assert.match(text, new RegExp(`^Screen ${step} of ${n}\\b`));
         return text;
       },
       label + ": not on step " + step,
     );
-  const now = async () => Number((await caption()).match(/^Step (\d+)/)[1]);
+  const now = async () => Number((await caption()).match(/^Screen (\d+)/)[1]);
   const after = (step) => (step % n) + 1;
   const away = () => page.mouse.move(2, 2);
   const press = async (name) => {
@@ -647,7 +643,7 @@ async function demo(page, label, mobile) {
             new URL(src).pathname,
             mobile
               ? new RegExp(`^/demo/${id}-${k}-phone-780\\.webp$`)
-              : new RegExp(`^/demo/${id}-${k}-desktop-(1280|1920)\\.webp$`),
+              : new RegExp(`^/demo/${id}-${k}-desktop-(1024|1600)\\.webp$`),
           );
         });
       },
@@ -690,15 +686,18 @@ async function demo(page, label, mobile) {
   step = after(step);
   await at(step);
   await state("running");
-  if (!mobile) {
-    // The mouse over it holds it, pointer and all, and it goes on when the
-    // mouse leaves.
-    await region.locator(".demo-screen").hover();
-    await state("paused");
-    await state("paused", hand);
-    await away();
+  // Each of the three steps plays the demo from its first screen, and is
+  // the one marked meanwhile.
+  for (const [i, from] of [1, 3, 5].entries()) {
+    await region.locator(".demo-parts button").nth(i).click();
+    await region.locator(".demo-window").scrollIntoViewIfNeeded();
+    await at(from);
     await state("running");
+    const marked = await region.locator("[aria-current]").allTextContents();
+    assert.equal(marked.length, 1);
+    assert.ok(marked[0].startsWith(i + 1 + ". "), marked[0]);
   }
+  step = 5;
   // Off the screen it waits.
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
   await state("paused");
@@ -706,20 +705,20 @@ async function demo(page, label, mobile) {
   await state("running");
   // Moving by hand shows the chosen step's end and stays there, and goes
   // round at the ends.
-  await press("Next step");
+  await press("Next screen");
   step = after(step);
   await at(step);
   await state("paused");
   await ended(stepIds[step - 1]);
   assert.equal(await play.getAttribute("aria-label"), "Play the demo");
   while (step !== 1) {
-    await press("Previous step");
+    await press("Previous screen");
     step = step - 1;
     await at(step);
   }
-  await press("Previous step");
+  await press("Previous screen");
   await at(n);
-  await press("Next step");
+  await press("Next screen");
   await at(1);
   if (mobile) {
     // A sideways swipe on the picture changes the step; up or down is a
@@ -754,14 +753,14 @@ async function demo(page, label, mobile) {
   } else {
     // A dot opens its step; the arrow keys move along the dots, and the
     // focus with them.
-    await region.getByRole("tab", { name: /^Step 4: / }).click();
+    await region.getByRole("tab", { name: /^Screen 4: / }).click();
     await at(4);
     await page.keyboard.press("ArrowRight");
     await at(5);
     const focused = await page.evaluate(() =>
       document.activeElement?.getAttribute("aria-label"),
     );
-    assert.match(focused, /^Step 5: /);
+    assert.match(focused, /^Screen 5: /);
     assert.equal(
       await region
         .getByRole("tab", { selected: true })
@@ -772,6 +771,21 @@ async function demo(page, label, mobile) {
     await at(n);
     await page.keyboard.press("Home");
     await at(1);
+    // Full screen shows the pictures larger, and the same button ends it.
+    const full = region.getByRole("button", { name: "Full screen" });
+    const width = async () =>
+      (await region.locator(".demo-screen").boundingBox()).width;
+    const usual = await width();
+    await full.click();
+    await until(
+      async () => assert.ok((await width()) > usual + 50),
+      label + ": the demo is not full screen",
+    );
+    await full.click();
+    await until(
+      async () => assert.equal(await width(), usual),
+      label + ": the demo is still full screen",
+    );
     await away();
   }
   // Every step ends as it should, and a step that needs an account says
@@ -807,7 +821,7 @@ async function demo(page, label, mobile) {
         pick.options,
       );
     }
-    if (i < n) await press("Next step");
+    if (i < n) await press("Next screen");
   }
   const frames = stepIds.reduce((sum, id) => sum + demoShots[id].frames, 0);
   assert.equal(await region.locator("picture").count(), frames);
@@ -840,127 +854,72 @@ async function landed(page, selector, label) {
   }, label);
 }
 
-// Waits until a box has stopped scrolling sideways, then says where it is.
-async function settled(box) {
-  let last = await box.evaluate((el) => el.scrollLeft);
-  for (let i = 0; i < 40; i++) {
-    await wait(100);
-    const now = await box.evaluate((el) => el.scrollLeft);
-    if (now === last) return now;
-    last = now;
-  }
-  throw new Error("still scrolling at " + last);
-}
-
-// Under the demo: the ways to use it scroll sideways, by the buttons, a
-// swipe or the keyboard, and the buttons know when there's nothing more.
-// The app's parts are steps joined by a line, across a laptop and down a
-// phone. A phone also gets a Sign in link at the top.
+// The example run: a square for each question, filled in row by row. The
+// button goes through the wrong ones and round again, a click picks a
+// square, and the second model has its own wrong ones. Then the top bar's
+// links; a phone gets a Sign in link at the top instead.
 async function sections(page, label, mobile) {
-  const uses = page.locator("section.uses");
-  const track = uses.locator(".carousel-track");
-  const cards = uses.locator(".use-list > li");
-  const back = uses.getByRole("button", { name: "Previous uses" });
-  const more = uses.getByRole("button", { name: "More uses" });
-  const blocked = (button, want) =>
-    until(
-      async () =>
-        assert.equal(
-          await button.getAttribute("aria-disabled"),
-          want ? "true" : null,
-        ),
-      `${label}: a carousel button isn't ${want ? "blocked" : "free"}`,
-    );
-  await uses.scrollIntoViewIfNeeded();
-  // Faded in once on the screen, where the browser ties that to scrolling.
-  await until(
-    async () =>
-      assert.equal(
-        await uses.evaluate((el) => getComputedStyle(el).opacity),
-        "1",
-      ),
-    label + ": the uses didn't fade in",
+  const wall = page.locator(".run-wall");
+  const card = page.locator("#run-card");
+  await wall.evaluate((el) =>
+    Promise.all(el.getAnimations().map((a) => a.finished)),
   );
-  assert.equal(await cards.count(), 5);
-  for (const card of await cards.all())
+  const all = await wall.locator("> span").count();
+  const wrong = wall.locator("[data-wrong]");
+  const now = async () => {
+    const n = await wrong.count();
+    assert.deepEqual(
+      await page.locator(".run-total b").allTextContents(),
+      [`${all - n} of ${all} right`, `${n} marked wrong`],
+      label,
+    );
+    return n;
+  };
+  const question = () => card.locator("[aria-live]").textContent();
+  const next = card.getByRole("button", { name: "Next wrong answer" });
+  const count = await now();
+  const first = await question();
+  const place = async () => JSON.stringify(await next.boundingBox());
+  await next.scrollIntoViewIfNeeded();
+  const usual = await place();
+  for (let i = 1; i <= count; i++) {
+    assert.equal(await wall.locator("[data-picked][data-wrong]").count(), 1);
+    await next.click();
+    assert.equal((await question()) === first, i === count, label + ": " + i);
+    assert.equal(await place(), usual, label + ": the button moved");
+  }
+  await card.getByRole("group").getByRole("button").last().click();
+  assert.match(await question(), /Passed/);
+  assert.ok((await now()) < count);
+  // A click on a square brings its question into view.
+  await wrong.last().click();
+  assert.match(await question(), /Failed/);
+  assert.equal(await wall.locator("[data-picked]").count(), 1);
+  await until(async () => {
+    const { y, height } = await card.boundingBox();
     assert.ok(
-      (await card.locator(".use-path li").count()) >= 2,
-      label + ": a use without its path",
+      y > 56 && y + height < page.viewportSize().height + 1,
+      "the question is at " + y,
     );
-  await blocked(back, true);
-  await blocked(more, false);
-  // More uses moves one card on at a time, up to the last card.
-  let moves = 0;
-  let at = 0;
-  while ((await more.getAttribute("aria-disabled")) !== "true") {
-    assert.ok(++moves <= 5, label + ": More uses never reached the end");
-    await more.click();
-    const now = await settled(track);
-    assert.ok(now > at, label + ": More uses didn't scroll");
-    at = now;
-    await wait(150);
-  }
-  assert.ok(moves >= 1, label + ": all five uses fit");
-  const end = await track.boundingBox();
-  const last = await cards.last().boundingBox();
-  assert.ok(
-    last.x + last.width <= end.x + end.width + 1,
-    label + ": the last use is cut off",
-  );
-  await blocked(back, false);
-  for (let i = 0; i < 6 && (await track.evaluate((el) => el.scrollLeft)); i++) {
-    await back.click();
-    await settled(track);
-  }
-  assert.equal(await track.evaluate((el) => el.scrollLeft), 0);
-  await blocked(back, true);
-  // A swipe is the browser's own scroll: the buttons follow it.
-  await track.evaluate((el) => el.scrollTo({ left: el.scrollWidth }));
-  await settled(track);
-  await blocked(more, true);
-  await track.evaluate((el) => el.scrollTo({ left: 0 }));
-  await settled(track);
-  await blocked(more, false);
-  if (!mobile) {
-    // With the keys: the row takes focus and the arrow keys scroll it.
-    await track.focus();
-    await page.keyboard.press("ArrowRight");
-    assert.ok((await settled(track)) > 0, label + ": ArrowRight didn't scroll");
-    await track.evaluate((el) => el.scrollTo({ left: 0 }));
-    await settled(track);
-  }
-  // Four parts. On a laptop, one line runs from the first circle's centre to
-  // the last's, with its light moving; on a phone each circle has a line to
-  // the next instead.
-  const flow = page.locator("section.flow");
-  await flow.scrollIntoViewIfNeeded();
-  const nodes = flow.locator(".flow-node");
-  assert.equal(await nodes.count(), 4);
-  const line = flow.locator(".flow-line");
-  if (mobile) {
-    assert.ok(!(await line.isVisible()), label + ": a laptop line on a phone");
-    const joins = await flow
-      .locator(".flow-steps > li")
-      .evaluateAll((list) =>
-        list.map((li) => getComputedStyle(li, "::after").content),
+  }, label);
+  // The picture of a test keeps moving: a question's on its way, then its
+  // reply is marked.
+  for (const part of [".flow-ask", ".flow-check:is(.flow-good, .flow-bad)"])
+    await page.locator(part + "[data-on]").waitFor();
+  if (!mobile)
+    for (const link of await page.locator('.landing-nav a[href^="#"]').all()) {
+      const target = await link.getAttribute("href");
+      await link.click();
+      await until(
+        async () => {
+          const top = await page
+            .locator(target)
+            .evaluate((el) => el.getBoundingClientRect().top);
+          assert.ok(top > 56 && top < 120, target + " is at " + top);
+        },
+        label + ": " + target,
       );
-    assert.deepEqual(joins, ['""', '""', '""', "none"]);
-  } else {
-    const box = await line.boundingBox();
-    const first = await nodes.first().boundingBox();
-    const lastNode = await nodes.last().boundingBox();
-    assert.ok(Math.abs(box.x - (first.x + first.width / 2)) < 2, "line start");
-    assert.ok(
-      Math.abs(box.x + box.width - (lastNode.x + lastNode.width / 2)) < 2,
-      "line end",
-    );
-    assert.equal(
-      await line
-        .locator("span")
-        .evaluate((el) => el.getAnimations()[0]?.playState),
-      "running",
-    );
-  }
+    }
   // Sign in at the top: a link on a phone, the top bar's button elsewhere.
   const signIn = page.locator(".landing-signin a");
   assert.equal(await signIn.isVisible(), mobile, label + ": Sign in link");
@@ -1018,23 +977,16 @@ async function browse({ sql }) {
     await quiet.mouse.move(2, 2);
     assert.equal(await button.getAttribute("aria-label"), "Pause the demo");
     await stillState("running");
-    // Nothing else moves either: the words, the sections and the light on
-    // the parts' line stay still, and the uses jump a card at once.
-    for (const selector of ["h1", "section.uses", ".flow-line span"])
+    // Nothing else moves either: the example run, the picture of a test and
+    // the ways to check are all there at once.
+    for (const selector of [".run-wall", ".flow", "section:has(> #checks)"])
       assert.equal(
         await quiet
           .locator(selector)
-          .evaluate((el) => el.getAnimations().length),
+          .evaluate((el) => el.getAnimations({ subtree: true }).length),
         0,
         "still: " + selector + " moves",
       );
-    const stillTrack = quiet.locator("section.uses .carousel-track");
-    await stillTrack.scrollIntoViewIfNeeded();
-    await quiet.getByRole("button", { name: "More uses" }).click();
-    assert.ok(
-      (await stillTrack.evaluate((el) => el.scrollLeft)) > 100,
-      "still: the uses scrolled smoothly",
-    );
     await still.close();
     for (const [label, viewport, mobile] of [
       ["desktop", { width: 1280, height: 900 }, false],
@@ -1058,18 +1010,19 @@ async function browse({ sql }) {
       });
       await page.goto(address + "/");
       const title = page.getByRole("heading", {
-        name: "Find the questions your chatbot gets wrong",
+        name: "Find your chatbot’s wrong answers before your customers do",
       });
       await title.waitFor();
-      // The first view's words rise into place once.
+      // The example run fills in once.
       assert.equal(
-        await title.evaluate((el) => el.getAnimations().length),
+        await page
+          .locator(".run-wall")
+          .evaluate((el) => el.getAnimations().length),
         1,
-        label + ": the title doesn't rise",
+        label + ": the run doesn't fill in",
       );
       await fits(page, label + " landing");
-      // The whole page as a still picture: sections below the screen would
-      // otherwise wait, faded, to be scrolled to.
+      // The whole page as a still picture, with everything on it showing.
       await page.emulateMedia({ reducedMotion: "reduce" });
       await page.screenshot({
         path: join(shots, label + "-landing.png"),

@@ -338,12 +338,10 @@ async function journey(pages) {
   ids.dataset = new URL(desktop.url()).pathname.split("/")[2];
 
   const grade = (p) => p.getByRole("button", { name: "Grade now" });
-  // The form from its top on a wide screen; on a phone, its lower part,
-  // with the grader and Grade now.
-  s = await step(pages, "grade", async (page, kind) => {
+  // The form's lower part, with the grader and Grade now.
+  s = await step(pages, "grade", async (page) => {
     if (page !== desktop) await open(page, "/datasets/" + ids.dataset);
-    if (kind === "phone") await toBottom(grade(page));
-    else await toTop(page.locator("form", { has: grade(page) }));
+    await toBottom(grade(page));
   });
   await s.pick((p) => p.locator('select[name="grader"]'), "Contains");
   await s.click(grade);
@@ -360,11 +358,11 @@ async function journey(pages) {
       .first()
       .locator(".cell-button");
   const panel = (p) => p.locator("dialog.row-panel[open]");
-  // A phone shows the table, which starts far below the pass rate.
-  s = await step(pages, "results", async (page, kind) => {
+  // The table is below the pass rate.
+  s = await step(pages, "results", async (page) => {
     await open(page, "/runs/" + ids.a);
     await page.getByText("output_v1").first().waitFor();
-    if (kind === "phone") await toBottom(failed(page));
+    await toBottom(failed(page));
   });
   await s.click(failed, {
     at: nearStart,
@@ -401,10 +399,12 @@ async function journey(pages) {
   await desktop.getByRole("button", { name: "Save connection" }).click();
   await desktop.waitForURL(/\/connections\/[^/?]+\?saved=1/);
 
-  s = await step(pages, "run", async (page) => {
+  // A phone starts at the model, so the long list has room under it.
+  s = await step(pages, "run", async (page, kind) => {
     await open(page, "/runs/new?dataset=" + ids.dataset);
+    const top = kind === "phone" ? "model" : "datasetId";
     await toTop(
-      page.locator("label", { has: page.locator('select[name="datasetId"]') }),
+      page.locator("label", { has: page.locator(`select[name="${top}"]`) }),
     );
   });
   await s.pick(
@@ -433,13 +433,29 @@ try {
   await withLocalStack(
     3,
     async ({ sql }) => {
-      // A new account's workspace: only what this journey adds, beside the
-      // shared samples.
+      // A workspace in use: what this journey adds, beside the shared samples
+      // and a few older datasets, so the first picture isn't an empty page.
       await sql`delete from results where run_id in (select id from runs where owner_id = 'user-1')`;
       await sql`delete from runs where owner_id = 'user-1'`;
       await sql`delete from case_extras where case_id in (select c.id from cases c join datasets d on d.id = c.dataset_id where d.owner_id = 'user-1')`;
       await sql`delete from cases where dataset_id in (select id from datasets where owner_id = 'user-1')`;
       await sql`delete from datasets where owner_id = 'user-1'`;
+      const older = [
+        ["Refund questions", 120, 4],
+        ["Order status", 349, 6],
+        ["Product FAQ", 200, 3],
+        ["Questions in Spanish", 80, 2],
+        ["Delivery dates", 60, 5],
+      ];
+      for (const [i, [name, rows, runs]] of older.entries()) {
+        const id = "d-older-" + i;
+        await sql`insert into datasets (id, owner_id, name, created_at)
+          values (${id}, 'user-1', ${name}, now() - ${i + 1} * interval '1 day')`;
+        await sql`insert into cases (id, dataset_id, input, expected, position)
+          select ${id} || ':' || n, ${id}, 'Question ' || n, 'demo', n from generate_series(1, ${rows}::int) n`;
+        await sql`insert into runs (id, dataset_id, owner_id, model, grader, prompt, status)
+          select ${id} || '-' || n, ${id}, 'user-1', 'mock', 'exact', '{{input}}', 'completed' from generate_series(1, ${runs}::int) n`;
+      }
       const browser = await chromium.launch();
       const errors = [];
       try {

@@ -180,11 +180,9 @@ test("every picture is there, at its size, and nothing else is", () => {
 });
 
 test("the pictures stay small enough for a landing page", () => {
-  for (const [kind, w] of [
-    ["desktop", 1280],
-    ["desktop", 1920],
-    ["phone", 780],
-  ] as const) {
+  for (const [kind, w] of kinds.flatMap((kind) =>
+    demoWidths[kind].map((w) => [kind, w] as const),
+  )) {
     const sizes = demoSteps.flatMap((s) =>
       Array.from(
         { length: shots[s.id].frames },
