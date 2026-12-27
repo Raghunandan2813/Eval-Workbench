@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
+import { ChevronLeft, ChevronRight, Maximize, Pause, Play } from "lucide-react";
 import {
   Fragment,
   useEffect,
@@ -11,6 +11,7 @@ import {
   type CSSProperties,
   type KeyboardEvent,
 } from "react";
+import { MAX_CASES } from "@/lib/limits";
 import data from "./demo-shots.json";
 import {
   demoImage,
@@ -28,8 +29,8 @@ import {
 // The landing page's demo: pictures of the app that play like a short
 // screen recording. On each step a pointer moves, clicks, types and picks
 // from lists, then the next page shows, and after the last step the first
-// one again, so nobody has to click. It pauses under the mouse, while a key
-// moves through its controls, off screen and in a hidden tab. Back, Next,
+// one again, so nobody has to click. It pauses while a key moves through
+// its controls, off screen and in a hidden tab. Back, Next,
 // the dots and a swipe show a step's end and stay there; Play plays it and
 // goes on. A device that asks for less motion gets the first step's end,
 // still, until Play is pressed.
@@ -48,6 +49,8 @@ const watchPhone = watch(PHONE);
 const watchMotion = watch(STILL);
 const isPhone = () => matchMedia(PHONE).matches;
 const still = () => matchMedia(STILL).matches;
+// An iPhone fills its screen only with a video, so it gets no button for it.
+const canFill = () => !!document.fullscreenEnabled;
 // The server can't know: it renders the wide screen's demo, playing.
 const onServer = () => false;
 
@@ -56,7 +59,7 @@ const srcSet = (id: string, frame: number, kind: DemoKind) =>
     .map((w) => `${demoImage(id, frame, kind, w)} ${w}w`)
     .join(", ");
 // As wide as the window in globals.css, at most.
-const SIZES = "(max-width: 760px) 420px, (max-width: 1130px) 100vw, 1066px";
+const SIZES = "(max-width: 760px) 420px, (max-width: 1059px) 92vw, 52vw";
 const EASE = "cubic-bezier(0.45, 0, 0.2, 1)";
 const spot = ([x, y]: Point) => `translate(${x}%, ${y}%)`;
 const place = (b?: Box): CSSProperties | undefined =>
@@ -69,14 +72,34 @@ const place = (b?: Box): CSSProperties | undefined =>
 
 const n = demoSteps.length;
 
+// The work in three steps, each with the first of the demo's screens that
+// show it.
+const parts = [
+  {
+    from: 0,
+    title: "Upload your questions",
+    text: `A CSV or JSON file with up to ${MAX_CASES.toLocaleString("en-US")} questions and the answers you expect.`,
+  },
+  {
+    from: 2,
+    title: "See what’s wrong",
+    text: "Every answer is marked Passed or Failed. Open one to see why it failed.",
+  },
+  {
+    from: 4,
+    title: "Fix it and test again",
+    text: "Compare it with the last version, or let GitHub test every pull request.",
+  },
+];
+
 export function Demo() {
   const reduce = useSyncExternalStore(watchMotion, still, onServer);
   const phone = useSyncExternalStore(watchPhone, isPhone, onServer);
+  const fills = useSyncExternalStore(watchPhone, canFill, onServer);
   const kind: DemoKind = phone ? "phone" : "desktop";
   const [step, setStep] = useState(0);
   // Pressing Play or Pause, or moving by hand, decides from then on.
   const [choice, setChoice] = useState<"play" | "pause" | null>(null);
-  const [hover, setHover] = useState(false);
   const [keys, setKeys] = useState(false);
   const [seen, setSeen] = useState(true);
   // The steps in the page: those shown so far and the next one.
@@ -95,9 +118,10 @@ export function Demo() {
   const moment = useRef<{ step: number; kind: DemoKind; part: number }>(null);
 
   const playing = choice ? choice === "play" : !reduce;
-  const running = playing && !hover && !keys && seen;
+  const running = playing && !keys && seen;
   const current = demoSteps[step];
   const shot = shots[current.id];
+  const part = parts.findLastIndex((p) => p.from <= step);
   // The pointer starts where the step before left it.
   const start = demoRest(shots[demoSteps[(step + n - 1) % n].id], kind);
 
@@ -336,25 +360,27 @@ export function Demo() {
       className="demo"
       aria-roledescription="carousel"
       aria-labelledby="demo-title"
-      onPointerEnter={(e) => e.pointerType === "mouse" && setHover(true)}
-      onPointerLeave={() => setHover(false)}
-      // Keyboard focus on a step control holds it; a click on Next leaves
-      // focus on Next without holding it. Play itself never holds it, so
-      // pressing it from the keyboard starts the demo.
-      onFocus={(e) =>
-        setKeys(
-          e.target.matches(":focus-visible") && !("play" in e.target.dataset),
-        )
-      }
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) setKeys(false);
-      }}
     >
-      <h2 id="demo-title">How it works</h2>
-      <p className="demo-intro">
-        From a CSV file to a tested chatbot, clicked through the way you would
-        do it yourself.
-      </p>
+      <h2 id="demo-title">Watch it in the app</h2>
+      <ol className="cells demo-parts">
+        {parts.map(({ from, title, text }, i) => (
+          <li key={from}>
+            <button
+              type="button"
+              aria-current={i === part ? "step" : undefined}
+              onClick={() => {
+                go(from, false);
+                setChoice(reduce ? "pause" : "play");
+              }}
+            >
+              <b>
+                {i + 1}. {title}
+              </b>
+              {text}
+            </button>
+          </li>
+        ))}
+      </ol>
       <div
         id="demo-slide"
         className="demo-window"
@@ -362,11 +388,25 @@ export function Demo() {
         aria-roledescription="slide"
         aria-label={`${step + 1} of ${n}`}
       >
-        <div className="demo-strip" aria-hidden="true">
+        <div className="demo-strip">
           <span />
           <span />
           <span />
-          <b>{current.page}</b>
+          <b aria-hidden="true">{current.page}</b>
+          {fills && (
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => {
+                if (document.fullscreenElement) void document.exitFullscreen();
+                else void root.current?.requestFullscreen();
+              }}
+              aria-label="Full screen"
+              title="Full screen"
+            >
+              <Maximize />
+            </button>
+          )}
         </div>
         <div
           ref={screen}
@@ -415,7 +455,7 @@ export function Demo() {
                       height={demoScreens.desktop.height}
                       alt={i === step && k === 0 ? s.alt : ""}
                       decoding="async"
-                      fetchPriority={i === 0 && k === 0 ? "high" : "low"}
+                      loading="lazy"
                       draggable={false}
                     />
                   </picture>
@@ -497,7 +537,7 @@ export function Demo() {
           {demoSteps.map((s, i) => (
             <div key={s.id} className={i === step ? "on" : undefined}>
               <p className="demo-count">
-                Step {i + 1} of {n}
+                Screen {i + 1} of {n}
                 {s.account && (
                   <span className="demo-tag">Needs an account</span>
                 )}
@@ -508,10 +548,24 @@ export function Demo() {
           ))}
         </div>
         <p className="sr-only" aria-live={running ? "off" : "polite"}>
-          Step {step + 1} of {n}: {current.title}. {current.text}
+          Screen {step + 1} of {n}: {current.title}. {current.text}
           {current.account ? " Needs an account." : ""}
         </p>
-        <div className="demo-controls">
+        {/* Keyboard focus on Back, Next or a dot holds the demo; a click on
+            Next leaves focus on Next without holding it. Play itself never
+            holds it, so pressing it from the keyboard starts the demo. */}
+        <div
+          className="demo-controls"
+          onFocus={(e) =>
+            setKeys(
+              e.target.matches(":focus-visible") &&
+                !("play" in e.target.dataset),
+            )
+          }
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) setKeys(false);
+          }}
+        >
           <button
             type="button"
             className="icon-button"
@@ -526,15 +580,15 @@ export function Demo() {
             type="button"
             className="icon-button"
             onClick={() => go(step - 1, true)}
-            aria-label="Previous step"
-            title="Previous step"
+            aria-label="Previous screen"
+            title="Previous screen"
           >
             <ChevronLeft />
           </button>
           <div
             className="demo-dots"
             role="tablist"
-            aria-label="Steps"
+            aria-label="Screens"
             onKeyDown={onDots}
           >
             {demoSteps.map((s, i) => (
@@ -547,7 +601,7 @@ export function Demo() {
                 role="tab"
                 aria-selected={i === step}
                 aria-controls="demo-slide"
-                aria-label={`Step ${i + 1}: ${s.title}`}
+                aria-label={`Screen ${i + 1}: ${s.title}`}
                 tabIndex={i === step ? 0 : -1}
                 onClick={() => go(i, true)}
               />
@@ -557,8 +611,8 @@ export function Demo() {
             type="button"
             className="icon-button"
             onClick={() => go(step + 1, true)}
-            aria-label="Next step"
-            title="Next step"
+            aria-label="Next screen"
+            title="Next screen"
           >
             <ChevronRight />
           </button>

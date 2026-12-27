@@ -83,13 +83,13 @@ export const demoSteps: DemoStep[] = [
 // The two sets of pictures: a wide screen and a phone, in CSS pixels.
 // Pictures are stored at twice these sizes, or less, as WebP.
 export const demoScreens = {
-  desktop: { width: 1280, height: 800 },
+  desktop: { width: 1024, height: 640 },
   phone: { width: 390, height: 520 },
 } as const;
 export type DemoKind = keyof typeof demoScreens;
 
 // Where each picture is served from: a step's pictures are numbered from 0.
-// Wide screens get 1280 or 1920 pixels wide, depending on the screen's
+// Wide screens get 1024 or 1600 pixels wide, depending on the screen's
 // sharpness; phones 780.
 export const demoImage = (
   id: string,
@@ -97,7 +97,7 @@ export const demoImage = (
   kind: DemoKind,
   w: number,
 ) => `/demo/${id}-${frame}-${kind}-${w}.webp`;
-export const demoWidths = { desktop: [1280, 1920], phone: [780] } as const;
+export const demoWidths = { desktop: [1024, 1600], phone: [780] } as const;
 
 // Places on a picture, in percent of its width and height.
 export type Point = [number, number];
