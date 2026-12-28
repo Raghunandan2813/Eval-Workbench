@@ -37,7 +37,7 @@ const sample = readFileSync("public/sample-outputs.csv");
 // Screenshots are taken at twice the CSS size, then made smaller, so every
 // size is sharp.
 const SCALE = 2;
-// Small enough for a landing page, with clean text on the dark surfaces.
+// Small enough for a landing page, with clean text.
 const webp = { quality: 82, effort: 6, smartSubsample: true };
 const kinds = ["desktop", "phone"];
 // The top bar stays at the top of the screen, over the page.
@@ -468,7 +468,7 @@ try {
             isMobile: phone,
             hasTouch: phone,
             reducedMotion: "reduce",
-            colorScheme: "dark",
+            colorScheme: "light",
           });
           // Copy file copies, as in a browser that allows it.
           await context.grantPermissions(

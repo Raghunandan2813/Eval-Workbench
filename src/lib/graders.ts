@@ -1,4 +1,5 @@
-// Graders for uploaded outputs. They run in the web app with no model call.
+// Graders for uploaded outputs. They run in the web app with no model call,
+// and in the browser for the landing page's examples.
 import { grade, type InstantGrader } from "./eval";
 import {
   codePoints,
@@ -186,5 +187,5 @@ export async function gradeRows(
         : "These patterns need too much work for this dataset. Use simpler patterns or shorter outputs.",
     );
   }
-  return bits.map((row) => Buffer.from(row).toString("latin1"));
+  return bits.map((row) => new TextDecoder().decode(row));
 }

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Layers } from "lucide-react";
+import { Brand } from "../brand";
 
 export const metadata: Metadata = { title: "Privacy policy · Eval Workbench" };
 
@@ -10,9 +10,8 @@ export default function Privacy() {
   const contact = process.env.SUPPORT_EMAIL?.trim();
   return (
     <main>
-      <Link href="/" className="brand mb-8 justify-center">
-        <Layers />
-        Eval Workbench
+      <Link href="/" className="mb-8 flex justify-center">
+        <Brand />
       </Link>
       <article className="panel mx-auto max-w-[720px] space-y-4 p-6 sm:p-8">
         <h1>Privacy policy</h1>

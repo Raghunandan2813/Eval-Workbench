@@ -1,6 +1,17 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, Maximize, Pause, Play } from "lucide-react";
+import {
+  BatteryFull,
+  ChevronLeft,
+  ChevronRight,
+  Maximize,
+  Monitor,
+  Pause,
+  Play,
+  Signal,
+  Smartphone,
+  Wifi,
+} from "lucide-react";
 import {
   Fragment,
   useEffect,
@@ -11,7 +22,7 @@ import {
   type CSSProperties,
   type KeyboardEvent,
 } from "react";
-import { MAX_CASES } from "@/lib/limits";
+import { FILE_LIMIT, GUEST_MAX_ROWS, MAX_CASES } from "@/lib/limits";
 import data from "./demo-shots.json";
 import {
   demoImage,
@@ -30,10 +41,11 @@ import {
 // screen recording. On each step a pointer moves, clicks, types and picks
 // from lists, then the next page shows, and after the last step the first
 // one again, so nobody has to click. It pauses while a key moves through
-// its controls, off screen and in a hidden tab. Back, Next,
-// the dots and a swipe show a step's end and stay there; Play plays it and
-// goes on. A device that asks for less motion gets the first step's end,
-// still, until Play is pressed.
+// its controls, off screen and in a hidden tab. Back, Next, the dots and a
+// swipe show a step's end and stay there; Play, or the page's own link to
+// the demo, plays it and goes on. A device that asks for less motion gets
+// the first step's end, still, until then. The app is shown on an iPhone or,
+// on a wide screen, on a desktop.
 
 const shots = data as unknown as Record<string, DemoShot>;
 
@@ -49,9 +61,7 @@ const watchPhone = watch(PHONE);
 const watchMotion = watch(STILL);
 const isPhone = () => matchMedia(PHONE).matches;
 const still = () => matchMedia(STILL).matches;
-// An iPhone fills its screen only with a video, so it gets no button for it.
-const canFill = () => !!document.fullscreenEnabled;
-// The server can't know: it renders the wide screen's demo, playing.
+// The server can't know: it renders the demo playing on an iPhone.
 const onServer = () => false;
 
 const srcSet = (id: string, frame: number, kind: DemoKind) =>
@@ -59,7 +69,11 @@ const srcSet = (id: string, frame: number, kind: DemoKind) =>
     .map((w) => `${demoImage(id, frame, kind, w)} ${w}w`)
     .join(", ");
 // As wide as the window in globals.css, at most.
-const SIZES = "(max-width: 760px) 420px, (max-width: 1059px) 92vw, 52vw";
+const SIZES = { phone: "300px", desktop: "(max-width: 1000px) 92vw, 62vw" };
+const views = [
+  ["phone", "iPhone", Smartphone],
+  ["desktop", "Desktop", Monitor],
+] as const;
 const EASE = "cubic-bezier(0.45, 0, 0.2, 1)";
 const spot = ([x, y]: Point) => `translate(${x}%, ${y}%)`;
 const place = (b?: Box): CSSProperties | undefined =>
@@ -78,7 +92,7 @@ const parts = [
   {
     from: 0,
     title: "Upload your questions",
-    text: `A CSV or JSON file with up to ${MAX_CASES.toLocaleString("en-US")} questions and the answers you expect.`,
+    text: `A CSV or JSON file with up to ${MAX_CASES.toLocaleString("en-US")} questions, ${FILE_LIMIT} at most. Without an account, a CSV with up to ${GUEST_MAX_ROWS}.`,
   },
   {
     from: 2,
@@ -94,9 +108,11 @@ const parts = [
 
 export function Demo() {
   const reduce = useSyncExternalStore(watchMotion, still, onServer);
-  const phone = useSyncExternalStore(watchPhone, isPhone, onServer);
-  const fills = useSyncExternalStore(watchPhone, canFill, onServer);
-  const kind: DemoKind = phone ? "phone" : "desktop";
+  const narrow = useSyncExternalStore(watchPhone, isPhone, onServer);
+  const [view, setView] = useState<DemoKind>("phone");
+  const kind = narrow ? "phone" : view;
+  // Fills the page where the browser has no full screen, such as an iPhone.
+  const [big, setBig] = useState(false);
   const [step, setStep] = useState(0);
   // Pressing Play or Pause, or moving by hand, decides from then on.
   const [choice, setChoice] = useState<"play" | "pause" | null>(null);
@@ -114,7 +130,7 @@ export function Demo() {
   // comes again, so its last picture stays while it fades out.
   const anims = useRef<Animation[]>([]);
   const pictures = useRef(new Map<number, Animation[]>());
-  // How far the step had played when the screen crossed the phone width.
+  // How far the step had played when the other screen was chosen.
   const moment = useRef<{ step: number; kind: DemoKind; part: number }>(null);
 
   const playing = choice ? choice === "play" : !reduce;
@@ -125,9 +141,9 @@ export function Demo() {
   // The pointer starts where the step before left it.
   const start = demoRest(shots[demoSteps[(step + n - 1) % n].id], kind);
 
-  // At least 40% on the screen, in a tab that's showing.
+  // At least 40% of the picture on the screen, in a tab that's showing.
   useEffect(() => {
-    const el = root.current;
+    const el = screen.current;
     if (!el) return;
     let inView = true;
     const update = () => setSeen(inView && !document.hidden);
@@ -145,6 +161,36 @@ export function Demo() {
       document.removeEventListener("visibilitychange", update);
     };
   }, []);
+
+  // A link to the demo plays it.
+  useEffect(() => {
+    const play = (e: MouseEvent) => {
+      if ((e.target as Element).closest?.('a.btn[href="#tour"]'))
+        setChoice("play");
+    };
+    document.addEventListener("click", play);
+    return () => document.removeEventListener("click", play);
+  }, []);
+
+  // While it fills the page, nothing behind it can be reached, and Escape
+  // closes it.
+  useEffect(() => {
+    if (!big) return;
+    const behind = document.querySelectorAll(
+      ".landing-top, .landing-footer, .landing > :not(#tour)",
+    );
+    const inert = (on: boolean) =>
+      behind.forEach((el) => el.toggleAttribute("inert", on));
+    const close = (e: { key: string }) => {
+      if (e.key === "Escape") setBig(false);
+    };
+    inert(true);
+    document.addEventListener("keydown", close);
+    return () => {
+      inert(false);
+      document.removeEventListener("keydown", close);
+    };
+  }, [big]);
 
   // The second step loads after the first picture, so it never slows the
   // page.
@@ -357,200 +403,38 @@ export function Demo() {
   return (
     <section
       ref={root}
-      className="demo"
+      id="tour"
+      className={big ? "demo big" : "demo"}
+      data-view={kind}
       aria-roledescription="carousel"
       aria-labelledby="demo-title"
     >
-      <h2 id="demo-title">Watch it in the app</h2>
-      <ol className="cells demo-parts">
-        {parts.map(({ from, title, text }, i) => (
-          <li key={from}>
-            <button
-              type="button"
-              aria-current={i === part ? "step" : undefined}
-              onClick={() => {
-                go(from, false);
-                setChoice(reduce ? "pause" : "play");
-              }}
-            >
-              <b>
-                {i + 1}. {title}
-              </b>
-              {text}
-            </button>
-          </li>
-        ))}
-      </ol>
-      <div
-        id="demo-slide"
-        className="demo-window"
-        role="tabpanel"
-        aria-roledescription="slide"
-        aria-label={`${step + 1} of ${n}`}
-      >
-        <div className="demo-strip">
-          <span />
-          <span />
-          <span />
-          <b aria-hidden="true">{current.page}</b>
-          {fills && (
-            <button
-              type="button"
-              className="icon-button"
-              onClick={() => {
-                if (document.fullscreenElement) void document.exitFullscreen();
-                else void root.current?.requestFullscreen();
-              }}
-              aria-label="Full screen"
-              title="Full screen"
-            >
-              <Maximize />
-            </button>
-          )}
-        </div>
-        <div
-          ref={screen}
-          className="demo-screen"
-          onPointerDown={(e) => {
-            if (e.pointerType !== "mouse")
-              swipe.current = { x: e.clientX, y: e.clientY };
-          }}
-          onPointerUp={(e) => {
-            const start = swipe.current;
-            swipe.current = null;
-            if (!start) return;
-            const dx = e.clientX - start.x;
-            if (
-              Math.abs(dx) > 40 &&
-              Math.abs(dx) > 1.5 * Math.abs(e.clientY - start.y)
-            )
-              go(step + (dx < 0 ? 1 : -1), true);
-          }}
-          onPointerCancel={() => {
-            swipe.current = null;
-          }}
-        >
-          {demoSteps.map((s, i) =>
-            loaded.includes(i) ? (
-              <div
-                key={s.id}
-                data-step={i}
-                className={i === step ? "demo-scene on" : "demo-scene"}
-              >
-                {Array.from({ length: shots[s.id].frames }, (_, k) => (
-                  <picture key={k} data-frame={k}>
-                    <source
-                      media={PHONE}
-                      srcSet={srcSet(s.id, k, "phone")}
-                      sizes={SIZES}
-                      width={demoScreens.phone.width}
-                      height={demoScreens.phone.height}
-                    />
-                    <img
-                      ref={i === 0 && k === 0 ? first : undefined}
-                      src={demoImage(s.id, k, "desktop", demoWidths.desktop[0])}
-                      srcSet={srcSet(s.id, k, "desktop")}
-                      sizes={SIZES}
-                      width={demoScreens.desktop.width}
-                      height={demoScreens.desktop.height}
-                      alt={i === step && k === 0 ? s.alt : ""}
-                      decoding="async"
-                      loading="lazy"
-                      draggable={false}
-                    />
-                  </picture>
-                ))}
-              </div>
-            ) : null,
-          )}
-          {/* New for each step and screen, so no animation carries over. */}
-          <div
-            className="demo-marks"
-            key={current.id + kind}
-            aria-hidden="true"
-          >
-            {shot.acts.map((act, i) => {
-              const at = act[kind];
-              if (act.do === "point")
-                return (
-                  <span
-                    key={i}
-                    className="demo-ring"
-                    data-mark={i}
-                    style={place(at.box)}
-                  />
-                );
-              if (act.do === "click") return null;
-              return (
-                <Fragment key={i}>
-                  <span
-                    className="demo-focus"
-                    data-mark={i}
-                    style={place(at.box)}
-                  />
-                  {act.do === "type" ? (
-                    <span
-                      className="demo-caret"
-                      data-caret={i}
-                      style={{ ...place(at.text), width: undefined }}
-                    />
-                  ) : (
-                    <span
-                      className="demo-menu"
-                      data-mark={i}
-                      style={
-                        {
-                          ...place(at.menu),
-                          "--rows": act.options?.length ?? 1,
-                        } as CSSProperties
-                      }
-                    >
-                      <b data-hover={i} />
-                      {act.options?.map((option) => (
-                        <span key={option}>{option}</span>
-                      ))}
-                    </span>
-                  )}
-                </Fragment>
-              );
-            })}
-          </div>
-          <span
-            className="demo-hand"
-            aria-hidden="true"
-            style={{ transform: spot(start) }}
-          >
-            <svg className="demo-pointer" viewBox="0 0 22 28">
-              <path d="M2 2v20.5l5.6-5.2 3.7 8.6 3.7-1.6-3.7-8.4H19z" />
-            </svg>
-            <span className="demo-tap" />
-          </span>
-        </div>
-        <div className="demo-bar" aria-hidden="true">
-          <span ref={bar} />
-        </div>
-      </div>
-      <div className="demo-foot">
-        {/* Every caption takes the same place, so the page under the demo
-            never moves when a longer one shows. */}
-        <div className="demo-captions" aria-hidden="true">
-          {demoSteps.map((s, i) => (
-            <div key={s.id} className={i === step ? "on" : undefined}>
-              <p className="demo-count">
-                Screen {i + 1} of {n}
-                {s.account && (
-                  <span className="demo-tag">Needs an account</span>
-                )}
-              </p>
-              <h3>{s.title}</h3>
-              <p>{s.text}</p>
-            </div>
-          ))}
-        </div>
-        <p className="sr-only" aria-live={running ? "off" : "polite"}>
-          Screen {step + 1} of {n}: {current.title}. {current.text}
-          {current.account ? " Needs an account." : ""}
+      <div className="demo-side">
+        <h2 id="demo-title">
+          Watch it <em>in the app</em>
+        </h2>
+        <p>
+          Follow one file from the upload to a check on GitHub. These are
+          pictures of the real app, with test data.
         </p>
+        <ol className="demo-parts">
+          {parts.map(({ from, title, text }, i) => (
+            <li key={from}>
+              <button
+                type="button"
+                aria-current={i === part ? "step" : undefined}
+                onClick={() => {
+                  go(from, false);
+                  setChoice(reduce ? "pause" : "play");
+                }}
+              >
+                <span>{i + 1}</span>
+                <b>{title}</b>
+                {text}
+              </button>
+            </li>
+          ))}
+        </ol>
         {/* Keyboard focus on Back, Next or a dot holds the demo; a click on
             Next leaves focus on Next without holding it. Play itself never
             holds it, so pressing it from the keyboard starts the demo. */}
@@ -616,7 +500,198 @@ export function Demo() {
           >
             <ChevronRight />
           </button>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={() => {
+              if (document.fullscreenElement) void document.exitFullscreen();
+              else if (document.fullscreenEnabled)
+                void root.current?.requestFullscreen();
+              else setBig(!big);
+            }}
+            aria-label="Full screen"
+            title="Full screen"
+          >
+            <Maximize />
+          </button>
         </div>
+      </div>
+      <div className="demo-show">
+        <div className="demo-views" role="group" aria-label="Show the app on">
+          {views.map(([to, name, Icon]) => (
+            <button
+              key={to}
+              type="button"
+              aria-pressed={to === kind}
+              onClick={() => {
+                setView(to);
+                setLoaded([step, (step + 1) % n]);
+              }}
+            >
+              <Icon aria-hidden />
+              {name}
+            </button>
+          ))}
+        </div>
+        <div
+          id="demo-slide"
+          className="demo-window"
+          role="tabpanel"
+          aria-roledescription="slide"
+          aria-label={`${step + 1} of ${n}`}
+        >
+          <div className="demo-strip" aria-hidden="true">
+            {kind === "phone" ? (
+              <>
+                <b>9:41</b>
+                <Signal />
+                <Wifi />
+                <BatteryFull />
+              </>
+            ) : (
+              <>
+                <span />
+                <span />
+                <span />
+                <b>{current.page}</b>
+              </>
+            )}
+          </div>
+          <div
+            ref={screen}
+            className="demo-screen"
+            onPointerDown={(e) => {
+              if (e.pointerType !== "mouse")
+                swipe.current = { x: e.clientX, y: e.clientY };
+            }}
+            onPointerUp={(e) => {
+              const start = swipe.current;
+              swipe.current = null;
+              if (!start) return;
+              const dx = e.clientX - start.x;
+              if (
+                Math.abs(dx) > 40 &&
+                Math.abs(dx) > 1.5 * Math.abs(e.clientY - start.y)
+              )
+                go(step + (dx < 0 ? 1 : -1), true);
+            }}
+            onPointerCancel={() => {
+              swipe.current = null;
+            }}
+          >
+            {demoSteps.map((s, i) =>
+              loaded.includes(i) ? (
+                <div
+                  key={s.id}
+                  data-step={i}
+                  className={i === step ? "demo-scene on" : "demo-scene"}
+                >
+                  {Array.from({ length: shots[s.id].frames }, (_, k) => (
+                    <img
+                      key={k + kind}
+                      data-frame={k}
+                      ref={i === 0 && k === 0 ? first : undefined}
+                      src={demoImage(s.id, k, kind, demoWidths[kind][0])}
+                      srcSet={srcSet(s.id, k, kind)}
+                      sizes={SIZES[kind]}
+                      width={demoScreens[kind].width}
+                      height={demoScreens[kind].height}
+                      alt={i === step && k === 0 ? s.alt : ""}
+                      decoding="async"
+                      loading="lazy"
+                      draggable={false}
+                    />
+                  ))}
+                </div>
+              ) : null,
+            )}
+            {/* New for each step and screen, so no animation carries over. */}
+            <div
+              className="demo-marks"
+              key={current.id + kind}
+              aria-hidden="true"
+            >
+              {shot.acts.map((act, i) => {
+                const at = act[kind];
+                if (act.do === "point")
+                  return (
+                    <span
+                      key={i}
+                      className="demo-ring"
+                      data-mark={i}
+                      style={place(at.box)}
+                    />
+                  );
+                if (act.do === "click") return null;
+                return (
+                  <Fragment key={i}>
+                    <span
+                      className="demo-focus"
+                      data-mark={i}
+                      style={place(at.box)}
+                    />
+                    {act.do === "type" ? (
+                      <span
+                        className="demo-caret"
+                        data-caret={i}
+                        style={{ ...place(at.text), width: undefined }}
+                      />
+                    ) : (
+                      <span
+                        className="demo-menu"
+                        data-mark={i}
+                        style={
+                          {
+                            ...place(at.menu),
+                            "--rows": act.options?.length ?? 1,
+                          } as CSSProperties
+                        }
+                      >
+                        <b data-hover={i} />
+                        {act.options?.map((option) => (
+                          <span key={option}>{option}</span>
+                        ))}
+                      </span>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </div>
+            <span
+              className="demo-hand"
+              aria-hidden="true"
+              style={{ transform: spot(start) }}
+            >
+              <svg className="demo-pointer" viewBox="0 0 22 28">
+                <path d="M2 2v20.5l5.6-5.2 3.7 8.6 3.7-1.6-3.7-8.4H19z" />
+              </svg>
+              <span className="demo-tap" />
+            </span>
+          </div>
+        </div>
+        <div className="demo-bar" aria-hidden="true">
+          <span ref={bar} />
+        </div>
+        {/* Every caption takes the same place, so the page under the demo
+            never moves when a longer one shows. */}
+        <div className="demo-captions" aria-hidden="true">
+          {demoSteps.map((s, i) => (
+            <div key={s.id} className={i === step ? "on" : undefined}>
+              <p className="demo-count">
+                Screen {i + 1} of {n}
+                {s.account && (
+                  <span className="demo-tag">Needs an account</span>
+                )}
+              </p>
+              <h3>{s.title}</h3>
+              <p>{s.text}</p>
+            </div>
+          ))}
+        </div>
+        <p className="sr-only" aria-live={running ? "off" : "polite"}>
+          Screen {step + 1} of {n}: {current.title}. {current.text}
+          {current.account ? " Needs an account." : ""}
+        </p>
       </div>
     </section>
   );

@@ -23,7 +23,17 @@ export type WrongRow = {
   // Both models gave this reply. Without it, only the first model did, and
   // the second one was right.
   both?: true;
+  // What the right answer comes from, where the model was wrong.
+  why?: string;
 };
+
+// A question's facts, what it asks, and how to answer it. Its order numbers
+// and dates stay on one line.
+export const questionParts = ({ question }: WrongRow) =>
+  /^(.*?\.) ([^?]*\?) ?(.*)$/
+    .exec(question)!
+    .slice(1)
+    .map((part) => part.replace(/ORD-\d+|\d+-\d+-\d+|YYYY-MM-DD/g, unbroken));
 
 // The file's own mistake: the questions ask for YYYY-MM-DD, and the file
 // had the answers as DD-MM-YYYY.
@@ -57,6 +67,7 @@ export const wrongRows: WrongRow[] = [
       "Quoted totals in INR are ORD-000002 (1980), ORD-000003 (934), ORD-000004 (825), ORD-000005 (1996). Which order has the highest total? For ties use the smallest order ID. Return the full ID.",
     expected: "ORD-000005",
     got: "ORD-000002",
+    why: "The highest total is 1996, and it belongs to ORD-000005.",
   },
   {
     row: 74,
@@ -64,6 +75,7 @@ export const wrongRows: WrongRow[] = [
       "ORD-000074 (Cancelled, 1 unit), ORD-000075 (Returned, 1 unit), ORD-000076 (Delivered, 1 unit), ORD-000077 (Delivered, 1 unit). How many orders have status Returned? Count each qualifying order once.",
     expected: "1",
     got: "2",
+    why: "Only ORD-000075 was returned. The others were cancelled or delivered.",
   },
   {
     row: 267,
@@ -71,6 +83,7 @@ export const wrongRows: WrongRow[] = [
       "ORD-000267 (Delivered, 2 units), ORD-000268 (Delivered, 3 units), ORD-000269 (Delivered, 3 units), ORD-000270 (Delivered, 1 unit). How many units across these four orders have status Delivered? Use 0 if none qualify.",
     expected: "9",
     got: "10",
+    why: "All four were delivered: 2 + 3 + 3 + 1 makes 9 units.",
   },
   ...dateRows,
 ].sort((a, b) => a.row - b.row);

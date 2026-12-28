@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { Layers } from "lucide-react";
+import { Brand } from "../brand";
 import {
   aiModelNames,
   haiku,
@@ -213,9 +213,8 @@ export default function Guide() {
   return (
     <>
       <header className="topbar landing-bar">
-        <Link href="/" className="brand">
-          <Layers />
-          Eval Workbench
+        <Link href="/">
+          <Brand />
         </Link>
         <span className="landing-actions">
           <Link className="btn secondary" href="/">
@@ -323,9 +322,9 @@ export default function Guide() {
                 <code>output_v2</code>.
               </li>
               <li>
-                Choose the file. Without an account, use{" "}
-                <b>Try it without an account</b> on the home page. With an
-                account, open <b>Datasets → New dataset</b> and give it a name.
+                Choose the file. Without an account, use <b>Check a CSV</b> on
+                the home page. With an account, open{" "}
+                <b>Datasets → New dataset</b> and give it a name.
               </li>
               <li>
                 Check the <b>Columns</b> box that appears: <code>question</code>{" "}

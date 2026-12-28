@@ -92,11 +92,9 @@ async function tryUpload(
   return { res: await request("/", { cookie, body }), hidden };
 }
 const landing = (html) =>
-  html.includes(
-    "<h1>Find your chatbot’s wrong answers before your customers do</h1>",
-  ) &&
+  html.includes("<h1>Who checks the <em>answer key?<svg") &&
   html.includes('class="run-wall"') &&
-  html.includes("Try it without an account") &&
+  html.includes("Check a CSV") &&
   html.includes('name="file"') &&
   html.includes('id="sign-in"') &&
   html.includes('name="password"');
@@ -161,11 +159,9 @@ async function exercise({ sql }) {
   const home = (await request("/")).html;
   assert.equal(home.match(/data-row="/g)?.length, 16);
   assert.ok(home.includes('aria-roledescription="carousel"'));
-  assert.equal(home.match(/<picture/g)?.length, 1);
-  assert.match(
-    home,
-    /<img (?=[^>]*loading="lazy")[^>]*src="\/demo\/datasets-0-/,
-  );
+  const pictures = home.match(/<img (?=[^>]*loading="lazy")[^>]*>/g);
+  assert.equal(pictures?.length, 1);
+  assert.match(pictures[0], /src="\/demo\/datasets-0-phone-/);
   assert.equal(home.match(/role="tab"/g)?.length, stepIds.length);
   assert.ok(
     home.includes("Screen " + stepIds.length + " of " + stepIds.length),
@@ -563,7 +559,9 @@ async function exercise({ sql }) {
 // line.
 async function fits(page, label) {
   const wide = await page.evaluate(
-    () => document.documentElement.scrollWidth - innerWidth,
+    () =>
+      document.documentElement.scrollWidth -
+      document.documentElement.clientWidth,
   );
   assert.ok(wide <= 0, label + " overflows by " + wide + "px");
   for (const button of await page.locator(".topbar .btn:visible").all()) {
@@ -595,7 +593,8 @@ async function demo(page, label, mobile) {
   const bar = region.locator(".demo-bar span");
   const hand = region.locator(".demo-hand");
   const play = region.locator("button[data-play]");
-  const kind = mobile ? "phone" : "desktop";
+  const picture = region.locator(".demo-window");
+  let kind = "phone";
   const n = stepIds.length;
   const state = (want, el = bar) =>
     until(
@@ -618,7 +617,11 @@ async function demo(page, label, mobile) {
       },
       label + ": not on step " + step,
     );
-  const now = async () => Number((await caption()).match(/^Screen (\d+)/)[1]);
+  const now = () =>
+    until(
+      async () => Number((await caption()).match(/^Screen (\d+)/)[1]),
+      label + ": no caption",
+    );
   const after = (step) => (step % n) + 1;
   const away = () => page.mouse.move(2, 2);
   const press = async (name) => {
@@ -630,7 +633,7 @@ async function demo(page, label, mobile) {
     until(
       async () => {
         const srcs = await region
-          .locator(".demo-scene.on picture img")
+          .locator(".demo-scene.on img")
           .evaluateAll((list) =>
             list.map(
               (img) => img.complete && img.naturalWidth > 0 && img.currentSrc,
@@ -641,7 +644,7 @@ async function demo(page, label, mobile) {
           assert.ok(src, "picture " + k + " not loaded");
           assert.match(
             new URL(src).pathname,
-            mobile
+            kind === "phone"
               ? new RegExp(`^/demo/${id}-${k}-phone-780\\.webp$`)
               : new RegExp(`^/demo/${id}-${k}-desktop-(1024|1600)\\.webp$`),
           );
@@ -665,7 +668,7 @@ async function demo(page, label, mobile) {
           `pointer at ${tip.x}, ${tip.y}`,
         );
         const shown = await region
-          .locator(".demo-scene.on picture")
+          .locator(".demo-scene.on img")
           .last()
           .evaluate((el) => getComputedStyle(el).opacity);
         assert.equal(shown, "1", "the last picture isn't showing");
@@ -673,7 +676,7 @@ async function demo(page, label, mobile) {
       label + ": " + id + " didn't end",
     );
 
-  await region.scrollIntoViewIfNeeded();
+  await picture.scrollIntoViewIfNeeded();
   await away();
   // It plays by itself, wherever it has got to: the bar and the pointer
   // run, and a full bar shows the next step.
@@ -690,18 +693,18 @@ async function demo(page, label, mobile) {
   // the one marked meanwhile.
   for (const [i, from] of [1, 3, 5].entries()) {
     await region.locator(".demo-parts button").nth(i).click();
-    await region.locator(".demo-window").scrollIntoViewIfNeeded();
+    await picture.scrollIntoViewIfNeeded();
     await at(from);
     await state("running");
     const marked = await region.locator("[aria-current]").allTextContents();
     assert.equal(marked.length, 1);
-    assert.ok(marked[0].startsWith(i + 1 + ". "), marked[0]);
+    assert.ok(marked[0].startsWith(i + 1 + ""), marked[0]);
   }
   step = 5;
   // Off the screen it waits.
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
   await state("paused");
-  await region.scrollIntoViewIfNeeded();
+  await picture.scrollIntoViewIfNeeded();
   await state("running");
   // Moving by hand shows the chosen step's end and stays there, and goes
   // round at the ends.
@@ -750,7 +753,63 @@ async function demo(page, label, mobile) {
     await swipe([0.5, 0.2], [0.55, 0.8]);
     await wait(200);
     await at(1);
+    // Without the browser's full screen, as on an iPhone, the demo fills the
+    // page instead, with nothing behind it to reach, until the same button or
+    // Escape is pressed.
+    await page.evaluate(() =>
+      Object.defineProperty(document, "fullscreenEnabled", { value: false }),
+    );
+    const fills = async (want, key) => {
+      if (key) await page.keyboard.press(key);
+      else await region.getByRole("button", { name: "Full screen" }).click();
+      const { height } = await region.boundingBox();
+      assert.equal(height === page.viewportSize().height, want, label);
+      const reached = await page
+        .locator(".landing-cta a")
+        .first()
+        .evaluate((el) => {
+          document.activeElement.blur();
+          el.focus({ preventScroll: true });
+          return document.activeElement === el;
+        });
+      assert.equal(reached, !want, label);
+    };
+    await fills(true);
+    await fills(false);
+    await fills(true);
+    await fills(false, "Escape");
   } else {
+    // The other device goes on from the same moment of the step, with its own
+    // pictures and places.
+    const part = () =>
+      bar.evaluate((el) => {
+        const [a] = el.getAnimations();
+        return a.currentTime / a.effect.getComputedTiming().endTime;
+      });
+    await press("Play the demo");
+    await state("running");
+    await press("Pause the demo");
+    await bar.evaluate((el) => {
+      const [a] = el.getAnimations();
+      a.currentTime = 0.4 * a.effect.getComputedTiming().endTime;
+    });
+    for (const [name, to] of [
+      ["Desktop", "desktop"],
+      ["iPhone", "phone"],
+      ["Desktop", "desktop"],
+    ]) {
+      await press(name);
+      kind = to;
+      // Not every picture shown so far, only this step's and the next one's.
+      assert.equal(await region.locator(".demo-scene").count(), 2);
+      await pictured(stepIds[0]);
+      await state("paused");
+      assert.ok(Math.abs((await part()) - 0.4) < 0.01, label + ": " + name);
+      assert.equal(
+        await region.locator('.demo-views [aria-pressed="true"]').innerText(),
+        name,
+      );
+    }
     // A dot opens its step; the arrow keys move along the dots, and the
     // focus with them.
     await region.getByRole("tab", { name: /^Screen 4: / }).click();
@@ -797,7 +856,7 @@ async function demo(page, label, mobile) {
     await ended(id);
     assert.equal(
       text.includes("Needs an account"),
-      ["chatbot", "run", "ci"].includes(id),
+      !["grade", "results", "compare"].includes(id),
       id,
     );
     const pick = demoShots[id].acts.find((a) => a.do === "pick");
@@ -824,7 +883,7 @@ async function demo(page, label, mobile) {
     if (i < n) await press("Next screen");
   }
   const frames = stepIds.reduce((sum, id) => sum + demoShots[id].frames, 0);
-  assert.equal(await region.locator("picture").count(), frames);
+  assert.equal(await region.locator(".demo-scene img").count(), frames);
   // After the last step it starts again from the first and keeps playing,
   // so nobody has to press anything.
   await press("Play the demo");
@@ -848,64 +907,129 @@ async function landed(page, selector, label) {
         height: innerHeight,
       }));
     assert.ok(
-      Math.abs(top - 73) < 2 || (bottom && top > 71 && top < height - 120),
+      Math.abs(top - 84) < 2 || (bottom && top > 82 && top < height - 120),
       selector + " is at " + top,
     );
   }, label);
 }
 
 // The example run: a square for each question, filled in row by row. The
-// button goes through the wrong ones and round again, a click picks a
-// square, and the second model has its own wrong ones. Then the top bar's
-// links; a phone gets a Sign in link at the top instead.
+// arrows go through the flagged ones and round again, a click picks a square,
+// and correcting the file's dates changes both models' scores and back.
+// Then the picture of a test, the six rules, the drawings to press, and the
+// top bar's links.
 async function sections(page, label, mobile) {
   const wall = page.locator(".run-wall");
-  const card = page.locator("#run-card");
+  const card = page.locator(".run-card");
+  const press = (name) => card.getByRole("button", { name }).click();
   await wall.evaluate((el) =>
     Promise.all(el.getAnimations().map((a) => a.finished)),
   );
-  const all = await wall.locator("> span").count();
-  const wrong = wall.locator("[data-wrong]");
-  const now = async () => {
-    const n = await wrong.count();
+  const flagged = wall.locator('[data-flag="on"]');
+  const totals = async (passed, marked) => {
+    assert.equal(await wall.locator("> span").count(), 349);
+    assert.equal(await flagged.count(), marked, label);
     assert.deepEqual(
       await page.locator(".run-total b").allTextContents(),
-      [`${all - n} of ${all} right`, `${n} marked wrong`],
+      [`${passed} of 349 passed`, `${marked} flagged`],
       label,
     );
-    return n;
   };
-  const question = () => card.locator("[aria-live]").textContent();
-  const next = card.getByRole("button", { name: "Next wrong answer" });
-  const count = await now();
+  const question = () =>
+    card.locator(".run-question:not([data-spare])").textContent();
+  const badge = () => card.locator("dt span").textContent();
+  const next = card.getByRole("button", { name: "Next row that was flagged" });
+  const size = async () => JSON.stringify(await card.boundingBox());
+  await totals(333, 16);
   const first = await question();
-  const place = async () => JSON.stringify(await next.boundingBox());
   await next.scrollIntoViewIfNeeded();
-  const usual = await place();
-  for (let i = 1; i <= count; i++) {
-    assert.equal(await wall.locator("[data-picked][data-wrong]").count(), 1);
+  const usual = await size();
+  const asked = new Set();
+  for (let i = 1; i <= 16; i++) {
+    asked.add(await question());
+    assert.equal(await wall.locator("[data-picked][data-flag=on]").count(), 1);
     await next.click();
-    assert.equal((await question()) === first, i === count, label + ": " + i);
-    assert.equal(await place(), usual, label + ": the button moved");
+    assert.equal(await size(), usual, label + ": the page moved at " + i);
   }
-  await card.getByRole("group").getByRole("button").last().click();
-  assert.match(await question(), /Passed/);
-  assert.ok((await now()) < count);
-  // A click on a square brings its question into view.
-  await wrong.last().click();
-  assert.match(await question(), /Failed/);
+  assert.equal(asked.size, 16, label);
+  assert.equal(await question(), first, label);
+  await press("Previous row that was flagged");
+  await next.click();
+  assert.equal(await question(), first, label);
+  assert.equal(await badge(), "Failed");
+  await press("Preview corrected scores");
+  await totals(346, 3);
+  assert.equal(await badge(), "Passed");
+  await press("GPT-6.2 Sol");
+  await totals(349, 0);
+  assert.equal(await question(), first, label);
+  await press("Show original scores");
+  await totals(336, 13);
+  assert.equal(await badge(), "Failed");
+  await flagged.last().click();
+  assert.notEqual(await question(), first);
   assert.equal(await wall.locator("[data-picked]").count(), 1);
-  await until(async () => {
-    const { y, height } = await card.boundingBox();
-    assert.ok(
-      y > 56 && y + height < page.viewportSize().height + 1,
-      "the question is at " + y,
-    );
-  }, label);
+  await press("GPT-6 Luna");
+  await totals(333, 16);
   // The picture of a test keeps moving: a question's on its way, then its
   // reply is marked.
   for (const part of [".flow-ask", ".flow-check:is(.flow-good, .flow-bad)"])
     await page.locator(part + "[data-on]").waitFor();
+  // One button holds it and the cat, and lets them go on.
+  for (const [name, want] of [
+    ["Pause the animations", "paused"],
+    ["Play the animations", "running"],
+  ]) {
+    await page.getByRole("button", { name }).click();
+    for (const part of [".flow", ".cat-eyes", ".cat-eyes svg"])
+      assert.equal(
+        await page
+          .locator(part)
+          .evaluate((el) => el.getAnimations()[0].playState),
+        want,
+        label + ": " + part,
+      );
+  }
+  // Each rule's first reply passes and its second one fails; a reply of your
+  // own is graded as you type.
+  const checks = page.locator(".checks");
+  const says = (box, want) =>
+    until(
+      async () =>
+        assert.equal((await box.getByRole("status").innerText()).trim(), want),
+      label + ": " + want,
+    );
+  for (const rule of await checks.locator(".check-kinds button").all()) {
+    await rule.click();
+    await says(checks, "Passed");
+    await checks.getByRole("button", { name: "Try another reply" }).click();
+    await says(checks, "Failed");
+  }
+  await checks.getByRole("button", { name: "Exact match" }).click();
+  await checks.getByLabel("Chatbot reply").fill(" PARIS ");
+  await says(checks, "Passed");
+  await checks.getByLabel("Chatbot reply").fill("");
+  await says(checks, "Failed");
+  // Clicking again gives no second run, the calls wait for the next minute,
+  // and the second worker goes on from the last saved group.
+  const [clicks, minutes, workers] = await page.locator(".rule").all();
+  for (let i = 0; i < 3; i++) await clicks.getByRole("button").click();
+  assert.deepEqual(await clicks.locator(".rule-count b").allTextContents(), [
+    "3",
+    "1",
+  ]);
+  await minutes.getByRole("button").click();
+  await workers.getByRole("button").click();
+  await says(minutes, "Minute 1: 8 are asked, 12 wait.");
+  await says(workers, "Worker A asks questions 1 to 10.");
+  await says(workers, "Worker A asks questions 11 to 20.");
+  await workers.getByRole("button", { name: "Pull the plug" }).click();
+  await says(workers, "Worker A is off. Questions 11 to 20 aren’t saved.");
+  assert.equal(await workers.locator('[data-is="saved"]').count(), 10);
+  await says(workers, "Worker B asks questions 11 to 20.");
+  await says(minutes, "All 20 are asked, in 3 minutes.");
+  await says(workers, "Worker B asks questions 21 to 30.");
+  await says(workers, "All 30 replies are saved.");
   if (!mobile)
     for (const link of await page.locator('.landing-nav a[href^="#"]').all()) {
       const target = await link.getAttribute("href");
@@ -915,19 +1039,14 @@ async function sections(page, label, mobile) {
           const top = await page
             .locator(target)
             .evaluate((el) => el.getBoundingClientRect().top);
-          assert.ok(top > 56 && top < 120, target + " is at " + top);
+          assert.ok(top > 60 && top < 120, target + " is at " + top);
         },
         label + ": " + target,
       );
     }
-  // Sign in at the top: a link on a phone, the top bar's button elsewhere.
-  const signIn = page.locator(".landing-signin a");
-  assert.equal(await signIn.isVisible(), mobile, label + ": Sign in link");
-  if (mobile) {
-    await page.evaluate(() => scrollTo(0, 0));
-    await signIn.click();
-    await landed(page, "#sign-in", label + ": Sign in");
-  }
+  // Sign in stays in the top bar on every screen.
+  await page.locator('.landing-actions a[href="#sign-in"]').click();
+  await landed(page, "#sign-in", label + ": Sign in");
 }
 
 async function browse({ sql }) {
@@ -973,13 +1092,21 @@ async function browse({ sql }) {
         .evaluate((el) => el.getAnimations()[0]?.playState),
       "paused",
     );
-    await button.click();
-    await quiet.mouse.move(2, 2);
-    assert.equal(await button.getAttribute("aria-label"), "Pause the demo");
+    // The link in the title plays it all the same.
+    await quiet.getByRole("link", { name: "Try the demo" }).click();
     await stillState("running");
-    // Nothing else moves either: the example run, the picture of a test and
-    // the ways to check are all there at once.
-    for (const selector of [".run-wall", ".flow", "section:has(> #checks)"])
+    assert.equal(await button.getAttribute("aria-label"), "Pause the demo");
+    // Nothing else moves either: the cat, the example run, the picture of a
+    // test and the drawings are all there at once.
+    await quiet.getByRole("button", { name: "Click Start" }).click();
+    await quiet.getByRole("button", { name: "Ask 20 questions" }).click();
+    for (const selector of [
+      ".landing-hero",
+      ".run-card",
+      ".flow",
+      ".checks",
+      ".rules",
+    ])
       assert.equal(
         await quiet
           .locator(selector)
@@ -1005,12 +1132,17 @@ async function browse({ sql }) {
         if (m.type() === "error") errors.push(label + ": " + m.text());
       });
       page.on("response", (r) => {
-        if (r.url().includes("/demo/") && r.status() >= 400)
+        if (r.status() >= 400 && /\.(webp|svg)$/.test(r.url()))
           errors.push(label + ": " + r.status() + " " + r.url());
+      });
+      const sent = [];
+      page.on("request", (r) => {
+        if (r.method() !== "GET" || !r.url().startsWith(address))
+          sent.push(r.method() + " " + r.url());
       });
       await page.goto(address + "/");
       const title = page.getByRole("heading", {
-        name: "Find your chatbot’s wrong answers before your customers do",
+        name: "Who checks the answer key?",
       });
       await title.waitFor();
       // The example run fills in once.
@@ -1033,9 +1165,11 @@ async function browse({ sql }) {
         await demo(page, label, mobile);
         await sections(page, label, mobile);
         await fits(page, label + " landing, scrolled");
-        // Try it free scrolls to the free try, under the top bar.
-        await page.getByRole("link", { name: "Try it free" }).click();
-        await landed(page, "#try", label + ": Try it free");
+        // Nothing on the page asks a model or sends what's typed.
+        assert.deepEqual(sent, [], label);
+        // Check a CSV scrolls to the free try, under the top bar.
+        await page.locator(".landing-cta").getByText("Check a CSV").click();
+        await landed(page, "#try", label + ": Check a CSV");
       }
       // The smallest phone: the landing page and its top bar only.
       if (label === "small") {

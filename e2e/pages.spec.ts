@@ -281,8 +281,8 @@ test("missing pages, and pages that need an account, return 404", async ({
   page,
   errors,
 }) => {
-  // A computer set to light mode, where Next.js's own page is white.
-  await page.emulateMedia({ colorScheme: "light" });
+  // A computer set to dark mode, where Next.js's own page is black.
+  await page.emulateMedia({ colorScheme: "dark" });
   for (const path of [
     "/connections/new",
     "/runs/r-00000000-0000-0000-0000-000000000000",
@@ -299,13 +299,34 @@ test("missing pages, and pages that need an account, return 404", async ({
   }
   await expect(page.locator("body")).toHaveCSS(
     "background-color",
-    "rgb(20, 21, 23)",
+    "rgb(250, 248, 239)",
   );
   await page.getByRole("link", { name: "Go to home page" }).click();
   await expect(
     page.getByRole("heading", { level: 1, name: "Overview", exact: true }),
   ).toBeVisible();
   allow(errors, /404/);
+});
+
+test("a shared link has a sentence and a picture, and the tab an icon", async ({
+  page,
+  request,
+}) => {
+  await page.goto("/");
+  await expect(page.locator('meta[property="og:description"]')).toHaveAttribute(
+    "content",
+    /compares your chatbot’s replies/,
+  );
+  // The app's own pages take every other address, so these must be pictures.
+  for (const [tag, name] of [
+    ['meta[property="og:image"]', "content"],
+    ['link[rel="icon"]', "href"],
+  ]) {
+    const address = await page.locator(tag).getAttribute(name);
+    const { pathname } = new URL(address ?? "", page.url());
+    const response = await request.get(pathname);
+    expect(response.headers()["content-type"], pathname).toMatch(/^image\//);
+  }
 });
 
 test("the sample CSV files download", async ({ request }) => {
