@@ -288,7 +288,7 @@ function Steps({ keys, spent }: { keys: AiProvider[]; spent: number }) {
                     {i > 0 &&
                       keys.includes(tryOrder[0]) &&
                       `Only if ${first.name} doesn’t solve it. `}
-                    Usually about {formatCost(typicalTry[p].usd + codeFee[p])},
+                    Usually about {formatCost(typicalTry[p] + codeFee[p])},
                     rarely more than {formatCost(worstCaseUsd(p, "", true))}.
                   </>
                 ) : (
@@ -309,8 +309,8 @@ function Steps({ keys, spent }: { keys: AiProvider[]; spent: number }) {
         </li>
       </ol>
       <p>
-        A model needs about {typicalTry.openai.minutes} minutes, {minutes} at
-        most. OpenAI and Anthropic charge your own accounts.
+        A model usually needs a minute or two, {minutes} minutes at most. OpenAI
+        and Anthropic charge your own accounts.
       </p>
       <Spent usd={spent} />
     </aside>

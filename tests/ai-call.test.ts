@@ -469,6 +469,133 @@ test("Claude: code is allowed, and a paused reply goes on where it was", async (
   assert.ok(!broken.ok && broken.costUsd === null);
 });
 
+const files = [
+  { name: "stock.csv", data: Buffer.from("bags\n140\n") },
+  { name: "lease.pdf", data: Buffer.from("%PDF-1.7") },
+  { name: "shelf.png", data: Buffer.from("\x89PNG", "latin1") },
+];
+
+test("OpenAI: files go along in the request, before the question", async () => {
+  const { send, calls } = fake(() => response());
+  const reply = await askModel("openai", openaiKey, { ...ask, files }, send);
+  assert.ok(reply.ok);
+  assert.equal(calls.length, 1);
+  const base64 = (i: number) => files[i].data.toString("base64");
+  assert.deepEqual(calls[0].body.input, [
+    {
+      role: "user",
+      content: [
+        { type: "input_text", text: "File stock.csv:" },
+        {
+          type: "input_file",
+          filename: "stock.csv",
+          file_data: "data:text/csv;base64," + base64(0),
+        },
+        { type: "input_text", text: "File lease.pdf:" },
+        {
+          type: "input_file",
+          filename: "lease.pdf",
+          file_data: "data:application/pdf;base64," + base64(1),
+        },
+        { type: "input_text", text: "File shelf.png:" },
+        {
+          type: "input_image",
+          image_url: "data:image/png;base64," + base64(2),
+          detail: "high",
+        },
+        { type: "input_text", text: question },
+      ],
+    },
+  ]);
+  assert.equal(calls[0].body.tools, undefined);
+  // Nothing about a request without files changes.
+  await askModel("openai", openaiKey, { ...ask, files: [] }, send);
+  assert.equal(calls[1].body.input, question);
+});
+
+test("Claude: files are sent first, for an hour, and opened with programs", async () => {
+  const { send, calls } = fake(({ body }) =>
+    body instanceof FormData
+      ? Response.json({ id: "file_" + (body.get("file") as File).name })
+      : stream("end_turn", [{ type: "text", text: "391" }]),
+  );
+  const reply = await askModel("anthropic", claudeKey, { ...ask, files }, send);
+  assert.ok(reply.ok);
+  assert.equal(calls.length, 4);
+  const [sent, asked] = [calls.slice(0, 3), calls[3]];
+  for (const [i, { url, headers, body, init }] of sent.entries()) {
+    assert.equal(url, "https://api.anthropic.com/v1/files");
+    assert.equal(headers.get("authorization"), "Bearer " + claudeKey);
+    assert.equal(headers.get("x-api-key"), null);
+    assert.equal(init.redirect, "error");
+    assert.equal(body.get("expires_in_seconds"), "3600");
+    const file: File = body.get("file");
+    assert.equal(file.name, files[i].name);
+    assert.deepEqual(Buffer.from(await file.arrayBuffer()), files[i].data);
+  }
+  assert.deepEqual(
+    sent.map(({ body }) => body.get("file").type),
+    ["text/csv", "application/pdf", "image/png"],
+  );
+  const source = (name: string) => ({ type: "file", file_id: "file_" + name });
+  const upload = (name: string) => [
+    { type: "text", text: `File ${name}:` },
+    { type: "container_upload", file_id: "file_" + name },
+  ];
+  assert.deepEqual(asked.body.messages[0].content, [
+    ...upload("stock.csv"),
+    ...upload("lease.pdf"),
+    { type: "document", source: source("lease.pdf") },
+    ...upload("shelf.png"),
+    { type: "image", source: source("shelf.png") },
+    { type: "text", text: question },
+  ]);
+  // Without this tool, Claude couldn't open a spreadsheet.
+  assert.equal(asked.body.tools[0].name, "code_execution");
+
+  // Stopped while the files are on their way: nothing to pay yet.
+  const stop = new AbortController();
+  const slow = fake(({ init }) => {
+    setTimeout(() => stop.abort(), 20);
+    return new Promise<Response>((_, reject) =>
+      init.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
+    );
+  });
+  const early = await askModel(
+    "anthropic",
+    claudeKey,
+    { ...ask, files, signal: stop.signal },
+    slow.send,
+  );
+  assert.ok(!early.ok);
+  assert.equal(early.costUsd, 0);
+  assert.equal(early.error, "Stopped before an answer arrived.");
+});
+
+test("a refused request with files says that a file may be the reason", async () => {
+  const refuse = () =>
+    Response.json(
+      { type: "error", error: { type: "invalid_request_error", message: "x" } },
+      { status: 400 },
+    );
+  for (const [provider, key] of [
+    ["openai", openaiKey],
+    ["anthropic", claudeKey],
+  ] as const) {
+    const said = async (files?: Ask["files"]) => {
+      const { send } = fake(refuse);
+      const reply = await askModel(provider, key, { ...ask, files }, send);
+      return reply.ok ? "" : reply.error;
+    };
+    const plain = await said();
+    assert.doesNotMatch(plain, /file/);
+    assert.equal(
+      await said(files),
+      plain + " A file may be damaged or locked with a password.",
+    );
+  }
+});
+
 test("errors become fixed sentences that never repeat the key or question", async () => {
   // Each provider message carries the key and question, as a real one could.
   const echo = `${claudeKey} ${openaiKey} ${question}`;

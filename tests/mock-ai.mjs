@@ -18,23 +18,43 @@ const tested = (text) => text.includes('"Answer:"');
 const graded = (text) => text.includes("<rubric>");
 const attempted = (text) => text.includes("the finished work itself");
 
+// With files, a question comes in parts: "File a.csv:" before each file, and
+// the text last. Anthropic gets the files before the question.
+const sent = new Map();
+function open(input) {
+  if (typeof input === "string") return { text: input, files: {} };
+  const parts = input[0].content ?? input;
+  const files = {};
+  let name;
+  for (const { type, text, file_id, file_data, image_url } of parts) {
+    name = /^File (.*):$/.exec(text)?.[1] ?? name;
+    const data = (file_data ?? image_url)?.split(",")[1];
+    if (data) files[name] = Buffer.from(data, "base64").toString();
+    if (type === "container_upload") files[name] = sent.get(file_id);
+  }
+  return { text: parts.at(-1).text, files };
+}
+
 const said = (question, name) =>
   new RegExp(`\\[${name}: ([^\\]]*)\\]`).exec(question)?.[1];
 const pause = (question) => 1000 * Number(said(question, "wait") ?? 1);
-// Grades by the words in quotes: `Says "$20"` is met if the answer has them.
-const grade = (text) => {
+// Grades by the words in quotes: `Says "$20"` is met if the answer or one of
+// its files has them.
+const grade = (text, files) => {
+  const own = between(text, "answer_files").split("\n");
+  const answer = [between(text, "answer"), ...own.map((n) => files[n])].join();
   const lines = between(text, "rubric")
     .split("\n")
     .map((row, i) => {
       const words = /"([^"]+)"/.exec(row)?.[1];
-      const met = between(text, "answer").includes(words);
+      const met = answer.includes(words);
       const reason = `It ${met ? "says" : "doesn’t say"} ${words}.`;
       return { line: i + 1, reason, met };
     });
   return JSON.stringify({ lines });
 };
-const reply = (question, name) => {
-  if (graded(question)) return grade(question);
+const reply = (question, name, files) => {
+  if (graded(question)) return grade(question, files);
   // A group of rows comes as JSON after the instructions, and goes back so.
   const group = /^\{"template":.*/m.exec(question);
   if (group) {
@@ -50,11 +70,12 @@ const reply = (question, name) => {
   );
 };
 const tokens = (question) => (tested(question) ? 10_000 : 300);
-const paid = (model, question) =>
+const paid = (model, question, files) =>
   appendFileSync(
     process.env.MOCK_AI_LOG,
     JSON.stringify({
       model,
+      files: Object.keys(files),
       question: graded(question)
         ? between(question, "task")
         : question
@@ -117,26 +138,26 @@ async function openai(path, method, body, signal) {
   }
   if (path.endsWith("/cancel")) return response("cancelled", "cancelled");
   const name = names[body.model];
-  paid(name, body.input);
+  const { text: asked, files } = open(body.input);
+  paid(name, asked, files);
   const id = "resp_" + ++made;
-  const text =
-    said(body.input, name) === "fail" ? null : reply(body.input, name);
+  const text = said(asked, name) === "fail" ? null : reply(asked, name, files);
   if (!body.background) {
     await new Promise((done, stopped) => {
-      setTimeout(done, pause(body.input));
+      setTimeout(done, pause(asked));
       signal?.addEventListener("abort", () => stopped(signal.reason));
     });
-    return response(id, "completed", text, null, tokens(body.input));
+    return response(id, "completed", text, null, tokens(asked));
   }
-  const code = body.tools && said(body.input, "ran");
-  running.set(id, { id, text, code, ready: Date.now() + pause(body.input) });
+  const code = body.tools && said(asked, "ran");
+  running.set(id, { id, text, code, ready: Date.now() + pause(asked) });
   return response(id, "queued");
 }
 function anthropic(body, signal) {
-  const text = body.messages[0].content;
+  const { text, files } = open(body.messages[0].content);
   const name = names[body.model];
   const judge = text.includes("<correct_answer>");
-  if (!judge) paid(name, text);
+  if (!judge) paid(name, text, files);
   const events = [
     {
       type: "message_start",
@@ -161,7 +182,7 @@ function anthropic(body, signal) {
       index: 0,
       delta: {
         type: "text_delta",
-        text: judge ? compare(text) : reply(text, name),
+        text: judge ? compare(text) : reply(text, name, files),
       },
     },
     { type: "content_block_stop", index: 0 },
@@ -193,7 +214,14 @@ function anthropic(body, signal) {
   });
 }
 globalThis.fetch = async (input, init = {}) => {
-  const { host, pathname } = new URL(String(input));
+  const { host, pathname, protocol } = new URL(String(input));
+  // Anthropic's SDK asks for an empty one, to see how forms are sent.
+  if (protocol === "data:") return new Response("");
+  if (host === "api.anthropic.com" && pathname === "/v1/files") {
+    const id = "file_" + sent.size;
+    sent.set(id, await init.body.get("file").text());
+    return Response.json({ id });
+  }
   const body = init.body ? JSON.parse(init.body) : null;
   if (host === "api.openai.com")
     return openai(pathname, init.method.toUpperCase(), body, init.signal);

@@ -13,11 +13,17 @@ export function fake(reply: (call: Call) => Response | Promise<Response>) {
     input: string | URL | Request,
     init: RequestInit = {},
   ) => {
+    // Anthropic's SDK asks for an empty one, to see how forms are sent.
+    if (String(input).startsWith("data:")) return new Response("");
     const call = {
       url: String(input),
       init,
       headers: new Headers(init.headers),
-      body: JSON.parse(String(init.body ?? "null")),
+      // A file goes out as a form, everything else as JSON.
+      body:
+        init.body instanceof FormData
+          ? init.body
+          : JSON.parse(String(init.body ?? "null")),
     };
     calls.push(call);
     return reply(call);

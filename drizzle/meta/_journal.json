@@ -57,6 +57,13 @@
       "when": 1798371795130,
       "tag": "0007_tasks",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798385242558,
+      "tag": "0008_task_files",
+      "breakpoints": true
     }
   ]
 }

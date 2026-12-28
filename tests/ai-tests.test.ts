@@ -608,10 +608,10 @@ test("the list, the page and the progress check agree", async () => {
 
 test("a huge or odd reply is kept by its end, where the answer is", async () => {
   const id = await add();
-  const text = "\0" + "work ".repeat(10_000) + "\nAnswer: 391";
+  const text = "\0" + "work ".repeat(30_000) + "\nAnswer: 391";
   await drain(models({ sol: good(text) }).ask);
   const [first] = (await view(id)).tries;
-  assert.equal(first.reply!.length, 20_000);
+  assert.equal(first.reply!.length, 100_000);
   assert.ok(first.reply!.endsWith("Answer: 391"));
   assert.equal(first.verdict, "solved");
 });

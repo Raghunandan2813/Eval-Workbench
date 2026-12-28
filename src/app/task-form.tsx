@@ -1,10 +1,26 @@
 "use client";
-import { useActionState, useEffect, useRef, useState } from "react";
-import { ClipboardCheck } from "lucide-react";
-import { saveTask } from "./ai-test-actions";
+import {
+  useActionState,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+} from "react";
+import { unstable_rethrow } from "next/navigation";
+import { ClipboardCheck, Paperclip, X } from "lucide-react";
+import { saveTask, type Saved } from "./ai-test-actions";
 import { keepFields } from "./connections";
 import { WorkspaceLink as Link } from "./navigation";
 import type { Outcome } from "@/lib/ai-test";
+import {
+  accepted,
+  FILE_KINDS,
+  filesProblem,
+  fileSize,
+  MAX_FILES,
+  type FileInfo,
+} from "@/lib/files";
+import { FILE_LIMIT } from "@/lib/limits";
 import {
   MAX_PROMPT,
   readRubric,
@@ -54,30 +70,42 @@ If you agree, I'll send the order on Friday.`,
 };
 const count = (n: number, one: string) =>
   `${n.toLocaleString("en-US")} ${n === 1 ? one : one + "s"}`;
+// A lost connection keeps the form as it is, instead of showing an error page.
+async function send(last: Saved, form: FormData): Promise<Saved> {
+  try {
+    return await saveTask(last, form);
+  } catch (error) {
+    unstable_rethrow(error);
+    const problem =
+      "Could not send this. Check your connection, then try again. If you changed a file after adding it, add it again.";
+    return { ...last, problem };
+  }
+}
 
 export function TaskForm({
   submission,
   saved,
   member,
-  grader,
+  price,
   state,
 }: {
   submission: string;
   // The task as it is saved. Left out for a new one.
-  saved?: TaskText & { id: string; changedAt: string };
+  saved?: TaskText & { id: string; changedAt: string; files: FileInfo[] };
   // Read-only accounts see the text, but can't change it.
   member: boolean;
-  // Whether the account has a key for a model that grades.
-  grader: boolean;
+  // About what a check costs. Left out without a key for a model that grades.
+  price?: string;
   // What the gradings of the saved text add up to.
   state?: Outcome["state"];
 }) {
   // Kept while the form is open, so a double click can't save two tasks.
   const [nonce] = useState(submission);
-  const [{ problem }, action, busy] = useActionState(saveTask, {
+  const [result, action, busy] = useActionState(send, {
     problem: null,
     seen: saved?.changedAt ?? "",
   });
+  const { problem } = result;
   const start = saved ?? empty;
   const [typed, setTyped] = useState<TaskText>(start);
   const form = useRef<HTMLFormElement>(null);
@@ -93,20 +121,62 @@ export function TaskForm({
     read,
     names.map((name) => start[name]),
   );
+  // Files change like the text: only once it is saved. An added file replaces
+  // one of the same kind and name.
+  const [added, setAdded] = useState<(FileInfo & { file: File })[]>([]);
+  const [removed, setRemoved] = useState<string[]>([]);
+  const [refused, setRefused] = useState("");
+  const withFiles = (more: typeof added) => [
+    ...(saved?.files ?? []).filter(
+      (f) =>
+        !removed.includes(f.name) &&
+        !more.some((a) => a.name === f.name && a.golden === f.golden),
+    ),
+    ...more,
+  ];
+  const files = withFiles(added);
+  const add = (e: ChangeEvent<HTMLInputElement>, golden: boolean) => {
+    const more = [...e.target.files!].map((file) => {
+      const name = file.name.normalize();
+      return { name, golden, size: file.size, tokens: 0, file };
+    });
+    // So the same file can be chosen again.
+    e.target.value = "";
+    const others = added.filter(
+      (a) => a.golden !== golden || !more.some((m) => m.name === a.name),
+    );
+    const wrong = filesProblem(withFiles([...others, ...more]));
+    setRefused(wrong);
+    if (!wrong) setAdded([...others, ...more]);
+  };
+  const remove = (name: string) => {
+    setRefused("");
+    setAdded(added.filter((a) => a.name !== name));
+    if (saved?.files.some((f) => f.name === name))
+      setRemoved([...removed, name]);
+  };
+  useEffect(() => {
+    if (result.problem !== "") return;
+    setAdded([]);
+    setRemoved([]);
+  }, [result]);
   const fill = () => {
     for (const name of names) box(name).value = example[name];
     read();
   };
   // Ask before a link, Back or a closed tab drops a text that took long to
   // write. The browser itself asks when the tab is closed.
-  const unsaved = member && names.some((name) => typed[name] !== start[name]);
+  const unsaved =
+    member &&
+    (added.length + removed.length > 0 ||
+      names.some((name) => typed[name] !== start[name]));
   useEffect(() => {
     if (!unsaved) return;
     const stay = (e: Event & { navigationType?: string }) => {
       const leaves = {
         beforeunload: true,
         click: (e.target as Element).closest?.(
-          'a[href]:not([target], [href^="#"])',
+          'a[href]:not([target], [download], [href^="#"])',
         ),
         navigate: e.navigationType === "traverse" && e.cancelable,
       }[e.type];
@@ -138,18 +208,83 @@ export function TaskForm({
   const area = (name: keyof typeof taskLimits, rows: number, hint: string) => (
     <textarea
       name={name}
-      required
+      // A golden file can be the whole answer. The server asks for one of them.
+      required={name !== "golden"}
       rows={rows}
       maxLength={taskLimits[name]}
       defaultValue={start[name]}
       placeholder={hint}
     />
   );
+  const fileList = (golden: boolean, about: string) => (
+    <div className="task-files">
+      <b>{golden ? "Golden" : "Input"} files (optional)</b>
+      <ul>
+        {files
+          .filter((f) => f.golden === golden)
+          .map((f) => (
+            <li key={f.name}>
+              {"file" in f ? (
+                <span>{f.name}</span>
+              ) : (
+                <a
+                  download
+                  href={`/api/tasks/${saved!.id}/file?name=${encodeURIComponent(f.name)}`}
+                >
+                  {f.name}
+                </a>
+              )}
+              <small>
+                {fileSize(f.size)}
+                {"file" in f && ", not saved yet"}
+              </small>
+              {member && (
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label={"Remove " + f.name}
+                  disabled={busy}
+                  onClick={() => remove(f.name)}
+                >
+                  <X aria-hidden />
+                </button>
+              )}
+            </li>
+          ))}
+      </ul>
+      {member && (
+        <button
+          type="button"
+          className="secondary"
+          disabled={busy}
+          onClick={(e) =>
+            (e.currentTarget.nextElementSibling as HTMLInputElement).click()
+          }
+        >
+          <Paperclip aria-hidden />
+          Add {golden ? "golden" : "input"} files
+        </button>
+      )}
+      <input
+        type="file"
+        hidden
+        multiple
+        accept={accepted}
+        onChange={(e) => add(e, golden)}
+      />
+      <p>{about}</p>
+    </div>
+  );
   return (
     <form
       ref={form}
       action={action}
-      onSubmit={keepFields(action)}
+      onSubmit={keepFields((data) => {
+        for (const { name, golden, file } of added)
+          data.append(golden ? "golden-file" : "input-file", file, name);
+        for (const name of removed) data.append("removed-file", name);
+        action(data);
+      })}
       onInput={read}
       className="panel form ai-form"
     >
@@ -201,6 +336,10 @@ export function TaskForm({
             the answer depends on.
           </p>
         </div>
+        {fileList(
+          false,
+          `What a colleague would need for the task. AI gets these files too. ${FILE_KINDS}, up to ${MAX_FILES} files and ${FILE_LIMIT} with the golden ones.`,
+        )}
         <div>
           <label>
             Golden answer
@@ -210,6 +349,10 @@ export function TaskForm({
             The answer you would call perfect. This is what gets graded.
           </p>
         </div>
+        {fileList(
+          true,
+          "What belongs to your answer, such as a finished spreadsheet. AI that does the task never gets these. It can only answer with text, so let the rubric ask for what’s in a file, not for the file.",
+        )}
         <div>
           <label>
             Rubric
@@ -234,13 +377,15 @@ export function TaskForm({
                 )} to reach, ${count(mistakes, "mistake")} to avoid.`}
           </p>
         </div>
-        {problem && !busy && <strong role="alert">{problem}</strong>}
+        {(refused || problem) && !busy && (
+          <strong role="alert">{refused || problem}</strong>
+        )}
         {member && (
           <div className="ai-buttons">
             <button formNoValidate className="secondary" disabled={busy}>
               {busy ? "Saving…" : "Save"}
             </button>
-            {grader ? (
+            {price ? (
               <button
                 name="check"
                 value="1"
@@ -260,6 +405,12 @@ export function TaskForm({
             )}
             {problem === "" && !busy && !unsaved && (
               <span role="status">Saved</span>
+            )}
+            {price && (
+              <small>
+                A check costs about {price}
+                {added.length > 0 && ", and more with the new files"}
+              </small>
             )}
           </div>
         )}

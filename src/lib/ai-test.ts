@@ -42,14 +42,17 @@ export const codeFee: Record<AiProvider, number> = {
   openai: 0.03,
   anthropic: 0,
 };
-// A typical try at high effort, in dollars and minutes, from Artificial
-// Analysis's averages on 24 Dec 2026. A hard question can take more.
-export const typicalTry: Record<AiProvider, { usd: number; minutes: number }> =
-  { openai: { usd: 0.24, minutes: 6 }, anthropic: { usd: 0.9, minutes: 6 } };
+// A typical try at high effort, in dollars. The first real ones by GPT-6.2 Sol
+// cost $0.02 to $0.10. Claude's is a guess: in Artificial Analysis's averages
+// on 24 Dec 2026, a task costs about four times as much with it.
+export const typicalTry: Record<AiProvider, number> = {
+  openai: 0.05,
+  anthropic: 0.2,
+};
 export const MAX_QUESTION = 20_000;
 export const MAX_TRIES = 10;
 // The end of a long reply is kept, because the answer comes last.
-export const MAX_REPLY = 20_000;
+export const MAX_REPLY = 100_000;
 // A question's address, as submission.ts makes it.
 export const isTestId = (id: string) => /^q-[0-9a-f-]{36}$/.test(id);
 
@@ -64,7 +67,8 @@ Work on this for as long as you need. ${
 } Then finish with one line that starts with "Answer:" and has only your final answer after it. If the answer is a number, write it in digits, or as a fraction such as a/b. If you can't work out a final answer, write "Answer: ${NO_ANSWER}".`;
 
 // What one try costs at most, set aside before it starts: every output token
-// it may use, at most one input token per byte, and a cent for the check.
+// it may use, at most one input token per byte, those of a task's files, and a
+// cent for the check.
 // After each program a model reads all its work so far again, at the low
 // price for text it has seen. With code this is a high estimate, not a
 // promise: Anthropic's token limit is for each step, so Claude gets half as
@@ -73,8 +77,10 @@ export function worstCaseUsd(
   provider: AiProvider,
   question: string,
   runCode: boolean,
+  fileTokens = 0,
 ) {
-  const asked = new TextEncoder().encode(askText(question, runCode)).length;
+  const text = new TextEncoder().encode(askText(question, runCode));
+  const asked = text.length + fileTokens;
   const { maxTokens, codeRuns } = tryLimits;
   const output =
     runCode && provider === "anthropic" ? maxTokens * 1.5 : maxTokens;

@@ -19,6 +19,7 @@ import { providerLabel } from "../eval";
 import {
   attemptRequest,
   gradeRequest,
+  inputFiles,
   isLost,
   readGrades,
   readRubric,
@@ -27,7 +28,7 @@ import {
 import { advance, savedProviders } from "./ai-tests";
 import { personalKey } from "./provider-keys";
 import { codeOf } from "./scheduler";
-import { aiTries, providerKeys } from "./schema";
+import { aiFiles, aiTries, providerKeys } from "./schema";
 import {
   limitProblem,
   micros,
@@ -36,6 +37,7 @@ import {
   spendKey,
 } from "./spend";
 import { rows, type Database } from "./store";
+import type { StoredFile } from "./tasks";
 
 // Tries at once in one worker, and for one account. They only wait for the
 // provider, so they take none of the evaluation runs' slots.
@@ -63,6 +65,7 @@ type Job = {
   runCode: boolean;
   // Only of a task.
   rubric: string | null;
+  files: StoredFile[];
   spend: { key: string; reserved: number };
 };
 type Result = {
@@ -89,18 +92,23 @@ const request = ({ provider, ...job }: Omit<Job, "spend">) =>
         mostUsd: worstCaseUsd(provider, job.question, job.runCode),
       }
     : job.attempt
-      ? attemptRequest(provider, { prompt: job.question, rubric: job.rubric })
+      ? attemptRequest(provider, {
+          prompt: job.question,
+          rubric: job.rubric,
+          files: job.files,
+        })
       : gradeRequest(aiModels[provider], {
           prompt: job.question,
           golden: job.answer,
           rubric: job.rubric,
+          files: job.files,
         });
 
 // Take the oldest try in line and set its money aside in one transaction, so
 // no try runs without a reservation. "over" is a try the limit has refused.
 export async function claimTry(conn: Database): Promise<Job | "over" | null> {
   return conn.transaction(async (tx) => {
-    const [job] = await rows<Omit<Job, "spend">>(
+    const [found] = await rows<Omit<Job, "spend" | "files">>(
       tx,
       sql`with next as (
         select t.id, coalesce(q.question, k.prompt) as question,
@@ -120,7 +128,13 @@ export async function claimTry(conn: Database): Promise<Job | "over" | null> {
         t.task_id as "taskId", t.attempt, t.provider, next.question,
         next.answer, next.run_code as "runCode", next.rubric`,
     );
-    if (!job) return null;
+    if (!found) return null;
+    const files = await tx
+      .select()
+      .from(aiFiles)
+      .where(eq(aiFiles.taskId, found.taskId ?? ""))
+      .orderBy(aiFiles.name);
+    const job = { ...found, files };
     const spend = {
       key: spendKey(job.owner),
       reserved: micros(request(job).mostUsd),
@@ -160,7 +174,12 @@ async function gradeAttempt(
 ) {
   const [by = job.provider] = await savedProviders(conn, job.owner);
   const key = await savedKey(conn, job.owner, by);
-  const text = { prompt: job.question, golden: answer, rubric: job.rubric! };
+  const text = {
+    prompt: job.question,
+    golden: answer,
+    rubric: job.rubric!,
+    files: inputFiles(job.files),
+  };
   return key
     ? ask(by, key, { ...gradeRequest(aiModels[by], text).ask, signal })
     : { ok: false as const, error: "No API key is saved.", costUsd: 0 };

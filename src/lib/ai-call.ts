@@ -2,7 +2,7 @@
 // person's own key. Errors become fixed sentences: provider messages can
 // echo the question or part of the key, so they never reach a page or log.
 import { setTimeout as wait } from "node:timers/promises";
-import Anthropic from "@anthropic-ai/sdk";
+import Anthropic, { toFile } from "@anthropic-ai/sdk";
 import OpenAI from "openai";
 import {
   costUsd,
@@ -13,6 +13,7 @@ import {
 } from "./ai-models";
 import { aiModels, codeFee } from "./ai-test";
 import { providerLabel } from "./eval";
+import { extension, fileType, isPicture } from "./files";
 
 export type Ask = {
   question: string;
@@ -26,6 +27,8 @@ export type Ask = {
   // How many programs it may run, on the company's own computers, which have
   // no internet access. Left out: none.
   codeRuns?: number;
+  // Files it can read. Its programs can open them too.
+  files?: { name: string; data: Buffer }[];
   // The JSON its answer must be. Left out: any text.
   schema?: Record<string, unknown>;
   signal?: AbortSignal;
@@ -108,7 +111,8 @@ export async function askModel(
       headers.set("authorization", `Bearer ${apiKey}`);
       for (const name of ["x-api-key", "openai-organization", "openai-project"])
         headers.delete(name);
-      sent = true;
+      // Not a file on its way to Anthropic, which is free.
+      sent ||= /\/(messages|responses)$/.test(String(url));
       return send(url, { ...init, headers, redirect: "error" });
     }) as typeof fetch,
   };
@@ -145,7 +149,13 @@ export async function askModel(
   } catch (error) {
     return {
       ok: false,
-      ...failure(providerLabel[provider], model.name, error, deadline.aborted),
+      ...failure(
+        providerLabel[provider],
+        model.name,
+        error,
+        deadline.aborted,
+        !!ask.files?.length,
+      ),
       costUsd: started || (sent && signal.aborted) ? null : 0,
       ms: Date.now() - start,
     };
@@ -161,8 +171,33 @@ async function claude(
   signal: AbortSignal,
   onStart: () => void,
 ): Promise<Answer> {
+  // Its programs can open every file. PDFs and pictures it also sees as they
+  // are. Anthropic deletes them an hour later.
+  const files = await Promise.all(
+    (ask.files ?? []).map(async ({ name, data }) => {
+      const file = await toFile(data, name, { type: fileType(name) });
+      const { id: file_id } = await client.files.upload(
+        { file, expires_in_seconds: 3600 },
+        { signal },
+      );
+      const source = { type: "file", file_id } as const;
+      const blocks: Anthropic.ContentBlockParam[] = [
+        { type: "text", text: `File ${name}:` },
+        { type: "container_upload", file_id },
+      ];
+      if (isPicture(name)) blocks.push({ type: "image", source });
+      if (extension(name) === "pdf") blocks.push({ type: "document", source });
+      return blocks;
+    }),
+  );
+  const codeRuns = ask.codeRuns || (files.length ? 10 : 0);
   const messages: Anthropic.MessageParam[] = [
-    { role: "user", content: ask.question },
+    {
+      role: "user",
+      content: files.length
+        ? [...files.flat(), { type: "text", text: ask.question }]
+        : ask.question,
+    },
   ];
   const content: Anthropic.ContentBlock[] = [];
   const usage = { input: 0, cached: 0, cacheWrite: 0, output: 0 };
@@ -170,7 +205,7 @@ async function claude(
   let stop: Anthropic.StopReason | null = null;
   // Anthropic pauses a reply after 10 programs. Sent back unchanged, it goes
   // on, so this is also the only way to limit them.
-  for (let left = Math.max(10, ask.codeRuns ?? 0); left > 0; left -= 10) {
+  for (let left = Math.max(10, codeRuns); left > 0; left -= 10) {
     const m = await client.messages
       .stream(
         {
@@ -184,7 +219,7 @@ async function claude(
             }),
           },
           messages,
-          ...(ask.codeRuns && {
+          ...(codeRuns && {
             tools: [
               { type: "code_execution_20260521", name: "code_execution" },
             ],
@@ -256,10 +291,29 @@ async function gpt(
   // Without this, a reply lists the programs but not what they printed.
   const shown: OpenAI.Responses.ResponseRetrieveParamsNonStreaming =
     ask.codeRuns ? { include: ["code_interpreter_call.outputs"] } : {};
+  // OpenAI also puts these files on the computer that runs its programs.
+  const files = (ask.files ?? []).flatMap(
+    ({ name, data }): OpenAI.Responses.ResponseInputContent[] => {
+      const url = `data:${fileType(name)};base64,${data.toString("base64")}`;
+      return [
+        { type: "input_text", text: `File ${name}:` },
+        isPicture(name)
+          ? { type: "input_image", image_url: url, detail: "high" }
+          : { type: "input_file", filename: name, file_data: url },
+      ];
+    },
+  );
   let r = await client.responses.create(
     {
       model,
-      input: ask.question,
+      input: files.length
+        ? [
+            {
+              role: "user",
+              content: [...files, { type: "input_text", text: ask.question }],
+            },
+          ]
+        : ask.question,
       reasoning: { effort: ask.effort },
       max_output_tokens: ask.maxTokens,
       background: ask.timeoutMs > 240_000,
@@ -355,6 +409,7 @@ function failure(
   model: string,
   error: unknown,
   timedOut: boolean,
+  files: boolean,
 ) {
   type Next = Extract<Reply, { ok: false }>["next"];
   const say = (text: string, next: Next = "stop") => ({ error: text, next });
@@ -426,10 +481,12 @@ function failure(
       "retry",
     );
   // Anthropic answers a request it won't bill with 400, such as when no
-  // credit is left. WorkBench's own requests are fixed and valid.
+  // credit is left. WorkBench's own requests are fixed and valid, but a file
+  // may not be.
+  const file = files ? " A file may be damaged or locked with a password." : "";
   return error instanceof Anthropic.APIError && status === 400
     ? say(
-        `${name} refused the request ${http}. Check your credit balance and spend limits.`,
+        `${name} refused the request ${http}. Check your credit balance and spend limits.${file}`,
       )
-    : say(`${name} refused the request ${http}.`, "skip");
+    : say(`${name} refused the request ${http}.${file}`, "skip");
 }

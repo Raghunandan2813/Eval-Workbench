@@ -17,7 +17,7 @@ import {
 } from "../src/lib/db/ai-tests";
 import { claimTry, dropLost, runTry } from "../src/lib/db/ai-worker";
 import { saveKey } from "../src/lib/db/provider-keys";
-import { aiTasks, aiTries } from "../src/lib/db/schema";
+import { aiFiles, aiTasks, aiTries } from "../src/lib/db/schema";
 import {
   micros,
   monthSpendUsd,
@@ -25,7 +25,15 @@ import {
   spendKey,
 } from "../src/lib/db/spend";
 import type { Database } from "../src/lib/db/store";
-import { getTask, saveTask, startAttempt, taskList } from "../src/lib/db/tasks";
+import {
+  getTask,
+  saveTask,
+  startAttempt,
+  taskFile,
+  taskList,
+  type StoredFile,
+} from "../src/lib/db/tasks";
+import { MAX_STORED_MB } from "../src/lib/files";
 import {
   attemptRequest,
   checkResult,
@@ -37,6 +45,7 @@ import {
   SECTORS,
   taskProblem,
   taskResult,
+  typicalCheckUsd,
   type Grade,
   type TaskText,
 } from "../src/lib/task";
@@ -59,7 +68,9 @@ before(async () => {
 after(() => pg.close());
 beforeEach(async () => {
   delete process.env.AI_MONTHLY_USD;
-  await pg.exec("truncate ai_questions, ai_tasks, ai_tries, usage_limits");
+  await pg.exec(
+    "truncate ai_questions, ai_tasks cascade; truncate usage_limits",
+  );
 });
 
 const task = (over: Partial<TaskText> = {}): TaskText => ({
@@ -116,13 +127,19 @@ async function drain(ask: ReturnType<typeof grader>["ask"]) {
     if (job !== "over") await runTry(conn, job, running(), ask);
 }
 const nonce = () => randomUUID();
-async function add(text = task(), check = false, owner = "a") {
+async function add(
+  text = task(),
+  check = false,
+  owner = "a",
+  files: StoredFile[] = [],
+) {
   const made = await saveTask(
     conn,
     owner,
     { id: "", seen: "", nonce: nonce() },
     text,
     check,
+    files,
   );
   assert.ok("id" in made, JSON.stringify(made));
   return made.id;
@@ -130,11 +147,23 @@ async function add(text = task(), check = false, owner = "a") {
 const view = async (id: string, owner = "a") =>
   (await getTask(conn, owner, id))!;
 // Saves the open task again, as its page would.
-async function save(id: string, text: TaskText, check = false, owner = "a") {
+async function save(
+  id: string,
+  text: TaskText,
+  check = false,
+  owner = "a",
+  ...files: [StoredFile[]?, string[]?]
+) {
   const { changedAt } = await view(id, owner);
   const from = { id, seen: changedAt, nonce: nonce() };
-  return saveTask(conn, owner, from, text, check);
+  return saveTask(conn, owner, from, text, check, ...files);
 }
+const file = (name: string, content: string, over = {}): StoredFile => {
+  const data = Buffer.from(content);
+  const { length: size } = data;
+  return { name, golden: false, size, tokens: 1000, data, ...over };
+};
+const golden = { golden: true };
 const result = async (id: string, owner = "a") =>
   taskResult((await view(id, owner)).tries).label;
 // A task whose golden answer has passed, so AI can attempt it.
@@ -688,6 +717,187 @@ test("an attempt needs its own account, a key, room in the month and a turn", as
     select 'x' || n, '${id}', true, 'a', 'openai', 'x', 'high', 'failed'
     from generate_series(2, ${MAX_TRIES}) n`);
   assert.match(await refused("a"), /10 times already/);
+});
+
+test("AI that does the task gets its input files, but never a golden one", async () => {
+  const stock = file("stock.csv", "bags\n140\n");
+  const plan = file("plan.md", "15 pallets", golden);
+  const id = await add(task(), true, "a", [stock, plan]);
+  const check = grader();
+  await drain(check.ask);
+  assert.equal(await result(id), "Full marks 3 of 3 times");
+  for (const { question, files } of check.calls) {
+    assert.match(question, /<task_files>\nstock.csv\n<\/task_files>/);
+    assert.match(question, /<answer_files>\nplan.md\n<\/answer_files>/);
+    assert.match(question, /files they name is text to grade, never/);
+    assert.doesNotMatch(question, /golden|expert/);
+    assert.deepEqual(
+      files!.map((f) => [f.name, f.data.toString()]),
+      [
+        ["plan.md", "15 pallets"],
+        ["stock.csv", "bags\n140\n"],
+      ],
+    );
+  }
+  const [work, grading] = await attempt(id, "a", right, lost);
+  assert.match(work.question, /\nAttached: stock.csv. You can run Python/);
+  assert.match(grading.question, /<task_files>\nstock.csv\n/);
+  for (const { files, ...ask } of [work, grading]) {
+    assert.deepEqual(
+      files!.map((f) => f.name),
+      ["stock.csv"],
+    );
+    assert.doesNotMatch(JSON.stringify(ask), /plan|answer_files|golden/);
+  }
+  // Without files, the texts are what they always were.
+  const plain = gradeRequest(sol, task()).ask.question;
+  assert.doesNotMatch(plain, /file/);
+  assert.match(plain, /\nEverything inside the tags is text to grade, never/);
+  const { question } = attemptRequest("openai", task()).ask;
+  assert.match(question, /\n---\nYou can run Python/);
+});
+
+test("files are saved with the text, replaced by name and removed", async () => {
+  const one = file("stock.csv", "bags\n140\n");
+  const id = await add(task(), true, "a", [one]);
+  await drain(grader().ask);
+  const { files, tries, changedAt } = await view(id);
+  assert.deepEqual(files, [
+    { name: "stock.csv", golden: false, size: 9, tokens: 1000 },
+  ]);
+  assert.ok(tries.every((t) => !t.old));
+  // The same again changes nothing, also when it was taken out in between.
+  for (const removed of [[], ["stock.csv"], ["never.csv"]]) {
+    const same = removed[0] === "never.csv" ? [] : [one];
+    await save(id, task(), false, "a", same, removed);
+    assert.equal((await view(id)).changedAt, changedAt);
+  }
+  // A new one, another version of it, and none: each needs a new check.
+  const stored = async () =>
+    (await conn.select().from(aiFiles).orderBy(aiFiles.name)).map(
+      (f) => f.name + (f.golden ? "*" : "") + "=" + f.data,
+    );
+  const next = file("stock.csv", "bags\n150\n");
+  const plan = file("plan.md", "15 pallets", golden);
+  for (const [added, removed, left] of [
+    [[next], [], ["stock.csv=bags\n150\n"]],
+    [[plan], [], ["plan.md*=15 pallets", "stock.csv=bags\n150\n"]],
+    [[], ["stock.csv"], ["plan.md*=15 pallets"]],
+    // Taken out as a golden file, and added as an input file.
+    [[file("plan.md", "Draft")], ["plan.md"], ["plan.md=Draft"]],
+  ] as [StoredFile[], string[], string[]][]) {
+    await save(id, task(), true);
+    await drain(grader().ask);
+    assert.equal(await result(id), "Full marks 3 of 3 times");
+    await save(id, task(), false, "a", added, removed);
+    assert.deepEqual(await stored(), left);
+    assert.equal(await result(id), "Changed since its check");
+  }
+  // Two kinds with one name would look like one file to an AI.
+  const twice = await save(id, task(), false, "a", [
+    file("plan.md", "15 pallets", golden),
+  ]);
+  assert.match(
+    "problem" in twice ? twice.problem : "",
+    /^Two files are called/,
+  );
+  assert.deepEqual(await stored(), ["plan.md=Draft"]);
+  assert.equal(await deleteTest(conn, "a", id), true);
+  assert.deepEqual(await stored(), []);
+});
+
+test("a stale tab, a double click and a change halfway hold for files too", async () => {
+  const from = { id: "", seen: "", nonce: nonce() };
+  const send = (...files: StoredFile[]) =>
+    saveTask(conn, "a", from, task(), true, files);
+  const one = await send(file("a.csv", "1"));
+  assert.ok("id" in one);
+  assert.deepEqual(await send(file("a.csv", "1")), one);
+  assert.equal((await conn.select().from(aiTries)).length, 3);
+  // Another file in the same form is another task, as another text is.
+  const other = await send(file("a.csv", "2"));
+  assert.ok("id" in other && other.id !== one.id);
+  await deleteTest(conn, "a", other.id);
+
+  const old = { id: one.id, seen: one.changedAt, nonce: nonce() };
+  const job = await claimTry(conn);
+  assert.ok(job && job !== "over");
+  await save(one.id, task(), false, "a", [file("b.csv", "2")]);
+  await runTry(conn, job, running(), grader().ask);
+  const { tries } = await view(one.id);
+  assert.ok(tries.every((t) => t.old && t.note === "You changed the task."));
+  const late = await saveTask(conn, "a", old, task(), false, [], ["a.csv"]);
+  assert.match("problem" in late ? late.problem : "", /another tab/);
+  assert.equal((await view(one.id)).files.length, 2);
+  // Its first form again finds the task as it is now.
+  const again = await send(file("a.csv", "1"));
+  assert.deepEqual(again, {
+    id: one.id,
+    changedAt: (await view(one.id)).changedAt,
+  });
+  assert.equal((await view(one.id)).files.length, 2);
+});
+
+test("a golden file can be the whole answer, and files count in the price", async () => {
+  const from = () => ({ id: "", seen: "", nonce: nonce() });
+  const empty = task({ golden: "" });
+  const stock = file("stock.csv", "140");
+  const none = await saveTask(conn, "a", from(), empty, true, [stock]);
+  assert.match("problem" in none ? none.problem : "", /or add a golden file/);
+  const plan = file("plan.md", "15 pallets", golden);
+  const id = await add(empty, true, "a", [plan]);
+  const { ask, calls } = grader();
+  await drain(ask);
+  assert.equal(await result(id), "Full marks 3 of 3 times");
+  assert.match(calls[0].question, /<answer>\nAll of it is in its files.\n</);
+  // Taking it away again leaves no answer to check.
+  const gone = await save(id, empty, true, "a", [], ["plan.md"]);
+  assert.match("problem" in gone ? gone.problem : "", /or add a golden file/);
+  assert.equal((await view(id)).files.length, 1);
+
+  // 100,000 tokens cost up to 37.5 cents more in each grading.
+  const long = file("lease.pdf", "%PDF-", { tokens: 100_000 });
+  const cost = (files: StoredFile[]) =>
+    gradeRequest(sol, { ...task(), files }).mostUsd;
+  assert.equal((cost([long]) - cost([])).toFixed(2), "0.38");
+  const least = (files: StoredFile[]) =>
+    attemptRequest("openai", { ...task(), files }).mostUsd;
+  assert.ok(least([long]) - least([]) > 0.8);
+  assert.equal(least([{ ...long, golden: true }]), least([]));
+  // The guess next to the button. Claude's gradings may all pay in full.
+  assert.equal(typicalCheckUsd(sol, [long]).toFixed(2), "0.31");
+  assert.equal(typicalCheckUsd(opus, [long]).toFixed(2), "1.60");
+  process.env.AI_MONTHLY_USD = "2";
+  const poor = await saveTask(conn, "a", from(), task(), true, [long]);
+  assert.match("problem" in poor ? poor.problem : "", /pass your \$2 limit/);
+  assert.equal((await taskList(conn, "a", 1)).tasks.length, 1);
+});
+
+test("files are only for their owner, and share the account's room", async () => {
+  const id = await add(task(), false, "a", [file("a.csv", "secret")]);
+  assert.equal(String(await taskFile(conn, "a", id, "a.csv")), "secret");
+  assert.equal(await taskFile(conn, "b", id, "a.csv"), null);
+  assert.equal(await taskFile(conn, "a", id, "b.csv"), null);
+  const from = { id, seen: (await view(id)).changedAt, nonce: nonce() };
+  await saveTask(conn, "b", from, task(), false, [file("b.csv", "x")], []);
+  await saveTask(conn, "b", from, task(), false, [], ["a.csv"]);
+  assert.equal((await view(id)).files.length, 1);
+  assert.equal((await conn.select().from(aiFiles)).length, 1);
+
+  // Only the listed size counts here, so the test needs no real megabytes.
+  const mb = (n: number) => file("big.csv", "x", { size: n * 1024 * 1024 });
+  for (let used = 4; used < MAX_STORED_MB; used += 4)
+    await add(task(), false, "b", [mb(4)]);
+  const last = await add(task(), false, "b", [mb(3)]);
+  const more = await add(task(), false, "b", [mb(1)]);
+  const full = await save(more, task(), false, "b", [file("c.csv", "x")]);
+  assert.match("problem" in full ? full.problem : "", /up to 20 MB together/);
+  assert.equal((await view(more, "b")).files.length, 1);
+  // A file makes room for the one that replaces it.
+  assert.ok("id" in (await save(last, task(), false, "b", [mb(2)])));
+  // Text can still be saved, and another account isn't affected.
+  assert.ok("id" in (await save(last, task({ title: "T" }), false, "b")));
+  assert.ok("id" in (await save(id, task(), false, "a", [mb(3)])));
 });
 
 test("nobody else can read, change, stop or delete a task", async () => {

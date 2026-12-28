@@ -3,7 +3,9 @@ import type { EvaluationMode } from "../limits";
 import type { AiProvider } from "../ai-models";
 import type { TryStatus, TryVerdict } from "../ai-test";
 import {
+  customType,
   pgTable,
+  primaryKey,
   text,
   integer,
   jsonb,
@@ -255,6 +257,27 @@ export const aiTasks = pgTable(
       .notNull(),
   },
   (t) => [index("ai_task_history").on(t.owner, t.changedAt, t.id)],
+).enableRLS();
+// A task's files with their contents. lib/files.ts has the rules for them.
+const bytes = customType<{ data: Buffer; driverData: Uint8Array }>({
+  dataType: () => "bytea",
+  fromDriver: (value) => Buffer.from(value),
+});
+export const aiFiles = pgTable(
+  "ai_files",
+  {
+    taskId: text("task_id")
+      .notNull()
+      .references(() => aiTasks.id, { onDelete: "cascade" }),
+    name: text().notNull(),
+    // Part of the expert's own answer. A model that does the task never
+    // gets it.
+    golden: boolean().notNull(),
+    size: integer().notNull(),
+    tokens: integer().notNull(),
+    data: bytes().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.taskId, t.name] })],
 ).enableRLS();
 // One model's try at a question or a task, or one grading of a task's golden
 // answer. lib/ai-test.ts explains the statuses.
