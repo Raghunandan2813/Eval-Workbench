@@ -15,9 +15,11 @@ export type AiModel = {
   name: string;
   // Dollars per million tokens, from each company's price page on 26 Dec
   // 2026. Some charge more above 100,000 input tokens, but a prompt has at
-  // most 84,000 characters, and a group of rows 90,000 bytes. WorkBench asks
-  // for a cache only when a model runs code. Otherwise the cache prices only
-  // cover a company caching on its own.
+  // most 84,000 characters, and a group of rows 90,000 bytes. Only a task's
+  // files can be longer, up to 264,000 tokens, which GPT-6.2 Sol and Claude
+  // Opus 5.6 take at these prices. WorkBench asks for a cache only when a
+  // model runs code. Otherwise the cache prices only cover a company caching
+  // on its own.
   price: { input: number; cached: number; cacheWrite: number; output: number };
 };
 export const luna: AiModel = {

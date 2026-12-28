@@ -15,7 +15,9 @@ import {
 } from "@/lib/db/ai-tests";
 import { db } from "@/lib/db/store";
 import * as tasks from "@/lib/db/tasks";
-import { isTaskId, taskProblem } from "@/lib/task";
+import { contentProblem, readFile } from "@/lib/file-contents";
+import { filesProblem } from "@/lib/files";
+import { isTaskId } from "@/lib/task";
 
 const num = (n: number) => n.toLocaleString("en-US");
 const text = (form: FormData, name: string) => {
@@ -74,12 +76,20 @@ export async function saveTask(last: Saved, form: FormData): Promise<Saved> {
     golden: text(form, "golden"),
     rubric: text(form, "rubric"),
   };
-  const check = form.has("check");
-  const problem = taskProblem(task, check);
+  const files = (field: string) =>
+    form.getAll(field).filter((f) => f instanceof File);
+  const added = await Promise.all([
+    ...files("input-file").map((f) => readFile(f, false)),
+    ...files("golden-file").map((f) => readFile(f, true)),
+  ]);
+  const problem =
+    filesProblem(added) ||
+    added.map((f) => contentProblem(f.name, f.data)).find(Boolean);
   if (problem) return no(problem);
   const from = { id, seen: String(last.seen), nonce: nonce.data };
+  const removed = form.getAll("removed-file").map(String);
   const saved = await tasks
-    .saveTask(db, owner, from, task, check)
+    .saveTask(db, owner, from, task, form.has("check"), added, removed)
     .catch(() => null);
   if (!saved) return no("Could not save this. Try again.");
   if ("problem" in saved) return no(saved.problem);

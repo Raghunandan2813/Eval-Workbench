@@ -36,7 +36,7 @@ export default function Privacy() {
           <li>
             <b>What you add.</b> The datasets you upload, the prompts and
             settings you choose, the questions you test against AI, your tasks
-            with their answers and rubrics, and the results.
+            with their answers, rubrics and files, and the results.
           </li>
           <li>
             <b>Your API keys.</b> If you save your own Groq, Google Gemini,
@@ -95,11 +95,11 @@ export default function Privacy() {
             models, your prompt and the dataset inputs are sent to that company
             with your own key. When you use Test against AI, your question is
             sent to them with your own key. When the two answers aren’t numbers,
-            both answers are also sent to Anthropic to compare them. If you let
-            AI run code, it runs on their computers, and Anthropic can keep its
-            files for up to 30 days. When you check a task or let AI try it, its
-            text, your answer and your rubric are sent to them with your own
-            keys. They handle that data under their own terms.
+            both answers are also sent to Anthropic to compare them. When you
+            check a task or let AI try it, its text and files, your answer and
+            your rubric are sent to them with your own keys. When AI runs code,
+            it runs on their computers, and Anthropic can keep the files there
+            for up to 30 days. They handle that data under their own terms.
           </li>
         </ul>
 

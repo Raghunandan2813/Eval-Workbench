@@ -3571,9 +3571,41 @@ th small {
     animation: none;
   }
 }
-/* Tasks: each line of a rubric with its grade. */
+/* Tasks: the files, and each line of a rubric with its grade. */
 .task-problem {
   color: var(--bad);
+}
+.task-files {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.task-files b {
+  font-weight: 500;
+}
+.task-files ul {
+  width: 100%;
+}
+.task-files ul:empty {
+  display: none;
+}
+.task-files li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.task-files li > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.task-files li a {
+  color: var(--primary);
+}
+.task-files li small {
+  flex: none;
+  margin-left: auto;
 }
 .task-lines {
   display: grid;

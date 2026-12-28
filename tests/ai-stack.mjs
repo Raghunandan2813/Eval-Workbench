@@ -19,14 +19,15 @@ const shots = process.argv[2] || join(tmpdir(), "ai-stack-shots");
 mkdirSync(shots, { recursive: true });
 const paidLog = join(shots, "paid.log");
 writeFileSync(paidLog, "");
-const paid = (question) =>
+const calls = (question, what) =>
   readFileSync(paidLog, "utf8")
     .split("\n")
     .filter(Boolean)
     .map((line) => JSON.parse(line))
     .filter((call) => call.question === question)
-    .map((call) => call.model)
+    .map((call) => String(call[what]))
     .join(" ");
+const paid = (question) => calls(question, "model");
 const done = (what) => console.log("ok:", what);
 const keySecret = randomBytes(32).toString("base64");
 
@@ -542,22 +543,73 @@ async function journeys(browser, sql, auth) {
     }
     done("no tab overwrites newer text, and nobody else can open a task");
 
-    // GPT-6.2 Sol does this one right, so Claude tries it too.
+    // GPT-6.2 Sol does this one right, so Claude tries it too. The expert's
+    // own answer is only in a golden file.
     await saveKey(page, "Anthropic", keys.Anthropic);
     await page.goto(address + path);
     const easy = "Order! [sol: Order 15 pallets.] [opus: Order 14 pallets.]";
+    const choose = (button, name, text) =>
+      page
+        .getByRole("button", { name: button })
+        .locator("xpath=following-sibling::input")
+        .setInputFiles({ name, mimeType: "", buffer: Buffer.from(text) });
+    await choose("Add input files", "all.zip", "PK");
+    await page.getByText("Unpack a ZIP first").waitFor();
+    await choose("Add input files", "stock.csv", "bags\n120\n");
+    await choose("Add input files", "stock.csv", "bags\n140\n");
+    await choose("Add golden files", "plan für März.md", "Order 15 pallets.");
+    assert.equal(await page.getByText("not saved yet").count(), 2);
+    assert.equal(await page.getByText("Unpack a ZIP first").count(), 0);
     await box("prompt").fill(easy);
+    await box("golden").fill("");
+    await shot(page, "task-files");
+    // A lost connection loses neither the text nor the files.
+    await page.context().setOffline(true);
+    await check.click();
+    await page.getByText("Could not send this.").waitFor();
+    await page.context().setOffline(false);
+    assert.equal(await box("prompt").inputValue(), easy);
     await check.click();
     await shows(page, "Full marks 3 of 3 times");
+    assert.equal(await page.getByText("not saved yet").count(), 0);
     await button(page, "Let AI try it").click();
     await shows(page, "Stumped Claude Opus 5.6");
     await tries(page).nth(1).getByText("Full marks").waitFor();
     assert.equal(paid(easy), "sol sol sol sol sol opus sol");
+    assert.equal(
+      calls(easy, "files"),
+      [
+        ...Array(3).fill("plan für März.md,stock.csv"),
+        ...Array(4).fill("stock.csv"),
+      ].join(" "),
+      "AI that does the task never gets a golden file",
+    );
     await shot(page, "task-both");
     await page.goto(address + "/tasks");
     await page.getByText("Stumped Claude Opus 5.6").waitFor();
     await page.goto(address + path);
-    done("a task that the first model solves goes to the next one");
+    done("a task with files that the first model solves goes to the next one");
+
+    const link = page.getByRole("link", { name: "plan für März.md" });
+    const download = page.waitForEvent("download");
+    await link.click();
+    const file = await download;
+    assert.equal(file.suggestedFilename(), "plan für März.md");
+    assert.equal(readFileSync(await file.path(), "utf8"), "Order 15 pallets.");
+    const to = address + (await link.getAttribute("href"));
+    assert.equal((await stranger.request.get(to)).status(), 404);
+    assert.equal((await page.request.get(to + "x")).status(), 404);
+    assert.equal((await fetch(to)).status, 401);
+    // Saved again without it, there is no answer left to check.
+    await button(page, "Remove plan für März.md").click();
+    await check.click();
+    await page.getByText("or add a golden file").waitFor();
+    await box("golden").fill("Order 15 pallets.");
+    await save.click();
+    await saved.waitFor();
+    await shows(page, "Changed since its check");
+    assert.equal((await page.request.get(to)).status(), 404);
+    done("only the owner can download a file, and it goes when removed");
 
     await box("prompt").fill("Order soil. [wait: 600]");
     await check.click();
@@ -589,6 +641,7 @@ async function journeys(browser, sql, auth) {
     await page.getByText("Read-only").first().waitFor();
     assert.equal(await box("golden").isDisabled(), true);
     assert.equal(await page.locator("main button").count(), 0);
+    await page.getByRole("link", { name: "stock.csv" }).waitFor();
     account.workbench = undefined;
     await page.reload();
     await page.getByText("Delete this task").click();

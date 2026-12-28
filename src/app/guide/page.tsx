@@ -28,6 +28,7 @@ import {
   workflowYaml,
 } from "@/lib/ci";
 import { MAX_COLUMN_NAME, MAX_COLUMNS, MAX_FILE_COLUMNS } from "@/lib/columns";
+import { FILE_KINDS, MAX_FILES, MAX_PAGES } from "@/lib/files";
 import {
   CHATBOT_RPM,
   CHATBOT_TIMEOUT_SECONDS,
@@ -888,8 +889,8 @@ Reply: Yes, you can return them any time."`}</Code>
               </li>
               <li>
                 Wait for the result, or leave the page and come back. A model
-                needs about {typicalTry.openai.minutes} minutes, and{" "}
-                {tryLimits.timeoutMs / 60_000} at most.
+                usually needs a minute or two, and{" "}
+                {tryLimits.timeoutMs / 60_000} minutes at most.
               </li>
             </ol>
             <Table
@@ -936,11 +937,11 @@ Reply: Yes, you can return them any time."`}</Code>
               </li>
               <li>
                 OpenAI and Anthropic charge your own accounts, usually about{" "}
-                {formatCost(typicalTry.openai.usd)} for {sol.name} and{" "}
-                {formatCost(typicalTry.anthropic.usd)} for {opus.name}. OpenAI
-                adds {formatCost(codeFee.openai)} when it runs code. The page
-                shows what you’ve used this month and stops at your monthly
-                limit, which your runs on these models share.
+                {formatCost(typicalTry.openai)} for {sol.name} and{" "}
+                {formatCost(typicalTry.anthropic)} for {opus.name}. OpenAI adds{" "}
+                {formatCost(codeFee.openai)} when it runs code. The page shows
+                what you’ve used this month and stops at your monthly limit,
+                which your runs on these models share.
               </li>
             </ul>
           </Section>
@@ -958,7 +959,14 @@ Reply: Yes, you can return them any time."`}</Code>
                 Open <b>Tasks</b>. Write the task with every fact a colleague
                 would need, in up to {n(MAX_PROMPT)} characters.
               </li>
-              <li>Write your golden answer: the one you would call perfect.</li>
+              <li>
+                Add the files they would need as <b>input files</b>, if there
+                are any, such as a spreadsheet or a lease.
+              </li>
+              <li>
+                Write your golden answer: the one you would call perfect. Files
+                that belong to it go under <b>golden files</b>.
+              </li>
               <li>
                 Write the rubric, one line for each thing to look for. Start a
                 line with its points, from 1 to 10: + for something the answer
@@ -970,9 +978,9 @@ Reply: Yes, you can return them any time."`}</Code>
               </li>
               <li>
                 After full marks every time, click <b>Let AI try it</b>.{" "}
-                {sol.name} gets only the task and writes its own answer, which
-                is graded with your rubric. If it gets full marks and you have
-                an Anthropic key, {opus.name} tries too.
+                {sol.name} gets only the task and its input files, and writes
+                its own answer, which is graded with your rubric. If it gets
+                full marks and you have an Anthropic key, {opus.name} tries too.
               </li>
             </ol>
             <Code>{`+5 Gives $4,446 as the total to pay.
@@ -1010,20 +1018,31 @@ Reply: Yes, you can return them any time."`}</Code>
             <ul>
               <li>
                 Saving is free, and an unfinished task only needs a title. Any
-                change to the task, the answer or the rubric needs a new check
-                and a new try by AI.
+                change to the task, the answer, the rubric or a file needs a new
+                check and a new try by AI.
               </li>
               <li>
-                When AI does the task, it never sees your answer or your rubric.
-                It can run code in a small computer without internet access.
+                When AI does the task, it never sees your answer, a golden file
+                or your rubric. It can run code in a small computer without
+                internet access.
+              </li>
+              <li>
+                AI can only answer with text for now. Let the rubric ask for
+                what is in a file, such as “Gives $4,446 as the total”, and not
+                for the file itself.
+              </li>
+              <li>
+                A task can have up to {MAX_FILES} files, {FILE_LIMIT} together:{" "}
+                {FILE_KINDS}. AI can read about {MAX_PAGES} PDF pages in one go.
               </li>
               <li>
                 With {sol.name}, a check costs about{" "}
                 {formatCost(typicalCheckUsd(sol))} and a try by AI about{" "}
                 {formatCost(typicalAttemptUsd("openai"))}, which OpenAI charges
-                to your own account. If you only have an Anthropic key,{" "}
-                {opus.name} does both. They count toward the same monthly limit
-                as Test against AI.
+                to your own account. Files cost extra, because AI reads them
+                each time. If you only have an Anthropic key, {opus.name} does
+                both. They count toward the same monthly limit as Test against
+                AI.
               </li>
             </ul>
           </Section>

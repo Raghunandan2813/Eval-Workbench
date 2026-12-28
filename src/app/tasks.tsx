@@ -31,9 +31,11 @@ import { monthSpendUsd } from "@/lib/db/spend";
 import { db } from "@/lib/db/store";
 import { getTask, taskList } from "@/lib/db/tasks";
 import { aKey, formatCost, providerLabel } from "@/lib/eval";
+import type { FileInfo } from "@/lib/files";
 import {
   attemptRequest,
   checkResult,
+  inputFiles,
   isLost,
   isTaskId,
   points,
@@ -95,7 +97,7 @@ async function overview({ owner, member, id, page }: Props) {
           <TaskForm
             submission={crypto.randomUUID()}
             member
-            grader={keys.length > 0}
+            price={checkPrice(keys)}
           />
           <Steps provider={keys[0]} spent={spent} />
         </div>
@@ -116,7 +118,10 @@ async function overview({ owner, member, id, page }: Props) {
   );
 }
 
-// What a check does and costs.
+const checkPrice = ([p]: AiProvider[], files?: FileInfo[]) =>
+  p && formatCost(typicalCheckUsd(aiModels[p], files));
+
+// What a check does.
 function Steps({ provider, spent }: { provider?: AiProvider; spent: number }) {
   const model = aiModels[provider ?? "openai"];
   return (
@@ -126,8 +131,8 @@ function Steps({ provider, spent }: { provider?: AiProvider; spent: number }) {
         <li>
           <b>You write three texts</b>
           <p>
-            The task, your best answer and the rubric. Saving is free, and you
-            can finish them later.
+            The task, your best answer and the rubric. Files can go with the
+            first two. Saving is free, and you can finish later.
           </p>
         </li>
         <li>
@@ -146,15 +151,14 @@ function Steps({ provider, spent }: { provider?: AiProvider; spent: number }) {
         <li>
           <b>AI does the task itself</b>
           <p>
-            It gets only the task, and your rubric grades its answer. If it
-            loses points, the task is hard enough.
+            It gets only the task and its input files, and your rubric grades
+            its answer. If it loses points, the task is hard enough.
           </p>
         </li>
       </ol>
       <p>
-        A check usually takes less than a minute and costs about{" "}
-        {formatCost(typicalCheckUsd(model))}, which{" "}
-        {providerLabel[model.provider]} charges to your own account.
+        A check usually takes less than a minute.{" "}
+        {providerLabel[model.provider]} charges your own account for it.
       </p>
       <Spent usd={spent} />
     </aside>
@@ -183,7 +187,7 @@ async function task({ owner, member, id }: Props & { id: string }) {
           submission={crypto.randomUUID()}
           saved={saved}
           member={member}
-          grader={keys.length > 0}
+          price={checkPrice(keys, saved.files)}
           state={checking ? "testing" : state}
         />
         <div className="ai-tries">
@@ -209,7 +213,7 @@ async function task({ owner, member, id }: Props & { id: string }) {
       </div>
       {member && (
         <Delete id={id} what="task">
-          It and its grades are deleted for good.
+          Its text, files and grades are deleted for good.
         </Delete>
       )}
     </>
@@ -222,25 +226,30 @@ function LetAiTry({
   keys,
   again,
 }: {
-  task: TaskText & { id: string };
+  task: TaskText & { id: string; files: FileInfo[] };
   keys: AiProvider[];
   again: boolean;
 }) {
   const [first] = keys;
   const next = tryOrder.find((p) => p !== first)!;
+  const files = inputFiles(task.files).length > 0;
   return (
     <section className="panel ai-card">
       <h2>Can AI do this task?</h2>
       <p>
-        {aiModels[first].name} gets only the task, and your rubric grades the
-        answer it writes. If it loses points, the task is hard enough. If it
-        gets full marks, {aiModels[next].name} tries too
+        {aiModels[first].name} gets only the task
+        {files && " and its input files"}, and your rubric grades the answer it
+        writes. If it loses points, the task is hard enough. If it gets full
+        marks, {aiModels[next].name} tries too
         {!keys.includes(next) && `, if you add ${aKey(next)}`}.
+        {task.files.some((f) => f.golden) &&
+          " AI can only answer with text for now, so it always loses a line about the file itself, such as its name."}
       </p>
       {keys.map((p) => (
         <p key={p}>
-          {aiModels[p].name}: usually about {formatCost(typicalAttemptUsd(p))},
-          rarely more than {formatCost(attemptRequest(p, task).mostUsd)}.
+          {aiModels[p].name}: usually about{" "}
+          {formatCost(typicalAttemptUsd(p, task.files))}, rarely more than{" "}
+          {formatCost(attemptRequest(p, task).mostUsd)}.
         </p>
       ))}
       <ActionButton

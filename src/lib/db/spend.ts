@@ -14,7 +14,10 @@ export const monthlyLimitUsd = () =>
 export const spendKey = (owner: string, now = new Date()) =>
   `ai-usd:${now.toISOString().slice(0, 7)}:${owner}`;
 
-export async function monthSpendUsd(conn: Database, owner: string) {
+export async function monthSpendUsd(
+  conn: Pick<Database, "select">,
+  owner: string,
+) {
   const [row] = await conn
     .select({ used: usage.used })
     .from(usage)
@@ -50,7 +53,7 @@ export const limitProblem = (what: Spender) =>
   `This ${what} could pass your $${monthlyLimitUsd()} limit for this month, so it wasn’t started.`;
 // Why something that can cost this much can't start now. Null if it can.
 export async function budgetProblem(
-  conn: Database,
+  conn: Pick<Database, "select">,
   owner: string,
   mostUsd: number,
   what: Spender,
