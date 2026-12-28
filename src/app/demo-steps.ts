@@ -25,6 +25,7 @@ export const demoSteps: DemoStep[] = [
     title: "Start in Datasets",
     text: "Click New dataset to add your test questions.",
     alt: "The Datasets page. The pointer clicks New dataset.",
+    account: true,
   },
   {
     id: "upload",
@@ -32,6 +33,7 @@ export const demoSteps: DemoStep[] = [
     title: "Upload a CSV",
     text: "Name it and choose a CSV with your questions, the correct answers and your app’s answers. Each column’s role is guessed for you.",
     alt: "The New dataset form. A name is typed, a CSV file is chosen and its columns appear, then the pointer clicks Create dataset.",
+    account: true,
   },
   {
     id: "grade",
@@ -84,7 +86,7 @@ export const demoSteps: DemoStep[] = [
 // Pictures are stored at twice these sizes, or less, as WebP.
 export const demoScreens = {
   desktop: { width: 1024, height: 640 },
-  phone: { width: 390, height: 520 },
+  phone: { width: 390, height: 740 },
 } as const;
 export type DemoKind = keyof typeof demoScreens;
 

@@ -1,8 +1,9 @@
 "use client";
 
-import { Layers, RotateCw } from "lucide-react";
+import { RotateCw } from "lucide-react";
+import { Brand } from "./brand";
 
-// A page that fails to load shows this, in the app's dark look, instead of
+// A page that fails to load shows this, in the app's own look, instead of
 // Next.js's own page, which follows the computer's light or dark setting.
 // An error from the server arrives without its message, so only its
 // reference is shown: the same one the server log has. The links load the
@@ -22,9 +23,8 @@ export default function ErrorPage({
       : undefined;
   return (
     <main>
-      <a href="/" className="brand mb-8 justify-center">
-        <Layers />
-        Eval Workbench
+      <a href="/" className="mb-8 flex justify-center">
+        <Brand />
       </a>
       <section className="panel mx-auto max-w-[480px] space-y-4 p-6 text-center sm:p-8">
         <h1>This page couldn’t load</h1>

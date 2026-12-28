@@ -1,7 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useActionState, useEffect, useRef, type ReactNode } from "react";
-import { KeyRound, Layers, MailCheck } from "lucide-react";
+import { KeyRound, MailCheck } from "lucide-react";
+import { Brand } from "./brand";
 import {
   createAccount,
   requestPasswordReset,
@@ -42,10 +43,7 @@ function Shell({
     );
   return (
     <main className="auth">
-      <div className="brand mb-8">
-        <Layers />
-        Eval Workbench
-      </div>
+      <Brand />
       <div className="panel form">
         <div className="auth-heading">
           <h1>{title}</h1>

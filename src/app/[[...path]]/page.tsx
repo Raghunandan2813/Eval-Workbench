@@ -4,6 +4,7 @@ import { after } from "next/server";
 import Form from "next/form";
 import { WorkspaceLink as Link, CompareForm, PageJump } from "../navigation";
 import { Shell } from "../shell";
+import { Brand } from "../brand";
 import { MENU_COOKIE } from "../menu";
 import { Submit } from "../submit";
 import {
@@ -14,7 +15,6 @@ import {
   Play,
   Database,
   GitCompareArrows,
-  Layers,
   LayoutDashboard,
   History,
   ClipboardCheck,
@@ -365,7 +365,7 @@ function Metrics({ run, detail = false }: { run: Run; detail?: boolean }) {
       ];
   return (
     // Eight numbers still fit on one line of a laptop screen.
-    <div className={items.length > 7 ? "metrics dense" : "metrics"}>
+    <div className={items.length > 6 ? "metrics dense" : "metrics"}>
       {items.map(([label, v]) => (
         <div key={label}>
           <small>{label}</small>
@@ -1073,7 +1073,7 @@ export default async function Page({
         return (
           <>
             <Heading title="Connections">
-              {canConnect && (
+              {canConnect && !!list.length && (
                 <Link className="btn" href="/connections/new">
                   <Plus />
                   New connection
@@ -1090,11 +1090,21 @@ export default async function Page({
             {!db || owner === "local" ? (
               <p>Chatbot connections require a signed-in account.</p>
             ) : !list.length ? (
-              <p>
-                No connections yet.{" "}
-                {canConnect &&
-                  "Add one with the address of your chatbot. To try it without a chatbot, use an OpenAI-compatible API such as Groq."}
-              </p>
+              <div className="empty-state">
+                <b>No connections yet</b>
+                {canConnect && (
+                  <>
+                    <p>
+                      Add one with the address of your chatbot. To try it
+                      without a chatbot, use an OpenAI-compatible API such as
+                      Groq.
+                    </p>
+                    <Link className="btn" href="/connections/new">
+                      New connection
+                    </Link>
+                  </>
+                )}
+              </div>
             ) : (
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {list.map((c) => (
@@ -1766,7 +1776,8 @@ export default async function Page({
                   <div>
                     <b>{d.name}</b>
                     <p>
-                      {d.caseCount ?? d.cases.length} cases · {d.runCount} runs
+                      {d.caseCount ?? d.cases.length} cases · {d.runCount}{" "}
+                      {d.runCount === 1 ? "run" : "runs"}
                     </p>
                   </div>
                   <ChevronRight />
@@ -1790,9 +1801,8 @@ export default async function Page({
       closed={(await cookies()).get(MENU_COOKIE)?.value === "closed"}
       bar={
         <>
-          <Link className="brand" href="/">
-            <Layers />
-            Eval Workbench
+          <Link href="/">
+            <Brand />
           </Link>
           {guest ? (
             <>

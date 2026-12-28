@@ -59,9 +59,11 @@ test("every step has words and a unique name", () => {
     assert.match(s.text, /\.$/, s.id);
     assert.match(s.alt, /\.$/, s.id);
   }
-  // A free try does every step up to the first that needs an account.
-  const first = demoSteps.findIndex((s) => s.account);
-  assert.ok(first > 0 && demoSteps.slice(first).every((s) => s.account));
+  // A free try opens its own file's page, its results and the comparison.
+  assert.deepEqual(
+    demoSteps.filter((s) => !s.account).map((s) => s.id),
+    ["grade", "results", "compare"],
+  );
 });
 
 test("everything done on a step lies inside its pictures", () => {
