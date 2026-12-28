@@ -1,7 +1,7 @@
 @import "tailwindcss" source(".");
 /* Ink on cream paper, with red for what needs attention. Every colour is
    named once here. Text colours keep at least 4.5:1 contrast on the
-   surfaces they sit on. */
+   surfaces they sit on, by day and at night; tests/theme.test.ts checks. */
 :root {
   color-scheme: light;
   --bg: #faf8ef;
@@ -34,10 +34,45 @@
   /* Bars and other marks: ink that keeps 3:1 on the surface. */
   --series: #464641;
   --track: #dad6ca;
+  --shade: rgb(32 33 30 / 0.16);
   --serif: "Times New Roman", Times, serif;
   --sans: "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --bar-h: 57px;
+}
+/* The same paper at night, with cream ink. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #191916;
+  --surface: #21211d;
+  --raised: #2c2b26;
+  --hover: #27261f;
+  --line: #3d3b33;
+  --line-soft: #312f29;
+  --rule: #5d5a4f;
+  --outline: #8b8775;
+  --ink: #f4efe1;
+  --soft: #d5cfbf;
+  --muted: #aba593;
+  --primary: #f4efe1;
+  --primary-hover: #fb7a5b;
+  --primary-ink: #191916;
+  --select: #2c2b26;
+  --select-ink: #d5cfbf;
+  --good: #8ccf9f;
+  --good-bg: #20382a;
+  --good-line: #3c664a;
+  --bad: #fb7a5b;
+  --bad-bg: #41211a;
+  --bad-line: #824434;
+  --warn: #eac46c;
+  --warn-bg: #3d3116;
+  --warn-line: #715c29;
+  --pencil: #f05a3a;
+  --marker: #655219;
+  --series: #b8b2a0;
+  --track: #3d3b33;
+  --shade: rgb(0 0 0 / 0.45);
 }
 :root:has(.landing-top) {
   --bar-h: 68px;
@@ -103,9 +138,6 @@ svg {
   background: var(--bg);
   border-bottom: 1px solid var(--line);
 }
-.topbar form {
-  margin-left: auto;
-}
 .icon-button {
   flex: none;
   width: 44px;
@@ -123,6 +155,66 @@ svg {
 .icon-button svg {
   width: 22px;
   height: 22px;
+}
+/* The theme switch: a sun or a moon under the browser's own list. */
+.theme {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+.theme:has(:focus-visible) {
+  outline: 2px solid var(--primary);
+}
+:root:not([data-theme="dark"]) .theme svg + svg,
+[data-theme="dark"] .theme svg:first-child {
+  display: none;
+}
+.theme select {
+  position: absolute;
+  inset: 0;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 16px;
+}
+/* The list in the app's own style, in browsers that allow it. */
+@supports (appearance: base-select) {
+  .theme select,
+  .theme ::picker(select) {
+    appearance: base-select;
+  }
+  .theme ::picker(select) {
+    margin-top: 6px;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    box-shadow: 0 8px 24px rgb(32 33 30 / 0.2);
+  }
+  .theme option {
+    min-width: 132px;
+    padding: 12px;
+    border-radius: 6px;
+    color: var(--ink);
+    font: 500 14px/20px var(--sans);
+  }
+  .theme option:is(:hover, :focus) {
+    background: var(--hover);
+  }
+  .theme option:checked {
+    background: var(--marker);
+  }
+  .theme option::checkmark {
+    display: none;
+  }
+}
+.auth > .theme {
+  position: absolute;
+  top: 12px;
+  right: 12px;
 }
 .workspace {
   display: flex;
@@ -320,6 +412,26 @@ main {
 @media (max-width: 560px) {
   .workspace {
     display: none;
+  }
+}
+@media (max-width: 400px) {
+  /* The narrowest phones: the name and every button side by side. */
+  .topbar {
+    gap: 5px;
+    padding-right: 10px;
+  }
+  .topbar:not(.landing-top) .brand {
+    font-size: clamp(14px, 9vw - 15px, 20px);
+  }
+  .topbar .btn,
+  .topbar button.secondary {
+    padding-inline: 10px;
+  }
+  .topbar .theme {
+    width: 38px;
+  }
+  .topbar .landing-actions {
+    gap: 4px;
   }
 }
 h1,
@@ -958,6 +1070,15 @@ button[aria-busy="true"] {
 .google:hover {
   background: #f2f2f2;
 }
+/* And its dark style. */
+[data-theme="dark"] .google {
+  background: #131314;
+  border-color: #8e918f;
+  color: #e3e3e3;
+}
+[data-theme="dark"] .google:hover {
+  background: #28292a;
+}
 .google svg {
   width: 18px;
   height: 18px;
@@ -1001,10 +1122,9 @@ mark[data-ok="true"] {
 }
 .landing-actions {
   display: flex;
+  align-items: center;
   gap: 8px;
   margin-left: auto;
-}
-.landing-actions .btn {
   white-space: nowrap;
 }
 .auth .brand {
@@ -1139,6 +1259,23 @@ mark[data-ok="true"] {
   margin: -4% -4% -4% -5%;
   fill: #1d1d1a;
   pointer-events: none;
+}
+/* A black cat needs a light behind it at night: a full moon. */
+[data-theme="dark"] .cat {
+  isolation: isolate;
+  scale: 0.86;
+  translate: -3.8%;
+}
+[data-theme="dark"] .cat::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: -14.5%;
+  left: 2%;
+  width: 104.8%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #d8bd6f;
 }
 .cat > * {
   position: absolute;
@@ -1904,6 +2041,9 @@ mark[data-ok="true"] {
     width: min(78vw, 320px);
     margin: 0 auto;
   }
+  [data-theme="dark"] .landing-hero .cat {
+    margin-block: 16px 8px;
+  }
   .run-body {
     gap: 20px;
   }
@@ -2372,7 +2512,7 @@ mark[data-ok="true"] {
   border-radius: 10px;
   box-shadow:
     0 0 0 2px var(--primary),
-    0 0 0 100vmax rgb(32 33 30 / 0.16);
+    0 0 0 100vmax var(--shade);
 }
 /* A box being typed into or a list being opened, as the app marks focus. */
 .demo-focus {

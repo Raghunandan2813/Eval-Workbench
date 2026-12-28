@@ -22,6 +22,9 @@ import {
 
 const shots = data as unknown as Record<string, DemoShot>;
 const kinds = ["desktop", "phone"] as const;
+// Each picture's widths, by day and at night.
+const pictures = (kind: (typeof kinds)[number]) =>
+  demoWidths[kind].flatMap((w) => [[w, false] as const, [w, true] as const]);
 const file = (path: string) => join("public", path);
 const fits = ([x, y, w, h]: Box) =>
   x >= 0 && y >= 0 && w > 0.5 && h > 0.5 && x + w <= 100.01 && y + h <= 100.01;
@@ -166,8 +169,8 @@ test("every picture is there, at its size, and nothing else is", () => {
   for (const s of demoSteps)
     for (let frame = 0; frame < shots[s.id].frames; frame++)
       for (const kind of kinds)
-        for (const w of demoWidths[kind]) {
-          const path = demoImage(s.id, frame, kind, w);
+        for (const [w, dark] of pictures(kind)) {
+          const path = demoImage(s.id, frame, kind, w, dark);
           expected.add(path.replace(/^\/demo\//, ""));
           const { width, height } = webpSize(file(path));
           const screen = demoScreens[kind];
@@ -182,13 +185,14 @@ test("every picture is there, at its size, and nothing else is", () => {
 });
 
 test("the pictures stay small enough for a landing page", () => {
-  for (const [kind, w] of kinds.flatMap((kind) =>
-    demoWidths[kind].map((w) => [kind, w] as const),
+  for (const [kind, w, dark] of kinds.flatMap((kind) =>
+    pictures(kind).map((picture) => [kind, ...picture] as const),
   )) {
     const sizes = demoSteps.flatMap((s) =>
       Array.from(
         { length: shots[s.id].frames },
-        (_, frame) => statSync(file(demoImage(s.id, frame, kind, w))).size,
+        (_, frame) =>
+          statSync(file(demoImage(s.id, frame, kind, w, dark))).size,
       ),
     );
     assert.ok(

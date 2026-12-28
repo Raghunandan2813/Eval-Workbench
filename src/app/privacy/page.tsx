@@ -15,7 +15,7 @@ export default function Privacy() {
       </Link>
       <article className="panel mx-auto max-w-[720px] space-y-4 p-6 sm:p-8">
         <h1>Privacy policy</h1>
-        <p>Last updated 27 December 2026</p>
+        <p>Last updated 28 December 2026</p>
         <p>
           Eval Workbench lets you test AI prompts and models against your own
           datasets. This page explains what the site collects, why, and who it
@@ -58,8 +58,10 @@ export default function Privacy() {
           finish a password reset. If you try the site without an account, one
           more cookie keeps your free dataset yours for 24 hours: the dataset
           and its results are then deleted, or move into your account if you
-          sign in. Scripts on the page cannot read these cookies. We do not use
-          analytics, advertising or tracking cookies.
+          sign in. Scripts on the page cannot read these cookies. Your browser
+          also keeps how you like the pages to look: light or dark, and the menu
+          open or closed. We do not use analytics, advertising or tracking
+          cookies.
         </p>
 
         <h2>Who we share it with</h2>

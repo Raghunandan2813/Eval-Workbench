@@ -153,18 +153,23 @@ async function picture(pages, id, shot) {
         document.activeElement.blur();
     });
     if (kind === "desktop") await page.mouse.move(1, 1);
-    const png = await page.screenshot({
-      animations: "disabled",
-      caret: "hide",
-    });
-    if (raw) writeFileSync(join(raw, `${id}-${frame}-${kind}.png`), png);
-    const meta = await sharp(png).metadata();
-    assert.equal(meta.width, demoScreens[kind].width * SCALE, id);
-    for (const w of demoWidths[kind])
-      await sharp(png)
-        .resize({ width: w, kernel: "lanczos3" })
-        .webp(webp)
-        .toFile(join(out, demoImage(id, frame, kind, w).slice(6)));
+    // The same moment at night and by day, which the next steps go on in.
+    for (const dark of [true, false]) {
+      await page.emulateMedia({ colorScheme: dark ? "dark" : "light" });
+      const png = await page.screenshot({
+        animations: "disabled",
+        caret: "hide",
+      });
+      if (raw)
+        writeFileSync(join(raw, `${id}-${frame}-${kind}-${dark}.png`), png);
+      const meta = await sharp(png).metadata();
+      assert.equal(meta.width, demoScreens[kind].width * SCALE, id);
+      for (const w of demoWidths[kind])
+        await sharp(png)
+          .resize({ width: w, kernel: "lanczos3" })
+          .webp(webp)
+          .toFile(join(out, demoImage(id, frame, kind, w, dark).slice(6)));
+    }
   }
   return frame;
 }
