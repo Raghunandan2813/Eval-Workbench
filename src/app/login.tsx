@@ -13,6 +13,7 @@ import {
   type EmailState,
 } from "./session";
 import { Submit } from "./submit";
+import { Theme } from "./theme";
 
 // A page of its own, or a panel on the landing page, which has its own
 // heading and brand.
@@ -43,6 +44,7 @@ function Shell({
     );
   return (
     <main className="auth">
+      <Theme />
       <Brand />
       <div className="panel form">
         <div className="auth-heading">

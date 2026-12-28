@@ -36,6 +36,7 @@ import {
   type DemoShot,
   type Point,
 } from "./demo-steps";
+import { useDark } from "./theme";
 
 // The landing page's demo: pictures of the app that play like a short
 // screen recording. On each step a pointer moves, clicks, types and picks
@@ -64,9 +65,9 @@ const still = () => matchMedia(STILL).matches;
 // The server can't know: it renders the demo playing on an iPhone.
 const onServer = () => false;
 
-const srcSet = (id: string, frame: number, kind: DemoKind) =>
+const srcSet = (id: string, frame: number, kind: DemoKind, dark: boolean) =>
   demoWidths[kind]
-    .map((w) => `${demoImage(id, frame, kind, w)} ${w}w`)
+    .map((w) => `${demoImage(id, frame, kind, w, dark)} ${w}w`)
     .join(", ");
 // As wide as the window in globals.css, at most.
 const SIZES = { phone: "300px", desktop: "(max-width: 1000px) 92vw, 62vw" };
@@ -109,6 +110,7 @@ const parts = [
 export function Demo() {
   const reduce = useSyncExternalStore(watchMotion, still, onServer);
   const narrow = useSyncExternalStore(watchPhone, isPhone, onServer);
+  const dark = useDark();
   const [view, setView] = useState<DemoKind>("phone");
   const kind = narrow ? "phone" : view;
   // Fills the page where the browser has no full screen, such as an iPhone.
@@ -591,8 +593,8 @@ export function Demo() {
                       key={k + kind}
                       data-frame={k}
                       ref={i === 0 && k === 0 ? first : undefined}
-                      src={demoImage(s.id, k, kind, demoWidths[kind][0])}
-                      srcSet={srcSet(s.id, k, kind)}
+                      src={demoImage(s.id, k, kind, demoWidths[kind][0], dark)}
+                      srcSet={srcSet(s.id, k, kind, dark)}
                       sizes={SIZES[kind]}
                       width={demoScreens[kind].width}
                       height={demoScreens[kind].height}

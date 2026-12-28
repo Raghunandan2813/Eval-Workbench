@@ -7,6 +7,7 @@ import { Shell } from "../shell";
 import { Brand } from "../brand";
 import { MENU_COOKIE } from "../menu";
 import { Submit } from "../submit";
+import { Theme } from "../theme";
 import {
   ArrowRight,
   BookOpen,
@@ -1811,6 +1812,7 @@ export default async function Page({
                 Free try
               </span>
               <span className="landing-actions">
+                <Theme />
                 <Link className="btn secondary" href="/sign-in">
                   Sign in
                 </Link>
@@ -1829,17 +1831,20 @@ export default async function Page({
                 )}
                 {local ? "Local storage" : "Private workspace"}
               </span>
-              {!local && (
-                <form action={signOut}>
-                  <Submit
-                    title={user?.email}
-                    className="secondary"
-                    pending="Signing out…"
-                  >
-                    Sign out
-                  </Submit>
-                </form>
-              )}
+              <span className="landing-actions">
+                <Theme />
+                {!local && (
+                  <form action={signOut}>
+                    <Submit
+                      title={user?.email}
+                      className="secondary"
+                      pending="Signing out…"
+                    >
+                      Sign out
+                    </Submit>
+                  </form>
+                )}
+              </span>
             </>
           )}
         </>

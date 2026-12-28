@@ -12,6 +12,7 @@ import { Flow } from "./landing-flow";
 import { Rules } from "./landing-rules";
 import { LandingRun } from "./landing-run";
 import { Login } from "./login";
+import { Theme } from "./theme";
 
 // The first page for anyone signed out: ink on cream paper, with a cat that
 // checks the answers. Under it a real run, how a test goes, the app itself,
@@ -85,6 +86,7 @@ export function Landing({
           <Link href="/guide">Guide</Link>
         </nav>
         <span className="landing-actions">
+          <Theme />
           <a className="btn secondary" href="#sign-in">
             Sign in
           </a>

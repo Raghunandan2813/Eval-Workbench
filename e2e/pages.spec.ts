@@ -1,6 +1,10 @@
 import type { Page } from "@playwright/test";
 import { test, expect, allow, headerValues, securityHeaders } from "./fixtures";
 
+// The page's colour by day and at night.
+const LIGHT = "rgb(250, 248, 239)";
+const DARK = "rgb(25, 25, 22)";
+
 // Each section: its link in the side menu, its address and its page title.
 const sections = [
   ["Overview", "/", "Overview"],
@@ -297,15 +301,56 @@ test("missing pages, and pages that need an account, return 404", async ({
       path,
     ).toBeVisible();
   }
-  await expect(page.locator("body")).toHaveCSS(
-    "background-color",
-    "rgb(250, 248, 239)",
-  );
+  await expect(page.locator("body")).toHaveCSS("background-color", DARK);
   await page.getByRole("link", { name: "Go to home page" }).click();
   await expect(
     page.getByRole("heading", { level: 1, name: "Overview", exact: true }),
   ).toBeVisible();
   allow(errors, /404/);
+});
+
+test("the look follows the device until one is picked, and is there from the start @mobile", async ({
+  page,
+  errors,
+}) => {
+  const looks = (color: string) =>
+    expect(page.locator("body")).toHaveCSS("background-color", color);
+  const theme = page.getByLabel("Theme");
+  // What the page was set to when its body began, before anything showed.
+  await page.addInitScript(() => {
+    new MutationObserver((_, seen) => {
+      if (!document.body) return;
+      sessionStorage.first = document.documentElement.dataset.theme;
+      seen.disconnect();
+    }).observe(document, { childList: true, subtree: true });
+  });
+  const first = () => page.evaluate(() => sessionStorage.first);
+
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/");
+  expect(await first()).toBe("dark");
+  await expect(theme).toHaveValue("system");
+  await looks(DARK);
+  await page.emulateMedia({ colorScheme: "light" });
+  await looks(LIGHT);
+
+  await theme.selectOption("Dark");
+  await looks(DARK);
+  for (const path of ["/runs", "/guide"]) {
+    await page.goto(path);
+    expect(await first(), path).toBe("dark");
+    await expect(theme, path).toHaveValue("dark");
+    await looks(DARK);
+  }
+  await theme.selectOption("System");
+  await looks(LIGHT);
+
+  // A pick counts even before the page's own scripts have loaded.
+  await page.route("**/_next/static/chunks/**", (route) => route.abort());
+  await page.reload();
+  await theme.selectOption("Dark");
+  await looks(DARK);
+  allow(errors, /ERR_FAILED/);
 });
 
 test("a shared link has a sentence and a picture, and the tab an icon", async ({

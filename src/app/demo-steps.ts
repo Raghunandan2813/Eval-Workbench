@@ -92,13 +92,14 @@ export type DemoKind = keyof typeof demoScreens;
 
 // Where each picture is served from: a step's pictures are numbered from 0.
 // Wide screens get 1024 or 1600 pixels wide, depending on the screen's
-// sharpness; phones 780.
+// sharpness; phones 780. Each is there by day and at night.
 export const demoImage = (
   id: string,
   frame: number,
   kind: DemoKind,
   w: number,
-) => `/demo/${id}-${frame}-${kind}-${w}.webp`;
+  dark = false,
+) => `/demo/${id}-${frame}-${kind}-${w}${dark ? "-dark" : ""}.webp`;
 export const demoWidths = { desktop: [1024, 1600], phone: [780] } as const;
 
 // Places on a picture, in percent of its width and height.

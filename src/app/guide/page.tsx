@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Brand } from "../brand";
+import { Theme } from "../theme";
 import {
   aiModelNames,
   haiku,
@@ -217,6 +218,7 @@ export default function Guide() {
           <Brand />
         </Link>
         <span className="landing-actions">
+          <Theme />
           <Link className="btn secondary" href="/">
             Open WorkBench
           </Link>
@@ -280,6 +282,10 @@ export default function Guide() {
               change fixed or broke, and{" "}
               <a href="#ci-cd">let GitHub run the test</a> on every pull
               request.
+            </p>
+            <p>
+              The sun or moon at the top changes how the pages look: light,
+              dark, or the same as your device.
             </p>
             <h3>Words used in this guide</h3>
             <dl className="guide-terms">
