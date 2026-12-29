@@ -29,7 +29,7 @@ import {
   workflowYaml,
 } from "@/lib/ci";
 import { MAX_COLUMN_NAME, MAX_COLUMNS, MAX_FILE_COLUMNS } from "@/lib/columns";
-import { FILE_KINDS, MAX_FILES, MAX_PAGES } from "@/lib/files";
+import { FILE_KINDS, MAX_FILES, MAX_PAGES, MAX_STORED_MB } from "@/lib/files";
 import {
   CHATBOT_RPM,
   CHATBOT_TIMEOUT_SECONDS,
@@ -954,10 +954,10 @@ Reply: Yes, you can return them any time."`}</Code>
           <Section id="tasks">
             <p>
               A task is a piece of real work from your own field, with your best
-              answer and the rubric it is graded with. An AI grades your answer
-              three times. Full marks every time show that the answer is
-              complete and the rubric is clear. Then AI does the task itself. If
-              it loses points, you’ve found work that AI can’t do perfectly yet.
+              answer and the rubric it is graded with. A free review shows what
+              is missing and what nobody has proven yet. Then an AI grades your
+              answer three times, and does the task itself. A few tries show
+              what this model did, not how hard the task is for every AI.
             </p>
             <ol>
               <li>
@@ -978,6 +978,10 @@ Reply: Yes, you can return them any time."`}</Code>
                 must have, − for a mistake it must not make.
               </li>
               <li>
+                Save it, then click <b>Review task</b> below the form. It’s free
+                and no AI is asked.
+              </li>
+              <li>
                 Click <b>Check my answer</b>. {sol.name} grades it three
                 separate times, with a reason for every line.
               </li>
@@ -996,7 +1000,7 @@ Reply: Yes, you can return them any time."`}</Code>
               rows={[
                 [
                   "Full marks 3 of 3 times",
-                  "The answer is complete, and the rubric is clear.",
+                  "The AI gave your answer the same grade every time. That doesn’t prove the answer is right.",
                 ],
                 [
                   "Full marks 0, 1 or 2 of 3 times",
@@ -1011,15 +1015,53 @@ Reply: Yes, you can return them any time."`}</Code>
                   "A grading failed or was stopped. When you check again, only the missing ones run.",
                 ],
                 [
-                  "Stumped",
-                  "A model lost points for its own answer, and one model is enough. One try can be luck, so let it try again before you rely on it.",
+                  sol.name + " lost points in 1 of 1 tries",
+                  "One observation, which can be luck. Let AI try again. If it loses points every time, that is repeatable for this model, and still says nothing about others.",
                 ],
                 [
-                  "Solved",
-                  "Every model that tried got full marks. Make the task harder and check it again.",
+                  sol.name + " got full marks in 1 of 1 tries",
+                  "By your rubric, AI can already do this task. Make it harder and check it again.",
                 ],
               ]}
             />
+            <h3>What Review task finds</h3>
+            <p>
+              It keeps a copy of this version of the task that never changes, so
+              a report always belongs to the text and files it is about. Every
+              check says one of four things:
+            </p>
+            <Table
+              head={["Result", "Meaning"]}
+              rows={[
+                ["Pass", "The check ran and found what it expected."],
+                [
+                  "Fail",
+                  "The check ran and found a mistake. It says where, what it expected and what it found. Correct it, save the task and review it again.",
+                ],
+                [
+                  "Needs review",
+                  "The check ran, and only you can decide. If it’s fine, accept it with a reason. The result stays the same: accepted isn’t passed.",
+                ],
+                [
+                  "Untested",
+                  "Nobody knows yet, because WorkBench can’t check this or couldn’t open a file. You can’t accept it, and a task with gaps like this is never called ready.",
+                ],
+              ]}
+            />
+            <p>
+              A <b>rule set</b> works the answer out again from your input files
+              and compares your golden workbook with it. There is one so far,
+              for a stock handoff between two counts. You choose it yourself,
+              and say what each file is and which check proves which rubric
+              line. It reads CSV, text, JSON, XML, Word and Excel files. It
+              reads the formulas of a workbook, but doesn’t calculate them.
+            </p>
+            <p>
+              WorkBench can’t look for private data, judge the wording, compare
+              tasks or measure how hard one is yet. Those checks are listed as
+              untested, so today no task is called ready.
+            </p>
+            <h3>Good to know</h3>
             <ul>
               <li>
                 Saving is free, and an unfinished task only needs a title. Any
@@ -1039,6 +1081,9 @@ Reply: Yes, you can return them any time."`}</Code>
               <li>
                 A task can have up to {MAX_FILES} files, {FILE_LIMIT} together:{" "}
                 {FILE_KINDS}. AI can read about {MAX_PAGES} PDF pages in one go.
+                All tasks and their reviewed versions can take up{" "}
+                {MAX_STORED_MB} MB. A file that stays the same counts once for
+                the task, and once for all of its versions together.
               </li>
               <li>
                 With {sol.name}, a check costs about{" "}

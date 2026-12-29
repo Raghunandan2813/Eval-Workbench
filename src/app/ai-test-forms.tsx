@@ -159,12 +159,22 @@ export function Elapsed({ ms }: { ms: number }) {
 }
 
 // While models work on a question, load the page again when something about
-// it changes. Nothing is asked while the page is hidden.
-export function Watch({ id, stamp }: { id: string; stamp: string }) {
+// it changes. Nothing is asked while the page is hidden. A review is `quick`:
+// it's usually done within two seconds.
+export function Watch({
+  id,
+  stamp,
+  quick = false,
+}: {
+  id: string;
+  stamp: string;
+  quick?: boolean;
+}) {
   const router = useRouter();
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     let ended = false;
+    let soon = quick ? 25 : 0;
     async function check() {
       clearTimeout(timer);
       if (ended || document.visibilityState !== "visible") return;
@@ -182,15 +192,15 @@ export function Watch({ id, stamp }: { id: string; stamp: string }) {
         // A dropped connection. The next check tries again.
       }
       clearTimeout(timer);
-      if (!ended) timer = setTimeout(check, 5000);
+      if (!ended) timer = setTimeout(check, soon-- > 0 ? 400 : 5000);
     }
-    timer = setTimeout(check, 2500);
+    timer = setTimeout(check, quick ? 400 : 2500);
     document.addEventListener("visibilitychange", check);
     return () => {
       ended = true;
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", check);
     };
-  }, [id, stamp, router]);
+  }, [id, stamp, quick, router]);
   return null;
 }

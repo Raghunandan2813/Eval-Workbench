@@ -553,16 +553,26 @@ test("AI does the task with only its text, and is graded like the expert", async
   assert.equal(own.length, 3);
   assert.equal(micros(await monthSpendUsd(conn, "a")), micros(before) + 80_000);
   const stands = taskResult((await view(id)).tries);
-  assert.equal(stands.label, "Stumped GPT-6.2 Sol");
-  assert.match(stands.text, /hard enough. One try can be luck/);
+  // What happened, and no more.
+  assert.equal(stands.label, "GPT-6.2 Sol lost points in 1 of 1 tries");
+  assert.match(stands.text, /^That is one observation, not proof/);
+  assert.equal(stands.state, "unknown");
   const { tasks } = await taskList(conn, "a", 1);
   assert.deepEqual(taskResult(tasks[0].tries), stands, "the list says so too");
-  // Again, and once solved it stays solved.
+  // The same again is repeatable, until it gets full marks once.
   await attempt(id, "a", right, lost);
   const twice = taskResult((await view(id)).tries);
-  assert.match(twice.text, /hard enough.$/);
+  assert.equal(twice.label, "GPT-6.2 Sol lost points in 2 of 2 tries");
+  assert.match(
+    twice.text,
+    /repeatable for this model. How hard .* stays open.$/,
+  );
+  assert.equal(twice.state, "stumped");
   await attempt(id);
-  assert.equal(await result(id), "Solved by GPT-6.2 Sol");
+  const mixed = taskResult((await view(id)).tries);
+  assert.equal(mixed.label, "GPT-6.2 Sol lost points in 2 of 3 tries");
+  assert.match(mixed.text, /can also get full marks/);
+  assert.equal(mixed.state, "solved");
   assert.equal(await decideTry(conn, "a", made.id, "solved"), false);
 });
 
@@ -573,7 +583,10 @@ test("one model that loses points is enough, so the next one waits for full mark
     calls.map((c) => c.provider),
     ["openai", "openai"],
   );
-  assert.equal(await result(id, "e"), "Stumped GPT-6.2 Sol");
+  assert.equal(
+    await result(id, "e"),
+    "GPT-6.2 Sol lost points in 1 of 1 tries",
+  );
   assert.equal((await attempts(id, "e")).length, 1, "Opus isn't needed");
 
   const easy = await passed("e");
@@ -592,13 +605,15 @@ test("one model that loses points is enough, so the next one waits for full mark
     ["openai", "openai", "anthropic", "openai"],
     "the same model grades both answers",
   );
-  assert.equal(await result(easy, "e"), "Stumped Claude Opus 5.6");
-  calls = await attempt(easy, "e");
-  assert.equal(calls.length, 4);
   assert.equal(
     await result(easy, "e"),
-    "Solved by GPT-6.2 Sol and Claude Opus 5.6",
+    "Claude Opus 5.6 lost points in 1 of 1 tries",
   );
+  calls = await attempt(easy, "e");
+  assert.equal(calls.length, 4);
+  const again = taskResult((await view(easy, "e")).tries);
+  assert.equal(again.label, "Claude Opus 5.6 lost points in 1 of 2 tries");
+  assert.match(again.text, /^GPT-6.2 Sol got full marks in 2 of 2 tries\. /);
   // Alone, Claude does and grades it.
   const alone = await passed("c");
   calls = await attempt(alone, "c", right, lost);
@@ -606,7 +621,10 @@ test("one model that loses points is enough, so the next one waits for full mark
     calls.map((c) => c.provider),
     ["anthropic", "anthropic"],
   );
-  assert.equal(await result(alone, "c"), "Stumped Claude Opus 5.6");
+  assert.equal(
+    await result(alone, "c"),
+    "Claude Opus 5.6 lost points in 1 of 1 tries",
+  );
 });
 
 test("attempts belong to one text, and a new check never starts one", async () => {
@@ -633,7 +651,10 @@ test("attempts belong to one text, and a new check never starts one", async () =
   await save(id, task(), true, "e");
   assert.equal(await result(id, "e"), "Grading your answer");
   await drain(grader().ask);
-  assert.equal(await result(id, "e"), "Stumped GPT-6.2 Sol");
+  assert.equal(
+    await result(id, "e"),
+    "GPT-6.2 Sol lost points in 1 of 1 tries",
+  );
   // A change stops an attempt, and old ones say nothing about the new text.
   assert.equal(await startAttempt(conn, "e", id), null);
   const job = await claimTry(conn);
@@ -693,7 +714,10 @@ test("an answer that can't be graded is kept, and costs no other model's try", a
     calls.map((c) => c.provider),
     ["openai", "anthropic", "openai"],
   );
-  assert.equal(await result(id, "e"), "Stumped Claude Opus 5.6");
+  assert.equal(
+    await result(id, "e"),
+    "Claude Opus 5.6 lost points in 1 of 1 tries",
+  );
 });
 
 test("an attempt needs its own account, a key, room in the month and a turn", async () => {

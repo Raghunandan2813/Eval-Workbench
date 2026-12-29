@@ -26,3 +26,6 @@ export const GUEST_FILE_LIMIT = "1 MiB";
 export const GUEST_RUNS = 10;
 export const DEFAULT_RPM = 8;
 export const MAX_PARALLEL = 32;
+// Review task: what has to be handed in, and why a finding is fine.
+export const MAX_DELIVERABLE = 300;
+export const MAX_NOTE = 500;

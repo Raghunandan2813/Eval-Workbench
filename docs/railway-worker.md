@@ -40,7 +40,7 @@ In Railway, open **Usage** and set a hard limit of $10, the lowest Railway allow
    - `PROVIDER_KEY_ENCRYPTION_KEY` and the three `*_PER_MINUTE` limits must match Vercel exactly. With a different key, the worker can't read saved personal keys or chatbot keys. With different limits, the two workers would pace calls differently.
    - The worker needs nothing else. The Supabase keys, `SITE_URL` and `WORKER_MONITOR_TOKEN` stay on Vercel only.
    - Optional: `AI_MONTHLY_USD`, `OPENAI_CALLS_PER_MINUTE` and `ANTHROPIC_CALLS_PER_MINUTE`, only if Vercel has them, with the same values. The first is each account's monthly limit for OpenAI and Claude calls. Without them, both use $20 and 60 calls a minute.
-   - Optional: `WORKER_LISTEN_URL` makes a new run start at once instead of within about a second. Use the `DATABASE_URL` value with `:6543` changed to `:5432`. Port 5432 is Supabase's session pooler, which allows the listening connection.
+   - Optional: `WORKER_LISTEN_URL` makes a new run or review start at once instead of within about a second. Use the `DATABASE_URL` value with `:6543` changed to `:5432`. Port 5432 is Supabase's session pooler, which allows the listening connection.
 3. Open **Settings**:
    - **Source:** connect the GitHub repository `Raghunandan2813/Eval-Workbench`. Use the branch `v2-railway-worker` for the first test, and `main` after this pull request is merged.
    - **Region:** EU West (Amsterdam). The database is in Ireland (`eu-west-1`), and this is Railway's closest region.

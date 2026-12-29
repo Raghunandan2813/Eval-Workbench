@@ -35,7 +35,9 @@ export default function Privacy() {
           <li>
             <b>What you add.</b> The datasets you upload, the prompts and
             settings you choose, the questions you test against AI, your tasks
-            with their answers, rubrics and files, and the results.
+            with their answers, rubrics and files, and the results. Each review
+            of a task keeps a copy of it, with its files, until you delete the
+            task.
           </li>
           <li>
             <b>Your API keys.</b> If you save your own Groq, Google Gemini,

@@ -80,9 +80,14 @@ const intro = (
   </div>
 );
 
+// A missing table or column means that a database update, which is run by hand,
+// is still to come.
+export const notUpdated = (e: unknown) =>
+  [Object(e).code, Object(Object(e).cause).code].some((code) =>
+    ["42P01", "42703"].includes(code),
+  );
 // A page that needs an account and its own tables. In local mode there are no
-// accounts, and a missing table or column (42P01, 42703) means that the
-// database update, which is run by hand, is still to come.
+// accounts.
 export async function accountPage(
   title: string,
   about: ReactNode,
@@ -94,8 +99,7 @@ export async function accountPage(
     try {
       return await page();
     } catch (e) {
-      const codes = [Object(e).code, Object(Object(e).cause).code];
-      if (!codes.includes("42P01") && !codes.includes("42703")) throw e;
+      if (!notUpdated(e)) throw e;
       note =
         "This page isn’t ready yet: its database update hasn’t been applied. Run the newest file in the drizzle folder, then reload.";
     }

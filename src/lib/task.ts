@@ -1,7 +1,7 @@
 // Tasks: a piece of real work, the expert's own best answer (the golden
 // answer) and the rubric it is graded with. An AI grades that answer three
-// times. Full marks every time show that the answer is complete and the
-// rubric clear. Then AI attempts the task itself, and should lose points.
+// times. Full marks every time show that its grade is repeatable, not that the
+// answer is right. Then AI attempts the task itself, and should lose points.
 // No SDK or database imports, so pages can load it.
 import {
   costUsd,
@@ -14,6 +14,7 @@ import {
   aiModels,
   codeFee,
   isOpen,
+  modelName,
   outcome,
   tryLimits,
   typicalTry,
@@ -285,7 +286,7 @@ export function checkResult(tries: Grading[]): Outcome {
     return {
       state: "passed",
       label: `Full marks ${full} of ${GRADINGS} times`,
-      text: "Your answer is complete, and the rubric is clear enough to give the same grade every time. Now see if AI can do the task.",
+      text: "The AI gave your answer the same grade every time. That doesn’t prove the answer is right: it can make the same mistake three times. Now see how AI does on the task.",
     };
   if (full < graded.length)
     return {
@@ -307,21 +308,40 @@ export type TaskTry = Omit<Try, "id" | "checkedBy"> & {
   attempt: boolean;
 };
 // Where a task stands. The models' own attempts count once the golden answer
-// has passed. One model that loses points is then enough, unless it got full
-// marks another time.
+// has passed. It says what happened in them and no more: a few tries of one
+// model don't show how hard a task is.
 export function taskResult(tries: TaskTry[]): Outcome {
   const check = checkResult(tries.filter((t) => !t.attempt));
   const attempts = tries.filter((t) => t.attempt);
   if (check.state !== "passed" || !attempts.length) return check;
-  const lost = attempts.filter(
-    (t) =>
-      t.verdict === "wrong" &&
-      !attempts.some((a) => a.verdict === "solved" && a.model === t.model),
-  );
-  if (!lost.length || attempts.some(isOpen)) return outcome(attempts);
-  const luck = " One try can be luck, so let it try again to be sure.";
+  const graded = attempts.filter(isGraded);
+  if (!graded.length || attempts.some(isOpen)) return outcome(attempts);
+  // The model that lost points most often comes first.
+  const [worst, ...others] = [...new Set(graded.map(modelName))]
+    .map((name) => {
+      const own = graded.filter((t) => modelName(t) === name);
+      const lost = own.filter((t) => t.verdict === "wrong").length;
+      const did = lost
+        ? `lost points in ${lost}`
+        : `got full marks in ${own.length}`;
+      return {
+        lost,
+        all: own.length,
+        said: `${name} ${did} of ${own.length} tries`,
+      };
+    })
+    .sort((a, b) => b.lost / b.all - a.lost / a.all || b.all - a.all);
+  const always = worst.lost === worst.all;
+  const text = !worst.lost
+    ? "By your rubric, AI can already do this task. Make it harder and check it again."
+    : !always
+      ? "It can also get full marks, so the task isn’t reliably hard for it."
+      : worst.all > 1
+        ? "It happened every time, so it is repeatable for this model. How hard the task is for others stays open."
+        : "That is one observation, not proof that the task is hard. Let AI try again to see if it happens every time.";
   return {
-    ...outcome(lost),
-    text: `AI lost points, so this task is hard enough.${lost.length > 1 ? "" : luck}`,
+    state: !always ? "solved" : worst.all > 1 ? "stumped" : "unknown",
+    label: worst.said,
+    text: [...others.map((m) => m.said + "."), text].join(" "),
   };
 }

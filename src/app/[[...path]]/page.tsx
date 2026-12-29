@@ -67,6 +67,7 @@ import {
 } from "../connections";
 import { BATCH_SIZE, groupLimit } from "@/lib/limits";
 import { describeDecision } from "@/lib/decisions";
+import { revisionNumber } from "@/lib/review";
 import { timeEstimate } from "@/lib/quota";
 import type { Run, Dataset, Measures, TableColumns } from "@/lib/db/schema";
 import {
@@ -737,6 +738,7 @@ export default async function Page({
     status?: string;
     q?: string;
     from?: string;
+    revision?: string;
   }>;
 }) {
   const [section = "", id, extra] = (await params).path || [];
@@ -1066,6 +1068,7 @@ export default async function Page({
           member={!guest && access.role === "member"}
           id={id}
           page={page}
+          revision={q.revision ? revisionNumber(q.revision) : undefined}
         />
       );
     if (section === "connections") {

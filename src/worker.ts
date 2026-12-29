@@ -1,7 +1,8 @@
 import { db, limit } from "./lib/db/store";
-import { runWorker } from "./lib/db/scheduler";
+import { runWorker, workerWake } from "./lib/db/scheduler";
 import { runImporter } from "./lib/db/imports";
 import { runAiTests } from "./lib/db/ai-worker";
+import { runReviews } from "./lib/db/review-worker";
 import { MAX_PARALLEL } from "./lib/limits";
 import { keysEnabled, workspaceKey } from "./lib/db/provider-keys";
 import { workerScope } from "./lib/db/worker-health";
@@ -23,6 +24,8 @@ for (const signal of ["SIGINT", "SIGTERM"])
     shutdown.abort();
   });
 
+// Reviews start at once, like runs, when the database can signal them.
+const reviews = workerWake();
 log(`Worker started: scope ${scope}, up to ${width} model calls at once.`);
 Promise.all([
   runImporter(conn, shutdown.signal),
@@ -31,6 +34,7 @@ Promise.all([
     scope,
     signal: shutdown.signal,
     listenUrl: process.env.WORKER_LISTEN_URL,
+    onWake: reviews.wake,
     log,
   }),
   // Test against AI needs personal keys and a host that stays up. One try
@@ -39,6 +43,10 @@ Promise.all([
   keysEnabled() && !process.env.VERCEL
     ? runAiTests(conn, { signal: shutdown.signal, log })
     : null,
+  // The free checks of Review task need no key, but memory for their files.
+  process.env.VERCEL
+    ? null
+    : runReviews(conn, { signal: shutdown.signal, log, ...reviews }),
 ]).finally(() => {
   log("Worker stopped.");
   return conn.$client.end();

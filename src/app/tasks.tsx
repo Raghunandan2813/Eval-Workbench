@@ -10,6 +10,7 @@ import {
   Delete,
   Entries,
   Head,
+  notUpdated,
   Reply,
   Spent,
   spentOn,
@@ -17,6 +18,7 @@ import {
   TryPanel,
 } from "./ai-tests";
 import { WorkspaceLink as Link } from "./navigation";
+import { Review } from "./review";
 import { TaskForm } from "./task-form";
 import { groupLimits, type AiProvider } from "@/lib/ai-models";
 import {
@@ -27,6 +29,7 @@ import {
   tryOrder,
 } from "@/lib/ai-test";
 import { savedProviders, stampOf, type TryView } from "@/lib/db/ai-tests";
+import { getReview, reviewStampOf } from "@/lib/db/reviews";
 import { monthSpendUsd } from "@/lib/db/spend";
 import { db } from "@/lib/db/store";
 import { getTask, taskList } from "@/lib/db/tasks";
@@ -51,9 +54,9 @@ const intro = (
     <ClipboardCheck aria-hidden size={22} />
     <p>
       Write a task from your own work, your best answer, and the rubric it is
-      graded with. An AI grades your answer three times. Full marks every time
-      show that the answer is complete and the rubric is clear. Then AI does the
-      task itself, and should lose points.
+      graded with. A free review shows what is missing. Then an AI grades your
+      answer three times, to see if its grade stays the same, and does the task
+      itself.
     </p>
   </div>
 );
@@ -62,7 +65,14 @@ const all = (
     All tasks
   </Link>
 );
-type Props = { owner: string; member: boolean; id?: string; page: number };
+type Props = {
+  owner: string;
+  member: boolean;
+  id?: string;
+  page: number;
+  // An earlier version of the task to show the review of.
+  revision?: number;
+};
 
 export function Tasks(props: Props) {
   const { id } = props;
@@ -136,23 +146,26 @@ function Steps({ provider, spent }: { provider?: AiProvider; spent: number }) {
           </p>
         </li>
         <li>
-          <b>{model.name} grades your answer</b>
+          <b>WorkBench reviews it for free</b>
           <p>
-            Three separate times, line by line, with a reason for each line.
+            It finds what is missing or doesn’t fit together, and says what
+            nobody has proven yet. No AI is asked.
           </p>
         </li>
         <li>
-          <b>Full marks every time?</b>
+          <b>{model.name} grades your answer</b>
           <p>
-            Then the answer is complete and the rubric is clear. If not, fix the
-            lines it lost and check it again.
+            Three separate times, line by line, with a reason for each line.
+            Full marks every time show that its grade is repeatable. They don’t
+            prove that your answer is right.
           </p>
         </li>
         <li>
           <b>AI does the task itself</b>
           <p>
             It gets only the task and its input files, and your rubric grades
-            its answer. If it loses points, the task is hard enough.
+            its answer. One try shows what happened once, not how hard the task
+            is.
           </p>
         </li>
       </ol>
@@ -165,23 +178,37 @@ function Steps({ provider, spent }: { provider?: AiProvider; spent: number }) {
   );
 }
 
-async function task({ owner, member, id }: Props & { id: string }) {
-  const [found, keys, spent] = await Promise.all([
+async function task({ owner, member, id, revision }: Props & { id: string }) {
+  const [found, keys, spent, review] = await Promise.all([
     getTask(db!, owner, id),
     savedProviders(db!, owner),
     monthSpendUsd(db!, owner),
+    getReview(db!, owner, id, revision).catch((e) => {
+      if (!notUpdated(e)) throw e;
+      return undefined;
+    }),
   ]);
-  if (!found) notFound();
+  if (!found || (revision && !review)) notFound();
   const { owner: _, tries, ...saved } = found;
   const attempts = tries.filter((t) => t.attempt);
   const gradings = tries.filter((t) => !t.attempt);
   const { state } = checkResult(gradings);
   const checking = tries.some(isOpen);
+  const last = review?.versions[0];
+  const reviewing = !!last && /queued|running/.test(last.status);
+  const stamp = stampOf(tries) + "|" + reviewStampOf(review ?? null);
   return (
     <>
-      <Head title={saved.title}>{all}</Head>
+      <Head title={saved.title}>
+        <a className="btn secondary" href="#review">
+          Review
+        </a>
+        {all}
+      </Head>
       <Banner result={taskResult(tries)} />
-      {checking && <Watch id={id} stamp={stampOf(tries)} />}
+      {(checking || reviewing) && (
+        <Watch id={id} stamp={stamp} quick={reviewing} />
+      )}
       <div className={"ai-columns" + (tries.length ? " task-graded" : "")}>
         <TaskForm
           submission={crypto.randomUUID()}
@@ -211,9 +238,15 @@ async function task({ owner, member, id }: Props & { id: string }) {
           {!tries.length && <Steps provider={keys[0]} spent={spent} />}
         </div>
       </div>
+      <Review
+        task={saved}
+        member={member}
+        review={review}
+        old={!!review && review.number !== last!.number}
+      />
       {member && (
         <Delete id={id} what="task">
-          Its text, files and grades are deleted for good.
+          Its text, files, grades and reviewed versions are deleted for good.
         </Delete>
       )}
     </>
@@ -239,9 +272,9 @@ function LetAiTry({
       <p>
         {aiModels[first].name} gets only the task
         {files && " and its input files"}, and your rubric grades the answer it
-        writes. If it loses points, the task is hard enough. If it gets full
-        marks, {aiModels[next].name} tries too
-        {!keys.includes(next) && `, if you add ${aKey(next)}`}.
+        writes. If it gets full marks, {aiModels[next].name} tries too
+        {!keys.includes(next) && `, if you add ${aKey(next)}`}. A lost point is
+        one observation, so let it try again before you call the task hard.
         {task.files.some((f) => f.golden) &&
           " AI can only answer with text for now, so it always loses a line about the file itself, such as its name."}
       </p>
