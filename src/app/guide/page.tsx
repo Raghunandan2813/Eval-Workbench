@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import { publicMetadata } from "@/lib/seo";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Brand } from "../brand";
@@ -70,10 +70,7 @@ import {
 } from "@/lib/task";
 import { rowReason } from "@/lib/why";
 
-export const metadata: Metadata = {
-  title: "Guide · Eval Workbench",
-  description: "How to use every part of Eval Workbench, step by step.",
-};
+export const metadata = publicMetadata("/guide");
 
 // A public page with no data, built once. Its limits and messages come
 // from the code that applies them, so the guide can't drift from the app.

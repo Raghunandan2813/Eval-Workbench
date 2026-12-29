@@ -1,14 +1,13 @@
 import type { Metadata } from "next";
 import "./globals.css";
-import { configuredSite } from "@/lib/site";
+import { configuredSite, publicSite } from "@/lib/site";
 import { ThemeScript } from "./theme";
-const site = configuredSite();
-// Search results and link previews show this, with opengraph-image.jpg.
+// Account pages and private workspaces inherit noindex. The public landing
+// page, guide and privacy policy opt into indexing individually.
 export const metadata: Metadata = {
-  metadataBase: site ? new URL(site) : null,
+  metadataBase: new URL(configuredSite() ?? publicSite),
   title: "Eval Workbench",
-  description:
-    "Eval Workbench compares your chatbot’s replies with the answers you expect. Spot mistakes on either side. Try it with a CSV, no account needed.",
+  robots: { index: false, follow: false },
 };
 // The look: the one picked in theme.tsx, or else the device's. This runs before
 // the page first shows, so a dark page never flashes light. A pick counts from
