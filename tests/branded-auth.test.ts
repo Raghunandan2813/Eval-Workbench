@@ -128,6 +128,10 @@ test("Each email template uses its own purpose and keeps the one-time token out 
   for (const type of ["signup", "recovery"]) {
     const html = readFileSync("deploy/email/" + type + ".html", "utf8");
     assert.doesNotMatch(html, /supabase|vercel|ConfirmationURL/i);
+    const logos = [...html.matchAll(/<img\b[^>]*src="([^"]+)"/gi)];
+    assert.deepEqual(logos.map((match) => match[1]), [publicSite + "/icon.png"]);
+    assert.match(html, />Eval Workbench<\/td>/);
+    assert.doesNotMatch(html, /&#9745;/);
     assert.ok(
       html.includes(
         publicSite +
