@@ -16,7 +16,8 @@ type Inputs = {
   closing: Count[];
   receipts: Count[];
   products: Set<string>;
-  // The zone of each location.
+  // The zone of each location. One that is in two has "BAY or SHELF", which no
+  // direction allows.
   zones: Map<string, string>;
 };
 type Entry = Place & {
@@ -125,12 +126,19 @@ const plain = (value: unknown) =>
   text(value)
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
-// "1,250" is a whole number. "1,25", "12.5" and "?" aren't.
+// "1,250", "+29" and "−29" are whole numbers. "1,25", "12.5" and "?" aren't.
 function units(value: unknown): Units {
-  if (!/^-?(\d+|\d{1,3}(,\d{3})+)$/.test(text(value))) return null;
-  const n = Number(text(value).replaceAll(",", ""));
+  const said = text(value).replace(/^[−–]/, "-");
+  if (!/^[+-]?(\d+|\d{1,3}(,\d{3})+)$/.test(said)) return null;
+  const n = Number(said.replaceAll(",", ""));
   return Number.isSafeInteger(n) ? n : null;
 }
+// A count or a delivery can't be less than 0. Only a net movement can.
+const stock = (said: string) => (/^[-−–]/.test(said) ? null : units(said));
+// The number at the start of a cell, as in "1.5" or "+19 units". "" for
+// "unknown" or "? (5 ordered)".
+const amount = (said: string) =>
+  /^[~≈(]*([-−–+]?\d([\d.,]*\d)?)/.exec(said)?.[1] ?? "";
 
 // Compared without case, spaces and signs.
 const COUNTED = ["units", "quantity", "qty", "count"];
@@ -147,6 +155,7 @@ const headings = {
   screen: ["screen", "screencheck", "comparison"],
 };
 type Field = keyof typeof headings;
+type Columns = { [K in Field]: number };
 const statuses = {
   moved: ["moved", "move", "transfer", "transferred", "settled"],
   unchanged: ["unchanged", "nochange", "same", "ok"],
@@ -167,41 +176,51 @@ type Row = Place & {
   // "D14", for people and in formulas.
   address: (field: Field) => string;
 };
+const lacks = (file: File, fields: Field[]) =>
+  new Unclear(
+    `“${file.name}” needs a table with one column each for ${["product", "location", ...fields].join(", ")}.`,
+  );
 // The first table with a product, a location and these columns, on any sheet.
-function table(file: File, fields: Field[], counted?: Field) {
+// Without a list of columns it's the fullest one: with the most columns that
+// are known here, and then with the most rows.
+function table(file: File, fields?: Field[], counted?: Field) {
   const sheets = file.read.sheets ?? [];
-  const needed: Field[] = ["product", "location", ...fields];
+  const needed: Field[] = ["product", "location", ...(fields ?? [])];
+  const found: { sheet: Sheet; head: number; at: Columns }[] = [];
   for (const sheet of sheets)
-    for (const [head, titles] of sheet.rows.slice(0, 20).entries()) {
-      const at = {} as { [K in Field]: number };
-      for (const field of needed) {
+    for (const [head, cells] of sheet.rows.slice(0, 20).entries()) {
+      const titles = cells.map(plain);
+      const at = {} as Columns;
+      for (const field of Object.keys(headings) as Field[]) {
         const names = headings[field].concat(field === counted ? COUNTED : []);
-        const own = titles.map((t) => names.includes(plain(t)));
+        const own = titles.map((t) => names.includes(t));
         // Two columns with the same meaning are as unclear as none.
         if (own.filter(Boolean).length === 1) at[field] = own.indexOf(true);
       }
-      if (!needed.every((field) => field in at)) continue;
-      const on = file.name + (sheets.length > 1 ? `, sheet ${sheet.name}` : "");
-      const rows = sheet.rows.flatMap((cells, row): Row[] => {
-        const value = (field: Field) => cells[at[field]];
-        const [product, location] = [
-          id(value("product")),
-          id(value("location")),
-        ];
-        if (row <= head || !(product || location)) return [];
-        const address = (field: Field) => columnName(at[field]) + (row + 1);
-        const where = `${on}, row ${row + 1}`;
-        return [{ product, location, where, row, value, address }];
-      });
-      if (rows.length > MAX_RECORDS)
-        throw new Unclear(
-          `“${file.name}” has more than ${num(MAX_RECORDS)} rows. WorkBench can’t compare that many yet.`,
-        );
-      return { sheet, rows };
+      if (needed.every((field) => field in at)) found.push({ sheet, head, at });
     }
-  throw new Unclear(
-    `“${file.name}” needs a table with one column each for ${needed.join(", ")}.`,
-  );
+  if (!found.length) throw lacks(file, fields ?? []);
+  const size = (at: Columns) => Object.keys(at).length;
+  if (!fields)
+    found.sort(
+      (a, b) =>
+        size(b.at) - size(a.at) || b.sheet.rows.length - a.sheet.rows.length,
+    );
+  const [{ sheet, head, at }] = found;
+  const on = file.name + (sheets.length > 1 ? `, sheet ${sheet.name}` : "");
+  const rows = sheet.rows.flatMap((cells, row): Row[] => {
+    const value = (field: Field) => cells[at[field]];
+    const [product, location] = [id(value("product")), id(value("location"))];
+    if (row <= head || !(product || location)) return [];
+    const address = (field: Field) => columnName(at[field]) + (row + 1);
+    const where = `${on}, row ${row + 1}`;
+    return [{ product, location, where, row, value, address }];
+  });
+  if (rows.length > MAX_RECORDS)
+    throw new Unclear(
+      `“${file.name}” has more than ${num(MAX_RECORDS)} rows. WorkBench can’t compare that many yet.`,
+    );
+  return { sheet, rows, has: (field: Field) => field in at };
 }
 function statusOf(row: Row) {
   const said = row.value("status");
@@ -212,6 +231,11 @@ function statusOf(row: Row) {
   );
 }
 
+// A file without any deliveries, at most with attributes around the gap.
+const empty = (node: unknown): boolean =>
+  !node ||
+  (typeof node === "object" &&
+    Object.entries(node).every(([k, v]) => k.startsWith("@") || empty(v)));
 // Every element of the deliveries file that names a product and a location is
 // one delivery line, whatever is around it.
 function deliveries(file: File) {
@@ -239,13 +263,13 @@ function deliveries(file: File) {
     lines.push({
       product: id(product),
       location: id(location),
-      units: units(said),
+      units: stock(said),
       said,
       where,
     });
   };
   walk(file.read.value, "");
-  if (lines.length) return lines;
+  if (lines.length || empty(file.read.value)) return lines;
   throw new Unclear(
     `“${file.name}” needs an element with a product, a location and units for each delivery line.`,
   );
@@ -269,14 +293,19 @@ export function readInputs(files: Slots): Inputs {
   const counts = (slot: "opening" | "closing") =>
     table(files[slot], [slot], slot).rows.map((row) => {
       const said = text(row.value(slot));
-      return { ...row, units: units(said), said };
+      return { ...row, units: stock(said), said };
     });
+  const zones = new Map<string, string>();
+  for (const [location, zone] of catalog(files.catalog, "location")) {
+    const all = new Set([...(zones.get(location)?.split(" or ") ?? []), zone]);
+    zones.set(location, [...all].filter(Boolean).join(" or "));
+  }
   return {
     opening: counts("opening"),
     closing: counts("closing"),
     receipts: deliveries(files.deliveries),
     products: new Set(catalog(files.catalog, "product").map(([own]) => own)),
-    zones: new Map(catalog(files.catalog, "location")),
+    zones,
   };
 }
 
@@ -407,7 +436,8 @@ export function check(
     const inputs = readInputs(files);
     const { opening, closing, receipts, products, zones } = inputs;
     // The directions were typed by hand. With a wrong one, nothing fits.
-    const known = [...new Set(zones.values())];
+    const locations = catalog(files.catalog, "location");
+    const known = [...new Set(locations.map(([, zone]) => zone))];
     const typo = directions.flat().find((zone) => !known.includes(zone));
     if (typo || !directions.length)
       throw new Unclear(
@@ -421,6 +451,14 @@ export function check(
         const expected = `the zone ${zone} of an allowed direction`;
         miss("RI-01", files.rules.name, expected, "no such word");
       }
+    for (const [location, zone] of zones)
+      if (!zone || zone.includes(" or "))
+        miss(
+          "RI-01",
+          files.catalog.name,
+          "one zone for " + location,
+          zone || "none",
+        );
     for (const list of [opening, closing, receipts]) {
       const seen = new Set<string>();
       const counted = list !== receipts;
@@ -430,9 +468,9 @@ export function check(
             ? "a product and a location of the catalog"
             : counted && seen.has(keyOf(c))
               ? "one count for each record"
-              : c.units === null
-                ? (counted || c.said) && "a whole number of units"
-                : c.units < 0 && "0 units or more";
+              : c.units === null &&
+                (counted || c.said) &&
+                "a whole number of units, 0 or more";
         const said = `${nameOf(c)}: ${c.said || "nothing"}`;
         if (expected) miss("RI-01", c.where, expected, said);
         seen.add(keyOf(c));
@@ -451,8 +489,9 @@ export function check(
     );
 
     const { golden } = files;
+    const { sheet, rows, has } = table(golden);
     const by = new Map<string, Row[]>();
-    for (const row of table(golden, []).rows)
+    for (const row of rows)
       if (row.product && row.location)
         by.set(keyOf(row), [...(by.get(keyOf(row)) ?? []), row]);
     for (const [key, e] of entries)
@@ -475,21 +514,23 @@ export function check(
           nameOf(first),
         );
     }
-    end("RI-02", `All ${num(entries.size)} records have exactly one row.`);
+    end(
+      "RI-02",
+      `All ${num(entries.size)} records have exactly one row on the sheet “${sheet.name}”.`,
+    );
     // The golden rows beside what they should say. Only a record with one row
     // is compared further, so one mistake isn't reported twice.
     const compared = (fields: Field[]) => {
-      const { sheet, rows } = table(golden, fields);
-      const pairs = rows.flatMap((row) => {
+      if (!fields.every(has)) throw lacks(golden, fields);
+      return rows.flatMap((row) => {
         const e = entries.get(keyOf(row));
         return e && by.get(keyOf(row))?.length === 1 ? [{ ...row, e }] : [];
       });
-      return { sheet, pairs };
     };
 
     group(["RI-03", "RI-04", "RI-10"], () => {
       const numbers = ["opening", "closing", "received", "net"] as const;
-      const { sheet, pairs } = compared([...numbers]);
+      const pairs = compared([...numbers]);
       let unknown = 0;
       let typed = false;
       for (const { e, where, value, address } of pairs) {
@@ -509,12 +550,12 @@ export function check(
           if (
             e.received === null &&
             /^(received|net)$/.test(field) &&
-            units(said) !== null
+            amount(said)
           )
             miss(
               "RI-04",
               at,
-              `no number for ${nameOf(e)}: a delivery has no units`,
+              `no number for ${nameOf(e)}: the units received aren’t known`,
               `${field} ${said}`,
             );
         }
@@ -546,7 +587,7 @@ export function check(
           : "No delivery is missing its units.",
       );
       const reason =
-        "These formulas use other sheets or table columns, so WorkBench can’t tell if a changed receipt changes them.";
+        "These formulas use other sheets, names, table columns or long ranges, so WorkBench can’t tell if a changed receipt changes them.";
       end(
         "RI-10",
         `The net movement of ${many(pairs.length - unknown, "record")} is a formula with its units received. The formulas were read, not calculated.`,
@@ -555,7 +596,7 @@ export function check(
     });
 
     group(["RI-05", "RI-06", "RI-07", "RI-12"], () => {
-      const { sheet, pairs } = compared(["status", "from", "to"]);
+      const pairs = compared(["status", "from", "to"]);
       const ways = directions.map((way) => way.join(" to "));
       const say = (status: Status, from: string, to: string) =>
         status +
@@ -652,7 +693,7 @@ export function check(
       mistakes = [...entries.values()].filter(
         (e) => right(e) !== "agrees",
       ).length;
-      for (const { e, where, value } of compared(["screen"]).pairs)
+      for (const { e, where, value } of compared(["screen"]))
         if (wordFor(verdicts, value("screen")) !== right(e))
           miss(
             "RI-08",
@@ -677,61 +718,89 @@ export function check(
         ["mistakes of the list", mistakes, ["listmistakes", "disagreements"]],
       ];
       const about = `Worked out from the input files alone: ${labels.flatMap(([name, n]) => (n === undefined ? [] : [`${num(n)} ${name}`])).join(", ")}.`;
-      let stated = 0;
+      const [stated, unread] = [new Set<string>(), new Set<string>()];
       for (const { name, rows } of golden.read.sheets!)
         for (const [row, cells] of rows.entries())
           for (const [i, cell] of cells.entries()) {
             const [what, right] =
               labels.find(([, , own]) => own.includes(plain(cell))) ?? [];
-            const said = units(cells[i + 1]);
-            if (right === undefined || said === null) continue;
-            stated++;
-            if (said !== right)
+            const said = text(cells[i + 1]);
+            if (!what || right === undefined || !said) continue;
+            (amount(said) ? stated : unread).add(what);
+            if (amount(said) && units(amount(said)) !== right)
               miss(
                 "RI-09",
                 `${golden.name}, sheet ${name}, row ${row + 1}`,
                 `${num(right)} ${what}`,
-                num(said),
+                said,
               );
           }
-      if (!stated)
+      const [open] = [...unread].filter((what) => !stated.has(what));
+      if (!wrong["RI-09"] && (open || !stated.size))
         throw new Unclear(
-          `“${golden.name}” has no totals WorkBench knows, such as “Moves” or “Open records” with a number beside it. ${about}`,
+          `“${golden.name}” has ${open ? `no number beside its ${open}` : "no totals WorkBench knows, such as “Moves” or “Open records” with a number beside it"}. ${about}`,
         );
-      end("RI-09", `${many(stated, "total")} compared. ${about}`);
+      end("RI-09", `${many(stated.size, "total")} compared. ${about}`);
     });
   });
   return found;
 }
 
+// The cells and ranges of its own sheet that a formula names. The end of
+// Deliveries!A1:E2 isn't one.
+const LOCAL =
+  /(?<![\p{L}\p{N}_.!:$])\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?\b/gu;
+const ranges = (formula: string) =>
+  [...formula.matchAll(LOCAL)].map(([, c1, r1, c2 = c1, r2 = r1]) => {
+    const [x1, x2] = [c1, c2].map(columnNumber).sort((a, b) => a - b);
+    const [y1, y2] = [+r1, +r2].sort((a, b) => a - b);
+    return { x1, x2, y1, y2 };
+  });
 // If the formula in one cell uses another cell, directly or through others on
 // its sheet. Nothing is calculated.
 function follow(sheet: Sheet, from: string, to: string) {
-  const [, column, row] = /^([A-Z]+)(\d+)$/.exec(to)!;
-  const todo = [from];
-  let elsewhere = false;
-  for (const at of todo.values()) {
-    const formula = (sheet.formulas?.get(at) ?? "").replace(/"[^"]*"/g, "");
-    // Another sheet, or a column of an Excel table.
-    if (/[![]/.test(formula)) elsewhere = true;
-    for (const [, c1, r1, c2 = c1, r2 = r1] of formula.matchAll(
-      /(?<![!\w])\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?/g,
-    )) {
-      const [first, own, last] = [c1, column, c2].map(columnNumber);
-      if (first <= own && own <= last && +r1 <= +row && +row <= +r2)
-        return "yes";
-      const next = c1 + r1;
-      if (next === c2 + r2 && !todo.includes(next) && todo.length < 50)
-        todo.push(next);
+  const [own] = ranges(to);
+  const todo = new Set([from]);
+  // How many more cells it looks at.
+  let budget = 500;
+  let unclear = false;
+  for (const at of todo) {
+    // Without texts, names of sheets and functions, such as LOG10. Two stay,
+    // because they work out themselves which cells they use.
+    const formula = (sheet.formulas?.get(at) ?? "").replace(
+      /"[^"]*"|'[^']*'|\b(?!INDIRECT|OFFSET)[\w.]+\(|\b(TRUE|FALSE)\b/g,
+      "(",
+    );
+    const used = ranges(formula);
+    if (
+      used.some(
+        ({ x1, x2, y1, y2 }) =>
+          x1 <= own.x1 && own.x1 <= x2 && y1 <= own.y1 && own.y1 <= y2,
+      )
+    )
+      return "yes";
+    // Another sheet, a name, a whole column or row, or a column of a table.
+    if (/[\p{L}[!:]/u.test(formula.replace(LOCAL, ""))) unclear = true;
+    for (const { x1, x2, y1, y2 } of used) {
+      const size = (x2 - x1 + 1) * (y2 - y1 + 1);
+      if (size > budget) {
+        unclear = true;
+        continue;
+      }
+      budget -= size;
+      for (let x = x1; x <= x2; x++)
+        for (let y = y1; y <= y2; y++)
+          if (sheet.formulas?.has(columnName(x) + y))
+            todo.add(columnName(x) + y);
     }
   }
-  return elsewhere ? "elsewhere" : "no";
+  return unclear ? "unclear" : "no";
 }
 
 export const retailInventory = {
   id: "retail-inventory",
   name: "Retail inventory handoff",
-  version: 1,
+  version: 2,
   about:
     "For a stock handoff between two counts. The golden workbook needs one row for each product and location, with the columns Product, Location, Opening, Closing, Received, Net, Status, From, To and Screen.",
   rules,

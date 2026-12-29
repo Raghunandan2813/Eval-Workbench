@@ -235,7 +235,13 @@ The web app only checks the texts. `npm run worker` opens the files, two reviews
 
 An account can have three reviews in line, and a task 100 versions. A file is stored once for all versions of an account, and versions count toward its 20 MiB. Deleting a task deletes them.
 
-To deploy, apply [0009_task_reviews.sql](drizzle/0009_task_reviews.sql), then update the web app and the worker. It adds the RLS-protected tables `task_blobs`, `task_revisions`, `task_revision_files`, `task_reviews` and `task_findings`, and changes no other table. Without it, tasks work as before and the page says that the review isn't ready. An older worker leaves reviews in line, and Vercel's worker doesn't run them. To go back, deploy the version before; the new tables can stay.
+To deploy, apply [0009_task_reviews.sql](drizzle/0009_task_reviews.sql), then update the web app and the worker. It adds the RLS-protected tables `task_blobs`, `task_revisions`, `task_revision_files`, `task_reviews` and `task_findings`, and changes no other table. Without it, tasks work as before and the page says that the review isn't ready. An older worker leaves reviews in line, and Vercel's worker doesn't run them. To go back, deploy the version before. The new tables can stay, but that version doesn't know them: when someone deletes a task, the frozen copies of its files are left. This deletes them, and is safe at any time:
+
+```sql
+delete from task_blobs b where not exists (
+  select 1 from task_revision_files f where f.owner_id = b.owner_id and f.hash = b.hash
+);
+```
 
 `npm run test:review` runs the whole flow in a browser on this computer, after a build. With `-- --speed` it measures 100 reviews of 80 records.
 

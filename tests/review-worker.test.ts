@@ -1,6 +1,8 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { buildSync } from "esbuild";
 import { fixture } from "./database";
 import { deleteTest } from "../src/lib/db/ai-tests";
 import { runChannel } from "../src/lib/db/queue-status";
@@ -24,7 +26,7 @@ import {
   saveTask,
   taskFile,
 } from "../src/lib/db/tasks";
-import { pack, small } from "./retail-pack";
+import { docx, pack, small } from "./retail-pack";
 import {
   live,
   plainSpec,
@@ -146,6 +148,33 @@ test("one broken file doesn't stop the checks of the others", async () => {
   );
 });
 
+test("a file that ends its thread is the one that is blamed, also when it opened before", async () => {
+  // A small file with 100,000 paragraphs needs more memory than a thread has.
+  const rules = await docx(Array(100_000).fill("x"));
+  const task = await t.newTask("nia", await pack(small, { over: { rules } }));
+  await reviewTask(t.conn, "nia", task.id, task.changedAt, spec);
+  await t.work();
+  let seen = await t.report("nia", task.id);
+  assert.match(
+    seen.rule("RI-02").reason,
+    /needs “business rules.docx”, which couldn’t be opened/,
+  );
+  const [bad] = seen.findings.filter((f) => f.place === "business rules.docx");
+  assert.match(bad.reason, /too much time or memory/);
+  assert.equal(seen.of("pass").filter((f) => /^F-01/.test(f)).length, 6);
+  // Next to it is a new file, and this time it's the only one in line.
+  await t.pg.query(
+    "update task_findings set execution = 'done', conclusion = 'pass' where owner_id = 'nia' and place = $1",
+    [bad.place],
+  );
+  const later = await t.edit("nia", task, {}, t.golden(t.wrong));
+  await reviewTask(t.conn, "nia", task.id, later.changedAt, spec);
+  await t.work();
+  seen = await t.report("nia", task.id);
+  assert.equal(seen.of("pass").filter((f) => /^F-01/.test(f)).length, 7);
+  assert.match(seen.rule("RI-02").reason, /needs “business rules.docx”/);
+});
+
 test("each account has its turn, and only a few reviews in line", async () => {
   const tasks = [];
   for (let i = 0; i <= MAX_OPEN_REVIEWS; i++)
@@ -226,6 +255,20 @@ test("frozen files count toward the account's storage, and deleting a task delet
     "task_findings",
   ])
     assert.equal(await t.count(`${table} where owner_id = 'lea'`), 0, table);
+  // The version before only deletes the task. The README has the rest, and
+  // leaves the files that another version still needs.
+  const last = await t.newTask("lea", big("old.txt", "z"));
+  for (const task of [last, drafts[1]])
+    assert.deepEqual(await ask(task), { number: 1 });
+  await t.work();
+  await t.pg.query("delete from ai_tasks where id = $1", [last.id]);
+  assert.equal(await t.count("task_blobs where owner_id = 'lea'"), 2);
+  const others = await t.count("task_blobs where owner_id <> 'lea'");
+  await t.pg.query(
+    /^delete from task_blobs[^;]+/m.exec(readFileSync("README.md", "utf8"))![0],
+  );
+  assert.equal(await t.count("task_blobs where owner_id = 'lea'"), 1);
+  assert.equal(await t.count("task_blobs"), others + 1);
 });
 
 // It has looked once and sleeps before the review is there. Then the database's
@@ -266,6 +309,23 @@ for (const [owner, how, pollMs] of [
   });
 
 test("a review calls no model, adds no try and spends nothing", async () => {
+  // The files are opened in threads, which `calls` doesn't see. Nothing in
+  // their code can reach another host or program.
+  const { metafile, outputFiles } = buildSync({
+    entryPoints: ["src/lib/review-thread.ts"],
+    ...{ bundle: true, platform: "node", write: false, metafile: true },
+  });
+  const uses = Object.values(metafile.inputs)
+    .flatMap((file) => file.imports)
+    .flatMap((i) => (i.external ? [i.path.replace("node:", "")] : []));
+  const harmless =
+    /^(buffer|events|fs|os|path|stream|url|util|worker_threads|zlib)$/;
+  assert.ok(uses.includes("worker_threads"));
+  assert.deepEqual(
+    uses.filter((name) => !harmless.test(name)),
+    [],
+  );
+  assert.doesNotMatch(outputFiles[0].text, /\b(fetch|WebSocket)\(/);
   assert.equal(calls, 0);
   assert.equal(await t.count("ai_tries"), 0);
   assert.equal(await t.count("usage_limits"), 0);

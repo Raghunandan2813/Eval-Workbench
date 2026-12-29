@@ -75,12 +75,17 @@ async function workbook(data: Buffer): Promise<Read> {
     sheets: all,
   };
 }
+// Only cells move. Texts, names of sheets and columns, and LOG10() stay.
 const moved = (formula: string, rows: number, columns: number) =>
   formula.replace(
-    /(\$?)\b([A-Z]{1,3})(\$?)(\d+)\b/g,
-    (_, fixColumn, column, fixRow, row) =>
-      (fixColumn ? "$" + column : columnName(columnNumber(column) + columns)) +
-      (fixRow ? "$" + row : Number(row) + rows),
+    /"[^"]*"|'[^']*'|\[[^\]]*\]|(\$?)\b([A-Z]{1,3})(\$?)(\d+)\b(?!\()/g,
+    (same, fixColumn, column, fixRow, row) =>
+      column
+        ? (fixColumn
+            ? "$" + column
+            : columnName(columnNumber(column) + columns)) +
+          (fixRow ? "$" + row : Number(row) + rows)
+        : same,
   );
 
 // A text file as a table, if it is one: with commas, semicolons, tabs, bars or

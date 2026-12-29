@@ -4423,6 +4423,10 @@ th small {
 details > .review-form {
   margin-top: 14px;
 }
+/* Gone as soon as the task above is saved, or as it was. */
+:root:not(:has([data-unsaved])) .review-unsaved {
+  display: none;
+}
 .review-choices {
   display: grid;
   gap: 10px;

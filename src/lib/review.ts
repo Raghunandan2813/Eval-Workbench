@@ -106,7 +106,7 @@ export function specProblem(spec: Spec) {
 
 // The version of each group of checks. A result is only used again for the
 // same version and the same input.
-const TEXTS = 1;
+const TEXTS = 2;
 const FILES = 1;
 const rule = (
   id: string,
@@ -216,10 +216,12 @@ export const slotsOf = ({ spec, files }: Pick<Frozen, "spec" | "files">) =>
     ),
   }));
 
+// Case, spaces and the punctuation after a word don't make another line. A
+// sign does: "x + y" isn't "x - y".
 const same = (text: string) =>
   text
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .replace(/[.,;:]*(\s+|$)/g, " ")
     .trim();
 const TODO =
   /\b(?:TODO|TBD|FIXME|XXX)\b|\?\?\?|[[<](?:insert|add|your)\b[^\]>\n]*[\]>]|lorem ipsum/i;
@@ -248,17 +250,23 @@ function checkTexts(task: Frozen): Found[] {
       ],
     )
     .filter(([, , place]) => place);
+  const spaced = (text: string) => text.toLowerCase().replace(/\s+/g, " ");
+  const asked = spaced(prompt);
   const kinds = [...FILE_TYPES].join("|");
   const named = [
-    ...prompt.matchAll(
-      new RegExp(`[^\\s"“”'‘’\`,;:()<>|*?\\\\/]+\\.(?:${kinds})\\b`, "gi"),
+    ...asked.matchAll(
+      new RegExp(`[^\\s"“”'‘’\`,;:()<>|*?\\\\/]+\\.(?:${kinds})\\b`, "g"),
     ),
-  ].map(([name]) => name.toLowerCase());
-  const known = files.map((f) => f.name.toLowerCase());
-  const absent = [...new Set(named)].filter(
-    (name) =>
-      !known.some((k) => k.endsWith(name)) &&
-      !spec.deliverable.toLowerCase().includes(name),
+  ];
+  const known = files.map((f) => spaced(f.name));
+  // A name can have spaces, so the words before it count too: a "closing
+  // count.csv" isn't the "opening count.csv" the task asks for.
+  const absent = named.flatMap(({ 0: name, index }) =>
+    known.some(
+      (k) => k.length >= name.length && asked.endsWith(k, index + name.length),
+    ) || spec.deliverable.toLowerCase().includes(name)
+      ? []
+      : [name],
   );
   const twice = lines.filter(
     (l, i) => lines.findIndex((x) => same(x.text) === same(l.text)) < i,
@@ -298,7 +306,11 @@ function checkTexts(task: Frozen): Found[] {
           ? "Every file that the task names is there."
           : "The task names no files.",
       "Add the file, or correct its name in the task.",
-      absent.map((name) => ["Task", "a file called " + name, "no such file"]),
+      [...new Set(absent)].map((name) => [
+        "Task",
+        "a file called " + name,
+        "no such file",
+      ]),
     ),
     found(
       "R-01",

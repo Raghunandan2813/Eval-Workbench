@@ -48,8 +48,8 @@ export function ReviewForm({
   again: boolean;
 }) {
   const [problem, action, busy] = useActionState(review, "");
-  // The saved text that had changes above it.
-  const [unsaved, setUnsaved] = useState("");
+  // Asked for a review while the task above had changes.
+  const [unsaved, setUnsaved] = useState(false);
   const [rules, setRules] = useState(start.rules);
   const set = sets.find((s) => s.id === rules);
   // The report is above the button.
@@ -65,7 +65,7 @@ export function ReviewForm({
       onSubmit={(e) => {
         // The other form on this page has the task's text.
         const wait = !!document.querySelector("[data-unsaved]");
-        setUnsaved(wait ? seen : "");
+        setUnsaved(wait);
         if (wait) return e.preventDefault();
         sent.current = true;
         keepFields(action)(e);
@@ -172,9 +172,9 @@ export function ReviewForm({
           </fieldset>
         </>
       )}
-      {(unsaved === seen || problem) && !busy && (
-        <strong role="alert">
-          {unsaved === seen
+      {(unsaved || problem) && !busy && (
+        <strong role="alert" className={unsaved ? "review-unsaved" : undefined}>
+          {unsaved
             ? "You changed the task above. Save it first, so the review is about the new text."
             : problem}
         </strong>

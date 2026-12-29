@@ -270,7 +270,7 @@ function Report({
               <li key={i}>
                 <Mark state={stateOf(f)} />
                 <div>
-                  <b>{points(line.points)}</b> {line.text}
+                  {!!line.points && <b>{points(line.points)}</b>} {line.text}
                   <small>
                     {own ? `${f.id} ${f.title}` : "You judge it yourself"}:{" "}
                     {states[stateOf(f)].toLowerCase()}
@@ -329,7 +329,7 @@ function Report({
               .map((v) => (
                 <li key={v.number}>
                   <Link
-                    href={`/tasks/${task.id}?revision=${v.number}#review`}
+                    href={`/tasks/${task.id}${v === versions[0] ? "" : `?revision=${v.number}`}#review`}
                     aria-current={v.number === review.number || undefined}
                   >
                     Version {v.number}

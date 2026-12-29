@@ -37,7 +37,7 @@ test("every kind of file the checks know opens and says what it is", async () =>
 
 test("a formula that was filled down is there for each of its cells", async () => {
   const sheet = `<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
-<row r="1"><c r="A1"><v>1</v></c><c r="B1"><f t="shared" ref="B1:B3" si="0">A1*$A$1+A$1</f><v>2</v></c></row>
+<row r="1"><c r="A1"><v>1</v></c><c r="B1"><f t="shared" ref="B1:B3" si="0">A1*$A$1+A$1+LOG10('Q4 A1'!A1)+T[A1]&amp;"A1"</f><v>2</v></c></row>
 <row r="2"><c r="A2"><v>2</v></c><c r="B2"><f t="shared" si="0"/><v>3</v></c></row>
 <row r="3"><c r="A3"><v>3</v></c><c r="B3"><f t="shared" si="0"/><v>4</v></c></row>
 </sheetData></worksheet>`;
@@ -48,9 +48,9 @@ test("a formula that was filled down is there for each of its cells", async () =
   assert.deepEqual(
     [...formulas!],
     [
-      ["B1", "A1*$A$1+A$1"],
-      ["B2", "A2*$A$1+A$1"],
-      ["B3", "A3*$A$1+A$1"],
+      ["B1", `A1*$A$1+A$1+LOG10('Q4 A1'!A1)+T[A1]&"A1"`],
+      ["B2", `A2*$A$1+A$1+LOG10('Q4 A1'!A2)+T[A1]&"A1"`],
+      ["B3", `A3*$A$1+A$1+LOG10('Q4 A1'!A3)+T[A1]&"A1"`],
     ],
   );
 });

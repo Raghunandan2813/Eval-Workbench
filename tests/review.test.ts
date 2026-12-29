@@ -74,7 +74,33 @@ test("the texts are checked without an AI", () => {
       { prompt: "Use old-list.csv and deliveries.xml." },
       "names files",
     ],
+    // The other file with this ending isn't the one that is asked for.
+    [
+      "T-04",
+      "review",
+      { prompt: "Read “opening count.csv”, not early count.csv." },
+      "names files",
+    ],
+    [
+      "T-04",
+      "pass",
+      { prompt: "Read “opening\ncount.csv” and in/Catalog.json." },
+      "Every file",
+    ],
+    // Lines without points are reported, and break nothing else.
+    [
+      "T-01",
+      "fail",
+      { rubric: "+5 Gives the total\nNames the shop\n+3" },
+      "“Names the shop” needs points",
+    ],
     ["R-01", "fail", { rubric: "+5 Says it.\n+2 says  it" }, "more than once"],
+    [
+      "R-01",
+      "pass",
+      { rubric: "+5 Uses x + y.\n+5 Uses x - y.\n+1 Over 5%\n+1 Over 5" },
+      "^4 different lines",
+    ],
     [
       "R-02",
       "review",
@@ -88,9 +114,15 @@ test("the texts are checked without an AI", () => {
     assert.equal(found.conclusion, conclusion, id);
     assert.match(found.reason, new RegExp(reason), id);
   }
+  for (const [i, name] of ["old-list.csv", "count.csv"].entries())
+    assert.deepEqual(
+      instantly(cases[3 + i][2])("T-04").examples!.map((e) => e[1]),
+      ["a file called " + name],
+    );
+  const { examples } = instantly({ ...cases[6][2], spec: plainSpec })("R-02");
   assert.deepEqual(
-    instantly(cases[3][2])("T-04").examples!.map((e) => e[1]),
-    ["a file called old-list.csv"],
+    examples!.map((e) => e[2]),
+    ["Gives the total", "Names the shop", "+3"],
   );
   // Without its files, a rule set doesn't start.
   const missing = plan(frozen({ spec: { ...spec, roles: {} } }));

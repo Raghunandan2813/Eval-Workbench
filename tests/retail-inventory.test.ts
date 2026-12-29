@@ -60,6 +60,15 @@ const moved = (r: Row) => r.status === "moved";
 const controls: [string, (rows: Row[]) => Row[], string[]][] = [
   ["the original", (rows) => rows, []],
   ["reordered rows", (rows) => rows.toReversed(), []],
+  [
+    "signs that were typed",
+    (rows) =>
+      rows.map((r) => ({
+        ...r,
+        net: (Number(r.net) > 0 ? "+" : "") + String(r.net).replace("-", "−"),
+      })),
+    [],
+  ],
   ["a missing row", (rows) => rows.toSpliced(first(rows, moved), 1), ["RI-02"]],
   ["a duplicate row", (rows) => [...rows, rows[first(rows, moved)]], ["RI-02"]],
   [
@@ -76,6 +85,14 @@ const controls: [string, (rows: Row[]) => Row[], string[]][] = [
       const i = first(rows, (r) => r.received === "unknown");
       const net = rows[i].closing - rows[i].opening;
       return at(rows, i, { received: 0, net });
+    },
+    ["RI-04"],
+  ],
+  [
+    "an unknown receipt treated as one and a half",
+    (rows) => {
+      const i = first(rows, (r) => r.received === "unknown");
+      return at(rows, i, { net: "+1.5 units" });
     },
     ["RI-04"],
   ],
@@ -241,11 +258,12 @@ test("units that a delivery doesn't state are unknown, however they are left out
     assert.deepEqual([fail, review], [[], ["RI-12"]], units);
   }
   // Something that isn't a number is unknown too, and worth a look.
-  for (const units of ["n/a", "6.5", "1,25", "about 6", "-3"]) {
+  for (const units of ["n/a", "6.5", "1,25", "about 6", "-3", "−3"]) {
     const line = `<delivery id="D-9"><product>k-104 </product><location>rsv-3</location><units>${units}</units></delivery>`;
-    const { rule } = await run(
+    const { fail, rule } = await run(
       await pack(small, deliveries(`<all>${known}${line}</all>`)),
     );
+    assert.deepEqual(fail, [], units);
     assert.equal(rule("RI-01").conclusion, "review", units);
     assert.match(rule("RI-01").examples![0].join(), /D-9.*K-104 at RSV-3/);
     assert.equal(rule("RI-04").conclusion, "pass", units);
@@ -258,6 +276,20 @@ test("units that a delivery doesn't state are unknown, however they are left out
   const { untested, found } = await run(await pack(small, deliveries(mixed)));
   assert.equal(untested.length, 12);
   assert.match(found[1].reason, /delivery 1 has more than one product/);
+  // A day without deliveries is no unknown layout. A text could be one.
+  const quiet: Line[] = [
+    ["K-1", "RSV-1", 9, 4, "", "moved", "SH-1"],
+    ["K-1", "SH-1", 0, 5, "", "moved", "RSV-1"],
+  ];
+  for (const [xml, open] of [
+    ['<d day="1"/>', ["RI-11"]],
+    ["<d><delivery/></d>", ["RI-11"]],
+    ["<d>none today</d>", Array(12).fill(0)],
+  ] as const) {
+    const totals = [2, 1, 5, 0, 0, 0];
+    const now = await run(await pack(quiet, { totals, ...deliveries(xml) }));
+    assert.deepEqual([now.fail, now.untested.length], [[], open.length], xml);
+  }
 });
 
 test("a route needs one clear partner at both ends, in an allowed direction", () => {
@@ -406,6 +438,81 @@ test("formulas are read, never calculated", async () => {
   assert.equal(says({ F2: 'D2-C2&"E2"' }), "fail");
   assert.equal(says({ F2: "D2-C2", K2: "K2" }), "fail");
   assert.equal(says({ F2: "K2", K2: "F2" }), "fail");
+  // The end of a range on another sheet is no cell of this one.
+  assert.equal(says({ F2: "D2-C2-SUM(Deliveries!A1:E2)" }), "review");
+  assert.equal(says({ F2: "D2-C2-SUM('In E2'!$A$1:$E$2)" }), "review");
+  // Through any cell of a range, but not through all of a long one.
+  assert.equal(says({ F2: "SUM(K2:L2)", K2: "D2", L2: "-C2-E2" }), "pass");
+  assert.equal(says({ F2: "SUM(K2:L2)", L2: "-C2" }), "fail");
+  assert.equal(says({ F2: "D2-C2-SUM(A3:A9999)" }), "review");
+  assert.equal(says({ F2: "SUM(A3:A9999)+D2-C2-E2" }), "pass");
+  // A range can be written backwards.
+  assert.equal(says({ F2: "SUM(L2:K2)", K2: "D2", L2: "-C2-E2" }), "pass");
+  // Names, whole rows and columns, and cells worked out by a formula could be
+  // anything.
+  for (const last of ['INDIRECT("E2")', "OFFSET(C2,0,2)", "SUM(3:3)"])
+    assert.equal(says({ F2: "D2-C2-" + last }), "review", last);
+  assert.equal(says({ F2: "Closed-Opened" }), "review");
+  assert.equal(says({ F2: "D2-C2-SUMIF(A:A,A2,E:E)" }), "review");
+  assert.equal(says({ F2: "IF(TRUE,ROUND(D2-C2,0))" }), "fail");
+});
+
+test("a total is only right when its number can be read", async () => {
+  for (const [moves, fails, open] of [
+    [2, [], []],
+    ["2 moves", [], []],
+    [1.5, ["RI-09"], []],
+    ["wrong", [], ["RI-09"]],
+    ["see below", [], ["RI-09"]],
+  ] as const) {
+    const files = await slots(await pack());
+    const { rows } = files.golden.read.sheets![1];
+    rows[1][1] = moves;
+    const now = () => {
+      const found = check(files, { directions, repair: false });
+      const of = (conclusion: string) =>
+        found.filter((f) => f.conclusion === conclusion).map((f) => f.rule);
+      return [of("fail"), of("untested").filter((id) => id !== "RI-11")];
+    };
+    assert.deepEqual(now(), [fails, open], String(moves));
+    // A glossary and a row of titles are fine, if the number is somewhere.
+    rows.push(["Open records", "for a person"], ["Records", "Moves", "Units"]);
+    assert.deepEqual(now(), [fails, open], String(moves));
+    // Another total that is wrong counts more than one nobody can read.
+    rows[0][1] = 15;
+    assert.deepEqual(now(), [["RI-09"], []], String(moves));
+    // The numbers below their titles aren't read, and it says so.
+    rows.splice(0, 9, ["Records", "Moves"], [14, 2], ["Open records", 8]);
+    assert.deepEqual(now(), [[], ["RI-09"]], String(moves));
+  }
+});
+
+test("all rules look at the same golden table, the fullest one", async () => {
+  const [heads, ...rows] = (await slots(await pack())).golden.read.sheets![0]
+    .rows;
+  const open = rows.filter((r) => r[6] === "open");
+  const places = rows.map((r) => r.slice(0, 2));
+  for (const [name, sheet, change, fails] of [
+    ["only the open records", [heads, ...open], (r: Row[]) => r, []],
+    ["a list of all places", [heads.slice(0, 2), ...places], (r) => r, []],
+    [
+      "that list beside a repeated row",
+      [heads.slice(0, 2), ...places],
+      (r) => [...r, r[0]],
+      ["RI-02"],
+    ],
+  ] as [string, typeof rows, (r: Row[]) => Row[], string[]][]) {
+    const files = await slots(await pack(small, { change }));
+    files.golden.read.sheets!.unshift({ name, rows: sheet });
+    const found = check(files, { directions, repair: false });
+    assert.deepEqual(
+      found.filter((f) => f.conclusion === "fail").map((f) => f.rule),
+      fails,
+      name,
+    );
+    const [{ reason, examples }] = found.filter((f) => f.rule === "RI-02");
+    assert.match(reason + examples, /sheet “?Handoff/);
+  }
 });
 
 test("pairing again is a question, and a mistake only if the task asks for it", async () => {
@@ -439,6 +546,7 @@ test("a flawed input is a question for the author, and a flawed list isn't one o
     [opening + "\nK-999,RSV-1,3", /row 16.*of the catalog.*K-999/],
     [opening.replace("K-107,SH-1,10", "K-107,SH-1,ten"), /whole number.*ten/],
     [opening.replace("K-107,SH-1,10", "K-107,SH-1,"), /whole number.*nothing/],
+    [opening.replace("K-107,SH-1,10", "K-107,SH-1,-9"), /0 or more.*-9/],
     [opening.replace("\nK-107,SH-1,10", ""), /a count for K-107 at SH-1,none/],
   ] as const) {
     const { rule } = await run(
@@ -447,6 +555,37 @@ test("a flawed input is a question for the author, and a flawed list isn't one o
     assert.equal(rule("RI-01").conclusion, "review");
     assert.match(rule("RI-01").examples![0].join(), says);
   }
+  // A count below 0 is no count, so nothing is paired with it.
+  const below = await pack([
+    ["K-1", "RSV-1", 0, -5, "", "open"],
+    ["K-1", "SH-1", 0, 5, "", "open"],
+    ["K-2", "SH-1", 0, 1, "1", "unchanged"],
+  ]);
+  const { open, moves } = totals(
+    derive(readInputs(await slots(below)), directions),
+  );
+  assert.deepEqual([open, moves], [2, 0]);
+  // A location in two zones has none, whatever comes first in the file.
+  const { products, locations } = JSON.parse(
+    (await pack()).find((f) => f.name === "catalog.json")!.data.toString(),
+  );
+  const again = { id: "SH-1", zone: "reserve" };
+  const both = [
+    [again, ...locations],
+    [...locations, again],
+  ].map(async (all) => {
+    const catalog = JSON.stringify({ products, locations: all });
+    const { fail, rule } = await run(await pack(small, { over: { catalog } }));
+    assert.equal(rule("RI-01").conclusion, "review");
+    assert.match(
+      rule("RI-01").examples![0].join(),
+      /one zone for SH-1,(RESERVE or SHELF|SHELF or RESERVE)$/,
+    );
+    return fail;
+  });
+  // K-101 can't have moved to SH-1 now, and the golden workbook says so.
+  assert.deepEqual(await both[0], ["RI-06", "RI-07", "RI-08", "RI-09"]);
+  assert.deepEqual(await both[1], await both[0]);
   // The list is wrong everywhere, and the golden workbook says so.
   const screen =
     "Product;Location;Result\n" +

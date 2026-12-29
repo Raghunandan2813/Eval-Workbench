@@ -18,6 +18,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import { address, withLocalStack } from "./local-stack.mjs";
 const { directions, large, largeTotals, pack, roles } =
   await import("./retail-pack.ts");
+const { claimReview } = await import("../src/lib/db/review-worker.ts");
 const { reviewTask } = await import("../src/lib/db/reviews.ts");
 const { saveTask } = await import("../src/lib/db/tasks.ts");
 
@@ -160,6 +161,21 @@ async function journeys({ browser, sql, auth, url, dispatch }) {
     };
   };
 
+  // One worker has just taken an account's first review, which a second worker
+  // can't see yet. It leaves the other review of that account in line.
+  for (const { id, changedAt } of [
+    await make("user-5", good),
+    await make("user-5", good),
+  ])
+    await reviewTask(conn, "user-5", id, changedAt, spec);
+  await conn.transaction(async (tx) => {
+    assert.ok(await claimReview(tx));
+    assert.equal(await claimReview(conn), null);
+  });
+  await sql`delete from ai_tasks where owner_id = 'user-5'`;
+  await sql`delete from task_blobs where owner_id = 'user-5'`;
+  done("two workers at once never take two reviews of one account");
+
   // No worker yet, so the review waits in line.
   const page = await open(1);
   for (const [name, value] of Object.entries({ title: "Handoff", ...text }))
@@ -201,7 +217,7 @@ async function journeys({ browser, sql, auth, url, dispatch }) {
   await report(page).getByText("Save it first").waitFor();
   assert.equal(await count("task_revisions"), 1);
   await button(page, "Save").click();
-  await report(page).getByText("Save it first").waitFor({ state: "detached" });
+  await report(page).getByText("Save it first").waitFor({ state: "hidden" });
   const changed = report(page).getByText("You changed the task after this");
   await changed.waitFor();
   const first = await startWorker(url);
@@ -264,6 +280,21 @@ async function journeys({ browser, sql, auth, url, dispatch }) {
   assert.ok(golden.data.equals(await (await file(page, 2)).body()));
   assert.ok(golden.data.equals(await (await file(page)).body()));
   done("versions keep their own report and files, and a reason is no pass");
+
+  // From the list to the last version. Then only the sector changes, which
+  // doesn't touch the grades, and the next report shows by itself.
+  await page.getByRole("link", { name: "Version 2" }).click();
+  await report(page).getByText("Version 2, saved").waitFor();
+  await page.locator('[name="sector"]').selectOption("Wholesale Trade");
+  await report(page).getByText("Review it again").first().click();
+  await again.click();
+  await report(page).getByText("Save it first").waitFor();
+  await button(page, "Save").click();
+  await report(page).getByText("Save it first").waitFor({ state: "hidden" });
+  await again.click();
+  await report(page).getByText("Version 3, saved").waitFor();
+  await report(page).getByText("25 of 32 checks ran").waitFor();
+  done("the next report shows after the last one was opened from the list");
 
   // Four tabs at once, on two web processes.
   const twin = await make("user-2", good);

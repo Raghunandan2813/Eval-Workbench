@@ -83,7 +83,11 @@ export function readRubric(rubric: string) {
       problem ||= `${name} needs points from +1 to +10 or −1 to −10, and then what to look for.`;
     else if (text.length > 500)
       problem ||= `${name} is too long. Keep a line under 500 characters.`;
-    lines.push({ points: Number(size) * (sign === "+" ? 1 : -1), text });
+    // Shown as it was typed when its points can't be read.
+    lines.push({
+      points: Number(size) * (sign === "+" ? 1 : -1),
+      text: text || row,
+    });
   }
   if (lines.length > MAX_LINES)
     problem ||= `Keep the rubric to ${MAX_LINES} lines.`;

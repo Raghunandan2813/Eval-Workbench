@@ -41,7 +41,8 @@ type Claim = {
   waited: number;
 };
 // The review that has waited longest, or one whose worker is gone. An account
-// has one at a time, so nobody has to wait for all of someone else's.
+// has one at a time, also when two workers look at the same moment, so nobody
+// has to wait for all of someone else's.
 export async function claimReview(conn: Database) {
   const [claim] = await rows<Claim>(
     conn,
@@ -49,8 +50,9 @@ export async function claimReview(conn: Database) {
       select id from task_reviews r
       where (status = 'queued' or (status = 'running' and due < now()))
         and not exists (select 1 from task_reviews o
-          where o.owner_id = r.owner_id and o.status = 'running'
-            and o.due >= now())
+          where o.owner_id = r.owner_id and o.status in ('queued', 'running')
+            and (o.due >= now()
+              or (o.asked_at, o.id) < (r.asked_at, r.id)))
       order by asked_at, id limit 1 for update skip locked
     )
     update task_reviews r set status = 'running', claims = claims + 1,
@@ -167,19 +169,26 @@ export async function runReview(
       const ms = maxMs - (Date.now() - start);
       if (ms <= 0) break;
       const job = { task, data, rules: rules() };
-      await inThread(job, ms, signal, onFound);
+      const read = new Set<string | undefined>();
+      await inThread(job, ms, signal, (found) => {
+        for (const f of found) read.add(f.place);
+        onFound(found);
+      });
       if (signal.aborted) break;
-      // The thread ended early: at the first file without a result, or at the
-      // rule set. The rest gets another thread without that one.
-      const [bad] = [...data.keys()].flatMap((name) =>
-        files().filter((f) => f.place === name),
-      );
-      if (!bad) break;
-      data.delete(bad.place);
+      // The thread ended early: at the first file it said nothing about, or at
+      // the rule set. The rest gets another thread without that one.
+      const bad = [...data.keys()].find((name) => !read.has(name));
+      if (bad === undefined) break;
+      data.delete(bad);
       const reason =
         "Opening it took too much time or memory. Make the file smaller, or review the task again.";
       const none = { execution: "failed", conclusion: "untested" } as const;
-      onFound([{ ...bad, ...none, reason }]);
+      // One that opened in an earlier review keeps that result.
+      onFound(
+        files()
+          .filter((f) => f.place === bad)
+          .map((f) => ({ ...f, ...none, reason })),
+      );
     }
   }
   // The worker is stopping, so the next one starts at once.
