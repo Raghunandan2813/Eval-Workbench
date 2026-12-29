@@ -9,11 +9,13 @@ import {
   pkceClient,
   readRecovery,
   recoveryName,
+  saveRecovery,
   sessionName,
   siteOrigin,
   startSession,
 } from "@/lib/auth";
 import { clearSignInFailures, requestGate, signInGate } from "@/lib/attempts";
+import { beginGoogle, googleClient, googleCookie } from "@/lib/google-login";
 import { accountsFull, accountsFullMessage } from "@/lib/db/accounts";
 import type { AuthError } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
@@ -208,6 +210,13 @@ function signUpProblem(error: AuthError) {
 // Google decides whether this is a new account or a returning one.
 export async function signInWithGoogle() {
   if (!(await googleEnabled())) return "Google sign-in is not available.";
+  const web = googleClient();
+  if (web) {
+    const { cookie, url } = beginGoogle(web);
+    (await cookies()).set(googleCookie, cookie, { ...cookieBase, maxAge: 600 });
+    redirect(url);
+  }
+  // Retain the existing provider flow until the web client is configured.
   const { client, save } = pkceClient(await clientAddress());
   const { data, error } = await client.auth.signInWithOAuth({
     provider: "google",
@@ -251,6 +260,42 @@ export async function requestPasswordReset(_: string, form: FormData) {
     maxAge: 60 * 60,
   });
   return sent;
+}
+
+// Only the two account emails we send are accepted. Each hash is checked
+// against its exact purpose. Never log a person into a workspace chosen by
+// whoever sent a confirmation link.
+export async function confirmAccountEmail(
+  _: boolean,
+  form: FormData,
+): Promise<boolean> {
+  const type = form.get("type");
+  const hash = form.get("token_hash");
+  const failed =
+    type === "recovery"
+      ? "/forgot-password?link=expired"
+      : "/?auth=confirmation";
+  if (
+    (type !== "signup" && type !== "recovery") ||
+    typeof hash !== "string" ||
+    !/^[a-zA-Z0-9_-]{32,256}$/.test(hash)
+  )
+    redirect(failed);
+  const client = authClient(await clientAddress());
+  const session = await client.auth
+    .verifyOtp({ type, token_hash: hash })
+    .then(({ data }) => data.session)
+    .catch(() => null);
+  if (!session) redirect(failed);
+  if (type === "recovery") {
+    await saveRecovery(session);
+    redirect("/reset-password");
+  }
+  // The confirmation session is never given to the browser.
+  await client.auth.admin
+    .signOut(session.access_token, "local")
+    .catch(() => {});
+  return true;
 }
 
 export async function updatePassword(_: string, form: FormData) {

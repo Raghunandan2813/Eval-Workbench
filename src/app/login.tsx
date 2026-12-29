@@ -1,10 +1,17 @@
 "use client";
 import Link from "next/link";
-import { useActionState, useEffect, useRef, type ReactNode } from "react";
+import {
+  useActionState,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { KeyRound, MailCheck } from "lucide-react";
 import { Brand } from "./brand";
 import {
   createAccount,
+  confirmAccountEmail,
   requestPasswordReset,
   resendConfirmation,
   signIn,
@@ -54,6 +61,87 @@ function Shell({
         {children}
       </div>
     </main>
+  );
+}
+
+// The token stays in the fragment until a person submits the form. Opening
+// the link in an email preview must never consume a one-time token.
+export function EmailLink({ recovery }: { recovery: boolean }) {
+  // Opening a second link in this tab can change just the fragment. Give
+  // each visit its own form and action state, even when the hash is reused.
+  const [visit, setVisit] = useState(0);
+  useEffect(() => {
+    const reopen = () => setVisit((value) => value + 1);
+    window.addEventListener("hashchange", reopen);
+    return () => window.removeEventListener("hashchange", reopen);
+  }, []);
+  return <EmailLinkForm key={visit} recovery={recovery} />;
+}
+
+function EmailLinkForm({ recovery }: { recovery: boolean }) {
+  const [token, setToken] = useState<string | null>(null);
+  const [confirmed, action] = useActionState(confirmAccountEmail, false);
+  useEffect(() => {
+    setToken(
+      new URLSearchParams(location.hash.slice(1)).get("token_hash") ?? "",
+    );
+  }, []);
+  if (confirmed)
+    return (
+      <Shell
+        title="Email confirmed"
+        intro="Sign in with your email and password to open your workspace."
+      >
+        <Link className="btn" href="/sign-in">
+          Sign in
+        </Link>
+      </Shell>
+    );
+  return (
+    <Shell
+      title={recovery ? "Reset your password" : "Confirm your email"}
+      intro={
+        recovery
+          ? "Continue to choose a new password for Eval Workbench."
+          : "Confirm that you requested an Eval Workbench account."
+      }
+    >
+      {token === null ? (
+        <p role="status">Opening link…</p>
+      ) : token ? (
+        <form
+          action={action}
+          onSubmit={() =>
+            window.history.replaceState(
+              window.history.state,
+              "",
+              location.pathname + location.search,
+            )
+          }
+        >
+          <input type="hidden" name="token_hash" value={token} />
+          <input
+            type="hidden"
+            name="type"
+            value={recovery ? "recovery" : "signup"}
+          />
+          <Submit pending="Checking link…">
+            {recovery ? "Continue" : "Confirm email"}
+          </Submit>
+        </form>
+      ) : (
+        <p role="alert">
+          This link is incomplete. Open the latest email or request another
+          link.
+        </p>
+      )}
+      <Link
+        className="accent auth-switch"
+        href={recovery ? "/forgot-password" : "/sign-in"}
+      >
+        {recovery ? "Request a new link" : "Back to sign in"}
+      </Link>
+    </Shell>
   );
 }
 

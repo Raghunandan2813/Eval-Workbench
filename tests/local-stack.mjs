@@ -79,6 +79,8 @@ export async function withLocalStack(
         SUPABASE_PUBLISHABLE_KEY: "local-fixture",
         SUPABASE_SECRET_KEY: forwarding ? "sb_secret_local_fixture" : "",
         SITE_URL: "",
+        GOOGLE_CLIENT_ID: "",
+        GOOGLE_CLIENT_SECRET: "",
         DATABASE_URL: url,
         WORKER_SCOPE: "all",
         WORKER_MONITOR_TOKEN: monitorToken,
