@@ -1,4 +1,5 @@
 import { cache } from "react";
+import { configuredSite } from "./site";
 import { isIP } from "node:net";
 import { workspaceAccess } from "./access";
 import { claimGuest, guestDataset } from "./db/guests";
@@ -32,7 +33,8 @@ export async function clientAddress() {
 // The public origin used in Google and password reset links. Supabase only
 // redirects to its configured site URL host and allowed redirect URLs.
 export async function siteOrigin() {
-  if (process.env.SITE_URL) return new URL(process.env.SITE_URL).origin;
+  const site = configuredSite();
+  if (site) return site;
   const h = await headers();
   const host = h.get("x-forwarded-host") ?? h.get("host");
   const proto =

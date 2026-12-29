@@ -47,6 +47,8 @@ In **New run**, choose a model and review **API key**. A personal key is presele
 
 ## Sign-in, Google and password reset
 
+For the public Eval Workbench site, follow [the branded sign-in setup](docs/branded-sign-in.md). The instructions below also cover the original provider-hosted flow for local testing and existing installations.
+
 Returning users sign in at `/`. New users choose **Create account** to open `/create-account`. Both pages offer Google when the provider is enabled. Email sign-in and registration have separate form actions, so submitting with Enter uses the action for the current page.
 
 ### Email registration

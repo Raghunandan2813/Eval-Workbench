@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { configuredSite } from "@/lib/site";
 import { ThemeScript } from "./theme";
-const site = process.env.SITE_URL ?? "";
+const site = configuredSite();
 // Search results and link previews show this, with opengraph-image.jpg.
 export const metadata: Metadata = {
-  metadataBase: URL.canParse(site) ? new URL(site) : null,
+  metadataBase: site ? new URL(site) : null,
   title: "Eval Workbench",
   description:
     "Eval Workbench compares your chatbot’s replies with the answers you expect. Spot mistakes on either side. Try it with a CSV, no account needed.",
