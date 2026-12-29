@@ -4312,6 +4312,167 @@ th small {
 .ai-card details .task-lines {
   margin-top: 12px;
 }
+/* The free review below a task: four conclusions, and every check. */
+.review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 32px;
+  scroll-margin-top: calc(var(--bar-h) + 16px);
+}
+.review a:not(.btn) {
+  color: var(--primary);
+  text-decoration: underline;
+}
+.review-note {
+  padding: 12px 16px;
+  border: 1px solid var(--warn-line);
+  border-radius: 8px;
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.review-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 12px;
+}
+.review-cards > div {
+  padding: 16px;
+}
+.review-cards dt {
+  margin-bottom: 8px;
+  color: var(--ink);
+  font-weight: 500;
+}
+.review-cards p {
+  margin-top: 10px;
+}
+.ai-state.bad {
+  background: var(--bad-bg);
+  color: var(--bad);
+}
+.review summary {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+}
+.review-group {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.review-group .task-lines,
+.review-group .task-files,
+.review-texts,
+.review-versions {
+  margin-top: 14px;
+}
+.review .task-lines {
+  gap: 18px;
+  max-width: 860px;
+}
+.review .task-lines p {
+  margin-top: 4px;
+}
+.review-mark.good {
+  color: var(--good);
+}
+.review-mark.warn {
+  color: var(--warn);
+}
+.review-mark.bad {
+  color: var(--bad);
+}
+.review-examples {
+  margin-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+.review-examples li {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.review-examples span:first-child {
+  color: var(--muted);
+}
+.review-examples li > :only-child {
+  grid-column: 1 / -1;
+}
+.review-accept {
+  margin-top: 10px;
+}
+.review-accept summary {
+  color: var(--primary);
+  font-size: 13px;
+}
+.review-accept form {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  max-width: 520px;
+  margin-top: 10px;
+}
+.review-accept label {
+  width: 100%;
+}
+.review-form {
+  max-width: 860px;
+}
+details > .review-form {
+  margin-top: 14px;
+}
+/* Gone as soon as the task above is saved, or as it was. */
+:root:not(:has([data-unsaved])) .review-unsaved {
+  display: none;
+}
+.review-choices {
+  display: grid;
+  gap: 10px;
+}
+.review-choices legend {
+  margin-bottom: 10px;
+  font-weight: 500;
+}
+.review-choices label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 280px);
+  align-items: center;
+  gap: 6px 16px;
+  font-weight: 400;
+}
+.review-choices span {
+  overflow-wrap: anywhere;
+}
+.review-choices select {
+  min-width: 0;
+}
+.review-texts {
+  display: grid;
+  gap: 14px;
+}
+.review-texts dt {
+  margin-bottom: 6px;
+  font-weight: 500;
+}
+.review-texts .reply {
+  max-height: 16rem;
+  overflow: auto;
+}
+.review-versions li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+@media (max-width: 640px) {
+  .review-examples li,
+  .review-choices label {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 @media (max-width: 960px) {
   .ai-start,
   .ai-columns {

@@ -39,13 +39,14 @@ const types = new Map([
 ]);
 export const FILE_KINDS =
   "PDF, Word, Excel, PowerPoint, CSV, text, code and pictures";
+export const FILE_TYPES = [...types.keys()];
 export const extension = (name: string) =>
   /\.([^.]+)$/.exec(name)?.[1].toLowerCase() ?? "";
 export const fileType = (name: string) => types.get(extension(name));
 export const isPicture = (name: string) =>
   !!fileType(name)?.startsWith("image/");
 // For the browser's own file dialog.
-export const accepted = [...types.keys()].map((kind) => "." + kind).join();
+export const accepted = FILE_TYPES.map((kind) => "." + kind).join();
 export const fileSize = (bytes: number) =>
   bytes < 1024 * 1024
     ? Math.ceil(bytes / 1024) + " KB"

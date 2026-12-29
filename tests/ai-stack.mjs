@@ -512,7 +512,7 @@ async function journeys(browser, sql, auth) {
     await button(page, "Let AI try it").click();
     await shows(page, "GPT-6.2 Sol is working on it");
     await shot(page, "task-attempt");
-    await shows(page, "Stumped GPT-6.2 Sol");
+    await shows(page, "GPT-6.2 Sol lost points in 1 of 1 tries");
     const work = tries(page).nth(1);
     await work.getByText("0 of 5 points").waitFor();
     await work.getByText("It doesn’t say 15 pallets.").first().waitFor();
@@ -573,7 +573,7 @@ async function journeys(browser, sql, auth) {
     await shows(page, "Full marks 3 of 3 times");
     assert.equal(await page.getByText("not saved yet").count(), 0);
     await button(page, "Let AI try it").click();
-    await shows(page, "Stumped Claude Opus 5.6");
+    await shows(page, "Claude Opus 5.6 lost points in 1 of 1 tries");
     await tries(page).nth(1).getByText("Full marks").waitFor();
     assert.equal(paid(easy), "sol sol sol sol sol opus sol");
     assert.equal(
@@ -586,7 +586,7 @@ async function journeys(browser, sql, auth) {
     );
     await shot(page, "task-both");
     await page.goto(address + "/tasks");
-    await page.getByText("Stumped Claude Opus 5.6").waitFor();
+    await page.getByText("Claude Opus 5.6 lost points in 1 of 1").waitFor();
     await page.goto(address + path);
     done("a task with files that the first model solves goes to the next one");
 

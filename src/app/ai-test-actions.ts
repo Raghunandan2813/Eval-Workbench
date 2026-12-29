@@ -13,10 +13,13 @@ import {
   startTry,
   stopTest,
 } from "@/lib/db/ai-tests";
+import * as reviews from "@/lib/db/reviews";
 import { db } from "@/lib/db/store";
 import * as tasks from "@/lib/db/tasks";
 import { contentProblem, readFile } from "@/lib/file-contents";
 import { filesProblem } from "@/lib/files";
+import { MAX_NOTE } from "@/lib/limits";
+import { readDirections, specProblem } from "@/lib/review";
 import { isTaskId } from "@/lib/task";
 
 const num = (n: number) => n.toLocaleString("en-US");
@@ -99,6 +102,57 @@ export async function saveTask(last: Saved, form: FormData): Promise<Saved> {
   return { problem: "", seen: saved.changedAt };
 }
 
+// Freezes the task as it is saved and checks it, without AI and for free.
+export async function reviewTask(_: string, form: FormData): Promise<string> {
+  const owner = await member();
+  if (!owner || !db) return noAccount;
+  const id = text(form, "id");
+  if (!isTaskId(id)) return "Refresh the page, then try again.";
+  const directions = readDirections(text(form, "directions"));
+  if (!directions)
+    return "Write one direction in each line, such as RESERVE > SHELF.";
+  const spec = {
+    ...{ deliverable: text(form, "deliverable"), rules: text(form, "rules") },
+    // One choice for each file, by its name.
+    roles: Object.fromEntries(
+      [...form.keys()]
+        .filter((name) => name.startsWith("role:"))
+        .map((name) => [name.slice(5), text(form, name)]),
+    ),
+    ...{ directions, repair: form.has("repair") },
+    proof: form.getAll("proof").map(String),
+  };
+  const problem = specProblem(spec);
+  if (problem) return problem;
+  const made = await reviews
+    .reviewTask(db, owner, id, text(form, "seen"), spec)
+    .catch(() => null);
+  if (!made) return "Could not start the review. Try again.";
+  if ("problem" in made) return made.problem;
+  revalidatePath("/tasks/" + id);
+  return "";
+}
+
+// The author's reason why an open question of a review is fine.
+export async function acceptFinding(_: string, form: FormData) {
+  const owner = await member();
+  if (!owner || !db) return noAccount;
+  const id = text(form, "id"),
+    note = text(form, "note");
+  if (!note || note.length > MAX_NOTE || note.includes("\0"))
+    return `Write why this is fine, in up to ${MAX_NOTE} characters.`;
+  const at = {
+    ...{ review: text(form, "review"), rule: text(form, "rule") },
+    place: text(form, "place"),
+  };
+  const saved = await reviews
+    .acceptFinding(db, owner, at, note)
+    .catch(() => null);
+  if (saved === null) return "Could not save this. Try again.";
+  if (isTaskId(id)) revalidatePath("/tasks/" + id);
+  return saved ? "" : "This was already accepted, or its result has changed.";
+}
+
 // Every button on a question's own page. A task's has "again", which lets AI
 // attempt it, "stop" and "delete".
 export async function changeTest(_: string, form: FormData): Promise<string> {
@@ -123,6 +177,8 @@ export async function changeTest(_: string, form: FormData): Promise<string> {
       operation === "none"
     )
       problem = (await decideTry(db, owner, target, operation)) ? "" : refused;
+    else if (operation === "delete" && isTaskId(id))
+      await tasks.deleteTask(db, owner, id);
     else if (operation === "delete") await deleteTest(db, owner, id);
     else return refused;
   } catch {

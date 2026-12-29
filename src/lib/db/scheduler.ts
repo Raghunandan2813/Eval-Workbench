@@ -16,7 +16,7 @@ import { createQuestionCache } from "./question-cache";
 
 // One waiter per process, even with many active calls. Keep a signal that
 // arrives between the queue read and sleep, and coalesce bursts of signals.
-function workerWake() {
+export function workerWake() {
   let pending = false;
   let resume: (() => void) | undefined;
   function wake() {
@@ -90,6 +90,8 @@ type Options = {
   width: number;
   signal: AbortSignal;
   listenUrl?: string;
+  // Other work in this process that the same signal wakes up.
+  onWake?: () => void;
   scope?: WorkerScope;
   infer?: typeof evaluate;
   // Status lines for the host's log, only when something changes.
@@ -98,7 +100,7 @@ type Options = {
 
 export async function runWorker(
   conn: Database,
-  { width, signal, listenUrl, scope, infer, log: print }: Options,
+  { width, signal, listenUrl, onWake, scope, infer, log: print }: Options,
 ) {
   if (!Number.isInteger(width) || width < 1 || width > MAX_PARALLEL)
     throw Error("Invalid worker concurrency");
@@ -109,7 +111,11 @@ export async function runWorker(
   // Unknown until the first queue scan, then whether the last one worked.
   let reachable: boolean | undefined;
   const { wake, sleep } = workerWake();
-  const listener = listen(listenUrl, wake, log);
+  const signaled = () => {
+    wake();
+    onWake?.();
+  };
+  const listener = listen(listenUrl, signaled, log);
   signal.addEventListener("abort", wake);
   const active = new Map<string, Promise<void>>();
   const cache = createQuestionCache();

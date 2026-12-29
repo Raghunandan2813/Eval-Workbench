@@ -2,8 +2,11 @@ import { sql } from "drizzle-orm";
 import type { EvaluationMode } from "../limits";
 import type { AiProvider } from "../ai-models";
 import type { TryStatus, TryVerdict } from "../ai-test";
+import type { Conclusion, Example, Execution, Rule, Spec } from "../review";
 import {
+  check,
   customType,
+  foreignKey,
   pgTable,
   primaryKey,
   text,
@@ -329,6 +332,159 @@ export const aiTries = pgTable(
     index("ai_try_queue")
       .on(t.createdAt, t.id)
       .where(sql`${t.status} in ('queued', 'running')`),
+  ],
+).enableRLS();
+// Review task: versions of a task that never change again, and what the checks
+// found in each. An account's file is stored once, however many versions have
+// it. Links include the owner, so none can lead to another account.
+export const taskBlobs = pgTable(
+  "task_blobs",
+  {
+    owner: text("owner_id").notNull(),
+    // SHA-256 of the contents.
+    hash: text().notNull(),
+    size: integer().notNull(),
+    data: bytes().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.owner, t.hash] })],
+).enableRLS();
+export const taskRevisions = pgTable(
+  "task_revisions",
+  {
+    id: id(),
+    taskId: text("task_id")
+      .notNull()
+      .references(() => aiTasks.id, { onDelete: "cascade" }),
+    owner: text("owner_id").notNull(),
+    number: integer().notNull(),
+    // SHA-256 of everything below and the files.
+    hash: text().notNull(),
+    sector: text().notNull(),
+    prompt: text().notNull(),
+    golden: text().notNull(),
+    rubric: text().notNull(),
+    spec: jsonb().$type<Spec>().notNull(),
+    // About what it takes in the database, without its files.
+    size: integer().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique().on(t.id, t.owner),
+    unique().on(t.taskId, t.number),
+    unique().on(t.taskId, t.hash),
+  ],
+).enableRLS();
+export const taskRevisionFiles = pgTable(
+  "task_revision_files",
+  {
+    revisionId: text("revision_id").notNull(),
+    owner: text("owner_id").notNull(),
+    name: text().notNull(),
+    golden: boolean().notNull(),
+    hash: text().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.revisionId, t.name] }),
+    foreignKey({
+      name: "task_revision_files_revision_fk",
+      columns: [t.revisionId, t.owner],
+      foreignColumns: [taskRevisions.id, taskRevisions.owner],
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [t.owner, t.hash],
+      foreignColumns: [taskBlobs.owner, taskBlobs.hash],
+    }),
+    index("task_blob_uses").on(t.owner, t.hash),
+  ],
+).enableRLS();
+export const taskReviews = pgTable(
+  "task_reviews",
+  {
+    id: id(),
+    revisionId: text("revision_id").notNull(),
+    owner: text("owner_id").notNull(),
+    // SHA-256 of its checks and their versions. Newer checks review the same
+    // text once more.
+    plan: text().notNull(),
+    // queued: in line for the worker. failed: some checks couldn't run to their
+    // end. Asked for again, only those run.
+    status: text().$type<"queued" | "running" | "done" | "failed">().notNull(),
+    // The task's `changedAt` when this review was last asked for.
+    seen: text().notNull(),
+    askedAt: timestamp("asked_at", { withTimezone: true, mode: "string" })
+      .defaultNow()
+      .notNull(),
+    // How often a worker took it since then.
+    claims: integer().notNull().default(0),
+    // A running review whose worker is gone by then starts again. The time also
+    // tells one worker from the next, so only the last one saves results.
+    due: timestamp({ withTimezone: true, mode: "string" }),
+    finishedAt: timestamp("finished_at", {
+      withTimezone: true,
+      mode: "string",
+    }),
+  },
+  (t) => [
+    unique().on(t.id, t.owner),
+    unique().on(t.revisionId, t.plan),
+    foreignKey({
+      columns: [t.revisionId, t.owner],
+      foreignColumns: [taskRevisions.id, taskRevisions.owner],
+    }).onDelete("cascade"),
+    index("task_review_queue")
+      .on(t.askedAt, t.id)
+      .where(sql`${t.status} in ('queued', 'running')`),
+  ],
+).enableRLS();
+// One planned check. It is here before it runs, and untested until it has.
+export const taskFindings = pgTable(
+  "task_findings",
+  {
+    reviewId: text("review_id").notNull(),
+    owner: text("owner_id").notNull(),
+    rule: text().notNull(),
+    // A file's name, when a rule has one result for each file.
+    place: text().notNull(),
+    // As they were then, so an old report still reads the same.
+    title: text().notNull(),
+    part: text().$type<Rule["part"]>().notNull(),
+    severity: text().$type<Rule["severity"]>().notNull(),
+    required: boolean().notNull(),
+    version: integer().notNull(),
+    // SHA-256 of all its result depends on, the version included.
+    input: text().notNull(),
+    execution: text().$type<Execution>().notNull(),
+    conclusion: text().$type<Conclusion>().notNull(),
+    reason: text().notNull().default(""),
+    suggestion: text().notNull().default(""),
+    // The first of them. `count` is how many there are.
+    examples: jsonb().$type<Example[]>().notNull().default([]),
+    count: integer().notNull().default(0),
+    acceptedAt: timestamp("accepted_at", {
+      withTimezone: true,
+      mode: "string",
+    }),
+    acceptedNote: text("accepted_note"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.reviewId, t.rule, t.place] }),
+    foreignKey({
+      columns: [t.reviewId, t.owner],
+      foreignColumns: [taskReviews.id, taskReviews.owner],
+    }).onDelete("cascade"),
+    index("task_finding_inputs")
+      .on(t.owner, t.input)
+      .where(sql`${t.execution} in ('done', 'unsupported')`),
+    // Only a check that ran to its end has a result.
+    check(
+      "task_finding_result",
+      sql`${t.conclusion} = 'untested' or (${t.conclusion} in ('pass', 'fail', 'review') and ${t.execution} = 'done')`,
+    ),
+    // Only an open question can be accepted, with a reason, and no critical one.
+    check(
+      "task_finding_accepted",
+      sql`${t.acceptedAt} is null or (${t.conclusion} = 'review' and ${t.severity} <> 'critical' and coalesce(${t.acceptedNote}, '') <> '')`,
+    ),
   ],
 ).enableRLS();
 export type Dataset = Omit<

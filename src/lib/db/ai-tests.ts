@@ -223,7 +223,11 @@ export async function stopTest(
 }
 
 // A question or a task, with its tries.
-export async function deleteTest(conn: Database, owner: string, id: string) {
+export async function deleteTest(
+  conn: Pick<Database, "delete">,
+  owner: string,
+  id: string,
+) {
   const table = isTaskId(id) ? aiTasks : aiQuestions;
   const removed = await conn
     .delete(table)

@@ -286,6 +286,8 @@ export function TaskForm({
         action(data);
       })}
       onInput={read}
+      // The review below is about the saved text, and looks for this.
+      data-unsaved={unsaved || undefined}
       className="panel form ai-form"
     >
       <fieldset disabled={!member} className="contents">

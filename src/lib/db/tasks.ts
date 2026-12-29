@@ -3,7 +3,7 @@
 // in the same line as the tries of Test against AI, so ai-worker.ts asks, stops
 // and charges them the same way.
 import { createHash } from "node:crypto";
-import { and, count, eq, inArray, ne, notInArray, sql } from "drizzle-orm";
+import { and, count, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { groupLimits, type AiProvider } from "../ai-models";
 import { aiModels, isOpen, MAX_TRIES } from "../ai-test";
 import { MAX_STORED_MB, type FileInfo } from "../files";
@@ -20,6 +20,7 @@ import {
   type TaskTry,
 } from "../task";
 import {
+  deleteTest,
   lockOwner,
   newTry,
   savedProviders,
@@ -28,13 +29,20 @@ import {
   type Problem,
   type Transaction,
 } from "./ai-tests";
-import { aiFiles, aiTasks, aiTries } from "./schema";
+import {
+  aiFiles,
+  aiTasks,
+  aiTries,
+  taskBlobs,
+  taskRevisionFiles,
+  taskRevisions,
+} from "./schema";
 import { budgetProblem } from "./spend";
 import { pageSize, rows, type Database } from "./store";
 
 // A file with its contents. All other reads leave those out.
 export type StoredFile = FileInfo & { data: Buffer };
-const fileInfo = {
+export const fileInfo = {
   name: aiFiles.name,
   golden: aiFiles.golden,
   size: aiFiles.size,
@@ -153,15 +161,51 @@ async function storageProblem(
   id: string,
   files: FileInfo[],
 ) {
-  const [others] = await tx
-    .select({ size: sql<number>`coalesce(sum(${aiFiles.size}), 0)::int` })
-    .from(aiFiles)
-    .innerJoin(aiTasks, eq(aiTasks.id, aiFiles.taskId))
-    .where(and(eq(aiTasks.owner, owner), ne(aiTasks.id, id)));
-  const size = files.reduce((sum, f) => sum + f.size, others.size);
-  return size > MAX_STORED_MB * 1024 * 1024
-    ? `The files of all your tasks can have up to ${MAX_STORED_MB} MB together. Delete a task you no longer need.`
+  const size = await storedBytes(tx, owner, id);
+  return files.reduce((sum, f) => sum + f.size, size) > MAX_STORED
+    ? STORAGE_FULL
     : "";
+}
+export const MAX_STORED = MAX_STORED_MB * 1024 * 1024;
+export const STORAGE_FULL = `The files and reviewed versions of all your tasks can have up to ${MAX_STORED_MB} MB together. Delete a task you no longer need.`;
+
+// The review tables come with a database update that is run by hand. Until
+// then, everything else about tasks works without them.
+export async function hasReviews(conn: Pick<Database, "execute">) {
+  const [{ ready }] = await rows<{ ready: boolean }>(
+    conn,
+    sql`select to_regclass('task_findings') is not null as ready`,
+  );
+  return ready;
+}
+// The files of an account's tasks, without those of one task, and all of its
+// reviewed versions.
+export async function storedBytes(tx: Transaction, owner: string, but = "") {
+  const reviewed = (await hasReviews(tx))
+    ? sql`+ (select coalesce(sum(size), 0) from ${taskBlobs} where owner_id = ${owner})
+        + (select coalesce(sum(size), 0) from ${taskRevisions} where owner_id = ${owner})`
+    : sql``;
+  const [{ size }] = await rows<{ size: number }>(
+    tx,
+    sql`select (select coalesce(sum(f.size), 0) from ${aiFiles} f
+        join ${aiTasks} k on k.id = f.task_id
+        where k.owner_id = ${owner} and k.id <> ${but})::float8
+      ${reviewed} as size`,
+  );
+  return Number(size);
+}
+// Deletes a task with everything about it, also the files that only its
+// reviewed versions had.
+export async function deleteTask(conn: Database, owner: string, id: string) {
+  return conn.transaction(async (tx) => {
+    await lockOwner(tx, owner);
+    const removed = await deleteTest(tx, owner, id);
+    if (removed && (await hasReviews(tx)))
+      await tx.execute(sql`delete from ${taskBlobs} b where owner_id = ${owner}
+        and not exists (select 1 from ${taskRevisionFiles} f
+          where f.owner_id = b.owner_id and f.hash = b.hash)`);
+    return removed;
+  });
 }
 
 // Puts the missing gradings of the task as it is now in line. After a failed
@@ -270,13 +314,35 @@ export async function getTask(conn: Database, owner: string, id: string) {
   return { ...task, files, tries };
 }
 
-// What one file contains, for the person who added it.
+// What one file contains, for the person who added it: as it is now, or as it
+// was in a reviewed version.
 export async function taskFile(
   conn: Database,
   owner: string,
   id: string,
   name: string,
+  version?: number,
 ) {
+  if (version) {
+    const { revisionId, hash } = taskRevisionFiles;
+    const [file] = await conn
+      .select({ data: taskBlobs.data })
+      .from(taskRevisions)
+      .innerJoin(taskRevisionFiles, eq(revisionId, taskRevisions.id))
+      .innerJoin(
+        taskBlobs,
+        and(eq(taskBlobs.owner, owner), eq(taskBlobs.hash, hash)),
+      )
+      .where(
+        and(
+          eq(taskRevisions.taskId, id),
+          eq(taskRevisions.owner, owner),
+          eq(taskRevisions.number, version),
+          eq(taskRevisionFiles.name, name),
+        ),
+      );
+    return file?.data ?? null;
+  }
   const [file] = await conn
     .select({ data: aiFiles.data })
     .from(aiFiles)
