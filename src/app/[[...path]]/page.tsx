@@ -1,4 +1,6 @@
 import { cookies } from "next/headers";
+import type { Metadata } from "next";
+import { publicMetadata, websiteJson } from "@/lib/seo";
 import { notFound } from "next/navigation";
 import { after } from "next/server";
 import Form from "next/form";
@@ -722,10 +724,7 @@ function Comparison({
     </>
   );
 }
-export default async function Page({
-  params,
-  searchParams,
-}: {
+type PageInput = {
   params: Promise<{ path?: string[] }>;
   searchParams: Promise<{
     page?: string;
@@ -740,7 +739,20 @@ export default async function Page({
     from?: string;
     revision?: string;
   }>;
-}) {
+};
+
+// The root URL doubles as the signed-in dashboard. Both lookups are
+// cached per request and shared with Page.
+export async function generateMetadata({
+  params,
+  searchParams,
+}: PageInput): Promise<Metadata> {
+  if ((await params).path?.length || (await searchParams).auth) return {};
+  if ((await account()) || (await guestVisitor())) return {};
+  return publicMetadata("/");
+}
+
+export default async function Page({ params, searchParams }: PageInput) {
   const [section = "", id, extra] = (await params).path || [];
   if (extra) notFound();
   const q = await searchParams;
@@ -764,7 +776,17 @@ export default async function Page({
     if (section || visitor) return <Login google={google} notice={notice} />;
     // Old free datasets are deleted after visits, a few times an hour.
     after(() => sweepGuestsSometimes());
-    return <Landing google={google} notice={notice} />;
+    return (
+      <>
+        {!q.auth && (
+          <script
+            type="application/ld+json"
+            dangerouslySetInnerHTML={{ __html: websiteJson }}
+          />
+        )}
+        <Landing google={google} notice={notice} />
+      </>
+    );
   }
   const guest = visitor?.dataset ?? null;
   const owner = user ? user.id : visitor!.owner;

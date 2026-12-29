@@ -1,8 +1,8 @@
-import type { Metadata } from "next";
+import { publicMetadata } from "@/lib/seo";
 import Link from "next/link";
 import { Brand } from "../brand";
 
-export const metadata: Metadata = { title: "Privacy policy · Eval Workbench" };
+export const metadata = publicMetadata("/privacy");
 
 // Public page, linked from the Google sign-in branding settings. The contact
 // address comes from SUPPORT_EMAIL so no personal email lives in the repo.
